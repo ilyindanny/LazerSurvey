@@ -130,14 +130,14 @@
     {
       "id": "T010",
       "owner": "builder",
-      "status": "todo",
+      "status": "blocked",
       "title": "Публикация в интернет для установки на iPad",
       "do": "Автоматическая публикация сборки при push в main через GitHub Actions на GitHub Pages (https нужен для service worker на iPad). Если репозиторий приватный и Pages для него недоступны, спросить автора: сделать репозиторий публичным (в нём только код, данные замеров живут на устройстве) или публиковать на Cloudflare Pages/Netlify.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "Адрес приложения записан в progress.md и STATUS.md; автор установил его на iPad с этого адреса и проверил в авиарежиме.",
-      "notes": ""
+      "notes": "Workflow .github/workflows/pages.yml написан. Репозиторий ilyindanny/LazerSurvey приватный (публичный API отвечает 404), для Pages на приватном нужен платный тариф. Нужно решение автора: сделать репозиторий публичным или публиковать на Cloudflare Pages/Netlify. Дальше автору: Settings → Pages → Source: GitHub Actions."
     }
   ]
 }
