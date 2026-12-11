@@ -137,7 +137,7 @@
         "CLAUDE.md"
       ],
       "done_when": "Адрес приложения записан в progress.md и STATUS.md; автор установил его на iPad с этого адреса и проверил в авиарежиме.",
-      "notes": "Workflow .github/workflows/pages.yml написан. Репозиторий ilyindanny/LazerSurvey приватный (публичный API отвечает 404), для Pages на приватном нужен платный тариф. Нужно решение автора: сделать репозиторий публичным или публиковать на Cloudflare Pages/Netlify. Дальше автору: Settings → Pages → Source: GitHub Actions."
+      "notes": "Автор выбрал: сделать репозиторий публичным. Workflow готов. Ждём два действия автора на github.com: (1) Settings → General → Change visibility → Public; (2) Settings → Pages → Source: GitHub Actions. Затем запуск workflow и адрес https://ilyindanny.github.io/LazerSurvey/."
     }
   ]
 }
