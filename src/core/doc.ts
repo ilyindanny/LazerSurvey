@@ -20,25 +20,35 @@ export interface DocOptions {
   verticalHeights: number[];
   /** Высота одиночной точки (эскиз, мм). */
   singleHeight: number;
+  /** Высота горизонта над полом, пока нет замеров пола (мм). */
+  fallbackHorizon?: number;
+  /** Заготовленная высота стены от пола для отсчёта (мм). */
+  wallHeight?: number;
 }
 
 /** Ячейка ввода: ось точки или (если задан vector) длина вектора, заполняющего эту ось. */
 export interface Cell { point: string; axis: Axis; vector?: string }
 
-export type Brush = 'blue' | 'green' | 'both';
-export const BRUSH_REQUESTS: Record<Brush, Axis[]> = { blue: ['b'], green: ['g'], both: ['b', 'g'] };
+export type Brush = 'blue' | 'green' | 'both' | 'height';
+export const BRUSH_REQUESTS: Record<Brush, Axis[]> = { blue: ['b'], green: ['g'], both: ['b', 'g'], height: ['h'] };
+export const SLOT_COUNT = 6;
 
 export class Doc {
   walls: Wall[] = [];
   laser: Laser | null = null;
   markers: Marker[] = [];
   model = new Model();
+  /** Панель высот: 6 слотов, можно с пропусками. Каждое значение — горизонтальная направляющая (от пола для отсчёта). */
+  slots: (number | null)[] = Array.from({ length: SLOT_COUNT }, () => null);
+  wallHeight: number;
   private counter = 0;
 
   opts: DocOptions;
 
   constructor(opts: DocOptions) {
     this.opts = opts;
+    this.wallHeight = opts.wallHeight ?? 2900;
+    if (opts.fallbackHorizon !== undefined) this.model.cfg.fallbackHorizon = opts.fallbackHorizon;
   }
 
   newId(prefix: string): string {
@@ -107,6 +117,62 @@ export class Doc {
     return [...this.model.vectors.values()].filter(v => m.pointIds.includes(v.to));
   }
 
+  /** Замер пола: точка на полу, число «от горизонта вниз до пола». Треугольник остриём вниз. */
+  addFloorMarker(at: P2): Marker {
+    const m = this.addMarker(at, ['h'], 0);
+    this.model.setFloor(m.pointIds[0]!, true);
+    return m;
+  }
+
+  /** Новая точка на вертикали на заданной высоте (эскиз, от пола для отсчёта). Порядок — снизу вверх. */
+  addPointToMarker(markerId: string, height: number, requests: Axis[]): string {
+    const m = this.marker(markerId);
+    const first = this.model.points.get(m.pointIds[0]!)!;
+    const pid = this.newId('P');
+    this.model.addPoint(pid, [first.sketch[0], first.sketch[1], height], requests);
+    m.pointIds.push(pid);
+    this.sortMarker(m);
+    if (m.lineId) {
+      const line = this.model.lines.get(m.lineId)!;
+      line.points = [...m.pointIds];
+      this.model.points.get(pid)!.line = m.lineId;
+    } else {
+      const line = this.model.addLine(this.newId('L'), 'vertical', m.pointIds);
+      m.lineId = line.id;
+    }
+    return pid;
+  }
+
+  /** Порядок точек вертикали — снизу вверх по эскизной высоте. */
+  sortMarker(m: Marker): void {
+    m.pointIds.sort((a, b) => this.model.points.get(a)!.sketch[2] - this.model.points.get(b)!.sketch[2]);
+    if (m.lineId) { const l = this.model.lines.get(m.lineId); if (l) l.points = [...m.pointIds]; }
+  }
+
+  setSketchHeight(pointId: string, height: number): void {
+    const p = this.model.points.get(pointId);
+    if (!p) return;
+    p.sketch[2] = height;
+    const m = this.markerOfPoint(pointId);
+    if (m) this.sortMarker(m);
+  }
+
+  setSlot(i: number, value: number | null): void {
+    this.slots[i] = value;
+  }
+
+  /** Горизонталь панели высот для значения; создаётся при первой точке на ней. */
+  heightLine(value: number): string {
+    for (const l of this.model.lines.values()) if (l.kind === 'horizontal' && l.axis === 'h' && l.value === value) return l.id;
+    return this.model.addHeightLine(this.newId('H'), value).id;
+  }
+
+  /** Поставить точку на горизонталь: высота идёт от неё, эскиз ложится на неё. */
+  placeOnHeightLine(pointId: string, value: number): void {
+    this.model.attachToHeightLine(pointId, this.heightLine(value));
+    this.setSketchHeight(pointId, value);
+  }
+
   /** Двойной клик: из точки вертикаль из трёх точек, низ / середина / верх. Высоты — из эскиза, потом их даёт поле. */
   makeVertical(markerId: string): boolean {
     const m = this.marker(markerId);
@@ -135,7 +201,7 @@ export class Doc {
     for (const v of [...this.model.vectors.values()]) {
       if (ids.has(v.from) || ids.has(v.to)) this.model.removeVector(v.id);
     }
-    for (const id of ids) this.model.points.delete(id);
+    for (const id of ids) { this.model.detachFromHeightLine(id); this.model.points.delete(id); }
     if (m.lineId) this.model.lines.delete(m.lineId);
     this.markers = this.markers.filter(x => x !== m);
   }
@@ -228,6 +294,8 @@ export class Doc {
       points: [...this.model.points.values()],
       vectors: [...this.model.vectors.values()],
       lines: [...this.model.lines.values()],
+      slots: this.slots,
+      wallHeight: this.wallHeight,
     });
   }
 
@@ -235,12 +303,14 @@ export class Doc {
     const d = new Doc(opts);
     const o = JSON.parse(s) as {
       walls: Wall[]; laser: Laser | null; markers: Marker[]; counter: number;
-      points: Point[]; vectors: Vec[]; lines: Line[];
+      points: Point[]; vectors: Vec[]; lines: Line[]; slots?: (number | null)[]; wallHeight?: number;
     };
     d.walls = o.walls;
     d.laser = o.laser;
     d.markers = o.markers;
     d.counter = o.counter;
+    if (o.slots) d.slots = o.slots;
+    if (o.wallHeight !== undefined) d.wallHeight = o.wallHeight;
     for (const p of o.points) d.model.points.set(p.id, p);
     for (const v of o.vectors) d.model.vectors.set(v.id, v);
     for (const l of o.lines) d.model.lines.set(l.id, l);

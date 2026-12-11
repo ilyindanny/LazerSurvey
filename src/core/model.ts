@@ -1,9 +1,26 @@
-import { DensityCloud3D } from './cloud.ts';
+import { DensityCloud3D, FloorSurface } from './cloud.ts';
 import { AXES, AXIS_INDEX, crossAxis, isPlanar } from './types.ts';
 import type { Axis, Origin, V3 } from './types.ts';
 
 /** Задающий источник оси: свои числа точки (включая шапку линии), один вектор или никто (тогда поле). Решение 001. */
 export type Source = { kind: 'own' } | { kind: 'vector'; vector: string } | null;
+
+/**
+ * Как введено число по высоте. Внутри ядра нуль высоты — горизонт лазера; всё, что видит автор и DXF, считается от пола для отсчёта.
+ * ref — от пола для отсчёта (общая горизонталь, число «от пола»); horizon — от горизонта вверх или вниз (знак по эскизу);
+ * under — от пола под точкой (дальномер стоит на полу).
+ */
+export type HMode = 'horizon' | 'ref' | 'under';
+
+export interface HeightsInfo {
+  /** Высота горизонта лазера над полом для отсчёта (мм). */
+  dRef: number;
+  /** Замер пола, ближайший к перекрестию, от которого идёт отсчёт; null — замеров пола нет, взят запасной. */
+  refPoint: string | null;
+  floorsUsed: number;
+  /** Пол под местом (b, g) относительно пола для отсчёта (мм). */
+  floorH(b: number, g: number): number;
+}
 
 export interface AxisState {
   /** Запрос: «эту ось я собираюсь мерить сам» (решение 014). */
@@ -11,6 +28,8 @@ export interface AxisState {
   /** Собственное число точки. Если источник — вектор, это число только проверка. */
   own: number | null;
   source: Source;
+  /** Только для высоты: как введено число. По умолчанию ref. */
+  mode?: HMode;
 }
 
 export interface Point {
@@ -19,6 +38,10 @@ export interface Point {
   sketch: V3;
   axes: Record<Axis, AxisState>;
   line: string | null;
+  /** Общая горизонталь (линия из панели высот), на которой стоит точка. */
+  hline?: string | null;
+  /** Замер пола: число — «от горизонта вниз до пола». */
+  floor?: boolean;
 }
 
 export interface Vec {
@@ -64,6 +87,8 @@ type Key = string;
 const key = (p: string, a: Axis): Key => `${p}:${a}`;
 
 export class Model {
+  /** Настройки высот: запасная высота горизонта над полом, пока нет ни одного замера пола. */
+  cfg = { fallbackHorizon: 1100 };
   points = new Map<string, Point>();
   vectors = new Map<string, Vec>();
   lines = new Map<string, Line>();
@@ -111,9 +136,10 @@ export class Model {
   }
 
   /** Собственное число точки. Если по оси уже есть задающий вектор, число становится проверкой (019). */
-  setOwn(point: string, axis: Axis, value: number | null): void {
+  setOwn(point: string, axis: Axis, value: number | null, mode?: HMode): void {
     const st = this.pt(point).axes[axis];
     st.own = value;
+    if (axis === 'h' && mode) st.mode = mode;
     if (value === null) {
       if (st.source?.kind === 'own' && this.ownValue(point, axis) === null) st.source = null;
     } else if (!st.source) {
@@ -171,12 +197,78 @@ export class Model {
     }
   }
 
+  // ---------- высоты ----------
+
+  setFloor(point: string, on: boolean): void {
+    this.pt(point).floor = on;
+  }
+
+  /** Общая горизонталь из панели высот: число от пола для отсчёта (решение 019, З1). */
+  addHeightLine(id: string, value: number): Line {
+    const line: Line = { id, kind: 'horizontal', points: [], axis: 'h', value };
+    this.lines.set(id, line);
+    return line;
+  }
+
+  /** Точка встаёт на горизонталь и получает высоту от неё, если по оси высоты ещё нет задающего. */
+  attachToHeightLine(point: string, lineId: string): void {
+    const p = this.pt(point);
+    const line = this.lines.get(lineId);
+    if (!line || line.kind !== 'horizontal') throw new Error(`нет горизонтали ${lineId}`);
+    if (!line.points.includes(point)) line.points.push(point);
+    p.hline = lineId;
+    if (!p.axes.h.source) p.axes.h.source = { kind: 'own' };
+  }
+
+  detachFromHeightLine(point: string): void {
+    const p = this.pt(point);
+    if (!p.hline) return;
+    const line = this.lines.get(p.hline);
+    if (line) line.points = line.points.filter(x => x !== point);
+    p.hline = null;
+    if (p.axes.h.source?.kind === 'own' && this.ownValue(point, 'h') === null) p.axes.h.source = null;
+  }
+
+  /** Горизонт лазера, пол для отсчёта и поверхность пола — по замерам пола (решение 010). */
+  heightsInfo(): HeightsInfo {
+    const floors = [...this.points.values()].filter(p => p.floor && p.axes.h.own !== null);
+    if (floors.length === 0) return { dRef: this.cfg.fallbackHorizon, refPoint: null, floorsUsed: 0, floorH: () => 0 };
+    // ближайший к перекрестию лазера — к началу системы лазера (b = g = 0)
+    let ref = floors[0]!;
+    let best = Infinity;
+    for (const p of floors) {
+      const d = Math.hypot(p.sketch[0], p.sketch[1]);
+      if (d < best) { best = d; ref = p; }
+    }
+    const dRef = ref.axes.h.own!;
+    const surface = new FloorSurface();
+    surface.fit(floors.map(p => [p.sketch[1], p.sketch[0], -p.axes.h.own!] as V3)); // [g, b, z от горизонта]
+    return { dRef, refPoint: ref.id, floorsUsed: floors.length, floorH: (b, g) => surface.heightAt(g, b) + dRef };
+  }
+
+  /** Высота от пола для отсчёта по тому, как ввёл автор (три способа, `HMode`). null — числа автора нет. */
+  ownHeight(point: string): number | null {
+    const p = this.pt(point);
+    const info = this.heightsInfo();
+    if (p.floor) return p.axes.h.own === null ? null : info.dRef - p.axes.h.own;
+    const raw = this.ownValue(point, 'h');
+    if (raw === null) return null;
+    const mode: HMode = p.axes.h.own !== null ? (p.axes.h.mode ?? 'ref') : 'ref';
+    if (mode === 'horizon') return info.dRef + (p.sketch[2] >= info.dRef ? 1 : -1) * raw; // знак по эскизу (решение 013)
+    if (mode === 'under') return info.floorH(p.sketch[0], p.sketch[1]) + raw;
+    return raw;
+  }
+
   // ---------- чтение ----------
 
   /** Собственное число: своё у точки, иначе шапка её линии по этой оси. */
   ownValue(point: string, axis: Axis): number | null {
     const p = this.pt(point);
     if (p.axes[axis].own !== null) return p.axes[axis].own;
+    if (axis === 'h') {
+      const hl = p.hline ? this.lines.get(p.hline) : undefined;
+      return hl && hl.value !== null ? hl.value : null;
+    }
     const line = p.line ? this.lines.get(p.line) : undefined;
     if (line && line.axis === axis && line.value !== null) return line.value;
     return null;
@@ -189,7 +281,7 @@ export class Model {
     visiting.add(k);
     try {
       const st = this.pt(point).axes[axis];
-      if (st.source?.kind === 'own') return this.ownValue(point, axis);
+      if (st.source?.kind === 'own') return axis === 'h' ? this.ownHeight(point) : this.ownValue(point, axis);
       if (st.source?.kind === 'vector') {
         const v = this.vec(st.source.vector);
         if (v.length === null) return null;
@@ -209,8 +301,14 @@ export class Model {
   checks(point: string, axis: Axis, value: number): Check[] {
     const st = this.pt(point).axes[axis];
     const out: Check[] = [];
-    const own = this.ownValue(point, axis);
+    const own = axis === 'h' ? this.ownHeight(point) : this.ownValue(point, axis);
     if (own !== null && st.source?.kind !== 'own') out.push({ kind: 'own', value: own, diff: own - value });
+    if (axis === 'h') {
+      // своё число точки задаёт, а горизонталь, на которую её поставили, проверяет
+      const p = this.pt(point);
+      const hl = p.hline ? this.lines.get(p.hline) : undefined;
+      if (hl && hl.value !== null && p.axes.h.own !== null && !p.floor) out.push({ kind: 'own', value: hl.value, diff: hl.value - value });
+    }
     for (const v of this.vectors.values()) {
       if (v.to !== point || v.axis !== axis || v.length === null) continue;
       if (st.source?.kind === 'vector' && st.source.vector === v.id) continue;
