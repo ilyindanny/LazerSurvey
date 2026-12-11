@@ -3,13 +3,14 @@ import defaults from '../config/defaults.json';
 import { Doc, BRUSH_REQUESTS } from '../core/doc.ts';
 import type { Brush, Cell, Marker } from '../core/doc.ts';
 import { calcEval, calcPress } from '../core/calc.ts';
-import { defaultTheta, nearestOnWalls, nearestVertex, snapAngle, snapOrtho } from '../core/plan.ts';
+import { defaultTheta, nearestOnWalls, nearestVertex, snapAngle, snapOrtho, vectorAxis } from '../core/plan.ts';
+import { exportDxf } from '../core/dxf.ts';
 import type { P2 } from '../core/plan.ts';
 import { AXES } from '../core/types.ts';
 import type { Axis } from '../core/types.ts';
 
-type Tool = 'select' | 'wall' | 'laser' | 'point';
-type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; axis: Axis } | null;
+type Tool = 'select' | 'wall' | 'laser' | 'point' | 'vector';
+type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; axis: Axis } | { kind: 'vgroup'; group: string; marker: string } | null;
 type Colors = typeof theme.light;
 
 const STORE_KEY = 'laser-survey-doc-v1';
@@ -19,6 +20,7 @@ const TOOL_HINT: Record<Tool, string> = {
   wall: 'Стена: касания ставят углы, двойное касание — конец',
   laser: 'Лазер: нажмите и тяните, поворот прилипает к стенам',
   point: 'Точка: касание по стене ставит, двойное — вертикаль',
+  vector: 'Вектор: коснитесь источника, затем стены или точки',
 };
 
 const docOpts = { verticalHeights: defaults.verticalHeightsMm, singleHeight: defaults.singleHeightMm };
@@ -32,6 +34,8 @@ export class App {
   input = '';
   history: string[] = [];
   wallDraft: P2[] = [];
+  vecFrom: string | null = null;
+  vecAxis: 'b' | 'g' | null = null;
   hover: P2 | null = null;
   scale = defaults.initialScalePxPerMm;
   ox = 60;
@@ -46,7 +50,7 @@ export class App {
   private colors: Colors = theme.light;
   private dark = matchMedia('(prefers-color-scheme: dark)');
   private ptrs = new Map<number, { x: number; y: number }>();
-  private drag: null | { kind: 'pan' | 'marker' | 'laser' | 'rotate' | 'pinch'; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number } } = null;
+  private drag: null | { kind: 'pan' | 'marker' | 'laser' | 'rotate' | 'pinch' | 'vec'; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number } } = null;
   private lastTap = { t: 0, x: 0, y: 0 };
 
   constructor(root: HTMLElement) {
@@ -163,7 +167,14 @@ export class App {
       tb('Лазер', this.tool === 'laser' ? 'on' : '', 'tool', 'data-tool="laser"') +
       '<span class="sep"></span>' +
       brush('blue', 'Синяя', sw(c.blueAxis)) + brush('green', 'Зелёная', sw(c.greenAxis)) + brush('both', 'Обе', half) +
-      '<span class="sep"></span>' + tb('Новый', '', 'new');
+      '<span class="sep"></span>' +
+      tb('Вектор', this.tool === 'vector' ? 'on' : '', 'tool', 'data-tool="vector"') +
+      (this.tool === 'vector'
+        ? tb('Авто', this.vecAxis === null ? 'on' : '', 'vaxis', 'data-axis=""') +
+          tb(`${sw(c.blueAxis)}Синий`, this.vecAxis === 'b' ? 'on' : '', 'vaxis', 'data-axis="b"') +
+          tb(`${sw(c.greenAxis)}Зелёный`, this.vecAxis === 'g' ? 'on' : '', 'vaxis', 'data-axis="g"')
+        : '') +
+      '<span class="sep"></span>' + tb('Выгрузить DXF', '', 'dxf') + tb('Новый', '', 'new');
   }
 
   // ---------- правое меню ----------
@@ -181,6 +192,11 @@ export class App {
     const f = this.focus;
     if (!f) return '';
     if (f.kind === 'header') return `Вся вертикаль · ${AXIS_NAME[f.axis]}`;
+    if (f.kind === 'vgroup') return 'Длина вектора · вся колонка';
+    if (f.cell.vector) {
+      const mk = this.doc.markerOfPoint(f.cell.point);
+      return `${mk ? this.doc.pointLabel(mk, f.cell.point) : 'Точка'} · длина вектора`;
+    }
     const m = this.doc.markerOfPoint(f.cell.point);
     return `${m ? this.doc.pointLabel(m, f.cell.point) : 'Точка'} · ${AXIS_NAME[f.cell.axis]}`;
   }
@@ -207,19 +223,36 @@ export class App {
         html += '</div>';
       }
       const solved = d.model.solve();
+      const cells = d.cells();
+      const incoming = d.incoming(m);
+      const groups = new Map<string, typeof incoming>();
+      for (const v of incoming) { const k = v.group ?? v.id; groups.set(k, [...(groups.get(k) ?? []), v]); }
+      for (const [gid, vs] of groups) {
+        if (vs.length < 2) continue;
+        const common = vs.every(v => v.length !== null && v.length === vs[0]!.length) ? this.fmt(vs[0]!.length!) : '—';
+        html += '<div class="prow hdr"><span class="lbl">Длина вектора</span>';
+        for (const a of AXES) {
+          if (a !== vs[0]!.axis) { html += '<div></div>'; continue; }
+          const foc = this.focus?.kind === 'vgroup' && this.focus.group === gid;
+          html += `<div class="pcell ${a} ${foc ? 'focus' : ''}"><button class="pv ${common === '—' ? 'ghost' : ''}" data-act="focus-g" data-g="${gid}" data-m="${m.id}">${common}</button></div>`;
+        }
+        html += '</div>';
+      }
       for (const pid of [...m.pointIds].reverse()) {
         const p = d.model.points.get(pid)!;
         html += `<div class="prow"><span class="lbl">${d.pointLabel(m, pid)}</span>`;
         for (const a of AXES) {
           const auth = d.model.authored(pid, a);
           const foc = this.focus?.kind === 'cell' && this.focus.cell.point === pid && this.focus.cell.axis === a;
-          const val = auth !== null ? this.fmt(auth) : this.fmt(solved.get(pid)![a].value);
+          const wv = cells.find(c => c.point === pid && c.axis === a)?.vector;
+          const val = auth !== null ? this.fmt(auth) : wv ? '—' : this.fmt(solved.get(pid)![a].value);
           html += `<div class="pcell ${a} ${foc ? 'focus' : ''}">` +
             `<button class="rq ${a} ${p.axes[a].request ? 'on' : ''}" data-act="req" data-p="${pid}" data-axis="${a}" title="запрос"><i></i></button>` +
-            `<button class="pv ${auth === null ? 'ghost' : ''}" data-act="focus" data-p="${pid}" data-axis="${a}">${val}</button></div>`;
+            `<button class="pv ${auth === null ? 'ghost' : ''}" data-act="focus" data-p="${pid}" data-axis="${a}" ${wv ? `data-v="${wv}"` : ''}>${val}</button></div>`;
         }
         html += '</div>';
       }
+      if (incoming.length) html += `<button class="mini" data-act="delvec" data-m="${m.id}">Убрать вектор</button>`;
       html += '</div>';
     }
 
@@ -263,7 +296,15 @@ export class App {
       case 'redo': this.doRedo(); break;
       case 'delete': if (this.selected) { const id = this.selected; this.mutate(() => this.doc.removeMarker(id)); } break;
       case 'key': this.press(ds.key!); break;
-      case 'focus': this.focus = { kind: 'cell', cell: { point: ds.p!, axis: ds.axis as Axis } }; this.input = ''; this.refresh(); break;
+      case 'focus': this.focus = { kind: 'cell', cell: { point: ds.p!, axis: ds.axis as Axis, ...(ds.v ? { vector: ds.v } : {}) } }; this.input = ''; this.refresh(); break;
+      case 'focus-g': this.focus = { kind: 'vgroup', group: ds.g!, marker: ds.m! }; this.input = ''; this.refresh(); break;
+      case 'vaxis': this.vecAxis = ds.axis === '' ? null : (ds.axis as Axis as 'b' | 'g'); this.refresh(); break;
+      case 'dxf': this.downloadDxf(); break;
+      case 'delvec': {
+        const m = this.doc.markers.find(x => x.id === ds.m);
+        if (m) this.mutate(() => { for (const v of this.doc.incoming(m)) this.doc.model.removeVector(v.id); });
+        break;
+      }
       case 'focus-h': this.focus = { kind: 'header', marker: ds.m!, axis: ds.axis as Axis }; this.input = ''; this.refresh(); break;
       case 'req': {
         const p = ds.p!, ax = ds.axis as Axis;
@@ -276,6 +317,7 @@ export class App {
 
   private setTool(t: Tool): void {
     if (this.tool === 'wall' && t !== 'wall') this.finishWall();
+    this.vecFrom = null;
     this.tool = t;
     this.refresh();
   }
@@ -313,6 +355,7 @@ export class App {
       const label = this.focusLabel();
       this.mutate(() => {
         if (f.kind === 'header') this.doc.setHeader(f.marker, f.axis, val);
+        else if (f.kind === 'vgroup') this.doc.setGroupLength(f.group, val);
         else this.doc.setCell(f.cell, val);
       });
       this.history.unshift(`${label} = ${this.fmt(val)}`);
@@ -329,7 +372,11 @@ export class App {
     let next: Cell | null = null;
     if (!from) next = d.nextEmpty(null);
     else if (from.kind === 'cell') next = d.nextEmpty(from.cell);
-    else {
+    else if (from.kind === 'vgroup') {
+      const m = d.marker(from.marker);
+      const own = d.cells().filter(c => m.pointIds.includes(c.point));
+      next = d.nextEmpty(own[own.length - 1] ?? null);
+    } else {
       const m = d.marker(from.marker);
       next = d.cells().find(c => m.pointIds.includes(c.point) && d.isEmpty(c)) ?? d.nextEmpty({ point: m.pointIds[m.pointIds.length - 1]!, axis: 'h' });
     }
@@ -343,6 +390,43 @@ export class App {
     const m = this.selMarker();
     const c = m ? this.doc.cells().find(x => m.pointIds.includes(x.point) && this.doc.isEmpty(x)) : null;
     this.focus = c ? { kind: 'cell', cell: c } : null;
+  }
+
+  private downloadDxf(): void {
+    const out = exportDxf(this.doc);
+    const name = `laser-survey-${new Date().toISOString().slice(0, 10)}.dxf`;
+    const url = URL.createObjectURL(new Blob([out.text], { type: 'application/dxf' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    this.history.unshift(`DXF: точек ${out.pointsOut.length}, пропущено ${out.skipped.length}`);
+    this.renderMenu();
+  }
+
+  /** Вектор от значка к стене или к другому значку. Ось — по направлению, если не выбрана вручную. */
+  private dropVector(srcId: string, p: P2): void {
+    const d = this.doc;
+    const src = d.markers.find(m => m.id === srcId);
+    this.vecFrom = null;
+    if (!src || !d.laser) { this.refresh(); return; }
+    const world = this.toWorld(p.x, p.y);
+    const tm = this.markerAt(p.x, p.y);
+    let target: { marker: string } | { at: P2 } | null = null;
+    let to: P2 | null = null;
+    if (tm && tm.id !== src.id) { target = { marker: tm.id }; to = tm; }
+    else {
+      const hit = nearestOnWalls(d.walls, world, defaults.wallSnapPx / this.scale);
+      if (hit) { target = { at: hit.point }; to = hit.point; }
+    }
+    if (!target || !to) { this.refresh(); return; }
+    const auto = vectorAxis(d.laser, src, to, defaults.vectorDirectionThresholdDeg);
+    const axis = this.vecAxis ?? auto.axis;
+    const sign: 1 | -1 = axis === auto.axis ? auto.sign : vectorAxis(d.laser, src, to, axis === 'g' ? 90 : 0).sign;
+    this.mutate(() => {
+      const res = d.addVectorFrom(src.id, target!, axis, sign);
+      this.selectMarker(res.target.id);
+    });
   }
 
   // ---------- стена ----------
@@ -424,6 +508,10 @@ export class App {
       return;
     }
     const mk = this.tool !== 'wall' ? this.markerAt(p.x, p.y) : null;
+    if (mk && this.tool === 'vector') {
+      this.drag = { kind: 'vec', id: mk.id, ...base };
+      return;
+    }
     if (mk) {
       if (this.selected !== mk.id) { this.selectMarker(mk.id); this.refresh(); }
       this.drag = { kind: 'marker', id: mk.id, ...base };
@@ -441,6 +529,7 @@ export class App {
     const d = this.drag;
     if (!d) {
       if (this.tool === 'wall' && this.wallDraft.length) { this.hover = this.wallPoint(world); this.render(); }
+      else if (this.tool === 'vector' && this.vecFrom) { this.hover = world; this.render(); }
       return;
     }
     if (d.kind === 'pinch' && d.pinch && this.ptrs.size >= 2) {
@@ -456,7 +545,11 @@ export class App {
     }
     if (!had) return;
     if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < 6) return;
-    if (d.kind === 'pan') {
+    if (d.kind === 'vec') {
+      d.moved = true;
+      this.hover = world;
+      this.render();
+    } else if (d.kind === 'pan') {
       this.ox += p.x - d.sx; this.oy += p.y - d.sy;
       d.sx = p.x; d.sy = p.y; d.moved = true;
       this.render();
@@ -488,6 +581,15 @@ export class App {
     if (d.kind === 'pinch') { if (this.ptrs.size === 0) this.drag = null; return; }
     this.drag = null;
     if (d.kind === 'rotate' || d.kind === 'laser') { this.afterChange(); return; }
+    if (d.kind === 'vec') {
+      this.hover = null;
+      if (d.moved) { this.dropVector(d.id!, p); return; }
+      if (this.vecFrom && this.vecFrom !== d.id) { this.dropVector(this.vecFrom, p); return; }
+      if (this.vecFrom === d.id) this.vecFrom = null;
+      else { this.vecFrom = d.id!; this.selectMarker(d.id!); }
+      this.refresh();
+      return;
+    }
     if (d.kind === 'marker') { if (d.moved) this.afterChange(); else this.tap(p, true); return; }
     if (d.kind === 'pan' && !d.moved) this.tap(p, false);
   }
@@ -518,6 +620,10 @@ export class App {
         const m = this.doc.addPointMarker(hit.point, this.brush);
         this.selectMarker(m.id);
       });
+      return;
+    }
+    if (this.tool === 'vector') {
+      if (this.vecFrom) this.dropVector(this.vecFrom, p);
       return;
     }
     if (this.tool === 'select') {
@@ -555,8 +661,52 @@ export class App {
     const l = this.doc.laser;
     if (l) this.drawLaser(l);
 
+    this.drawVectors();
+    if (this.tool === 'vector' && this.vecFrom && this.hover) {
+      const src = this.doc.markers.find(m => m.id === this.vecFrom);
+      if (src) {
+        const a = this.toScreen(src), b = this.toScreen(this.hover);
+        ctx.strokeStyle = c.vectorArrow; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
     // значки точек
     for (const m of this.doc.markers) this.drawMarker(m, m.id === this.selected);
+  }
+
+  private drawVectors(): void {
+    const ctx = this.ctx, c = this.colors;
+    const drawn = new Set<string>();
+    for (const v of this.doc.model.vectors.values()) {
+      const sm = this.doc.markerOfPoint(v.from), tm = this.doc.markerOfPoint(v.to);
+      if (!sm || !tm) continue;
+      const k = `${sm.id}>${tm.id}`;
+      if (drawn.has(k)) continue;
+      drawn.add(k);
+      const a = this.toScreen(sm), b = this.toScreen(tm);
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 40) continue;
+      const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+      const pad = defaults.pointRadiusPx + 10;
+      const x1 = a.x + ux * pad, y1 = a.y + uy * pad, x2 = b.x - ux * pad, y2 = b.y - uy * pad;
+      ctx.strokeStyle = c.vectorArrow; ctx.fillStyle = c.vectorArrow; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - ux * 10 - uy * 5, y2 - uy * 10 + ux * 5);
+      ctx.lineTo(x2 - ux * 10 + uy * 5, y2 - uy * 10 - ux * 5);
+      ctx.closePath(); ctx.fill();
+      const lens = [...this.doc.model.vectors.values()].filter(x => this.doc.markerOfPoint(x.from) === sm && this.doc.markerOfPoint(x.to) === tm && x.length !== null).map(x => x.length!);
+      if (lens.length) {
+        ctx.fillStyle = c.vectorArrow;
+        ctx.font = '12px -apple-system, system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.fillText(lens.every(x => x === lens[0]) ? this.fmt(lens[0]!) : `${this.fmt(Math.min(...lens))}…${this.fmt(Math.max(...lens))}`, (x1 + x2) / 2, (y1 + y2) / 2 - 4);
+        ctx.textAlign = 'start';
+      }
+    }
   }
 
   private path(pts: P2[]): void {

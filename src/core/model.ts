@@ -32,6 +32,8 @@ export interface Vec {
   sign: 1 | -1;
   /** Прямой прострел: поперечная ось цели берётся от источника. */
   direct: boolean;
+  /** Векторы одной колонки (от вертикали в вертикаль) делят группу: общая шапка длины. */
+  group?: string;
 }
 
 /** Шапка линии: одно число на вертикаль или горизонталь. Источник тот же, что у собственных чисел точки (019, З1). */
@@ -119,7 +121,7 @@ export class Model {
     }
   }
 
-  addVector(v: { id: string; from: string; to: string; axis: Axis; length?: number | null; sign?: 1 | -1; direct?: boolean }): Vec {
+  addVector(v: { id: string; from: string; to: string; axis: Axis; length?: number | null; sign?: 1 | -1; direct?: boolean; group?: string }): Vec {
     if (this.vectors.has(v.id)) throw new Error(`вектор ${v.id} уже есть`);
     this.pt(v.from);
     this.pt(v.to);
@@ -127,6 +129,7 @@ export class Model {
       id: v.id, from: v.from, to: v.to, axis: v.axis,
       length: null, sign: v.sign ?? 1, direct: v.direct ?? true,
     };
+    if (v.group) vec.group = v.group;
     this.vectors.set(vec.id, vec);
     if (v.length !== undefined && v.length !== null) this.setVectorLength(vec.id, v.length);
     return vec;

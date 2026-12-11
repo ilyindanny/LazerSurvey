@@ -104,3 +104,12 @@ export function defaultTheta(walls: Wall[], p: P2): number {
   const a = hit.wall.pts[hit.seg]!, b = hit.wall.pts[hit.seg + 1]!;
   return normalize90(Math.atan2(b.y - a.y, b.x - a.x) * DEG) * RAD;
 }
+
+/** Какую ось задаёт вектор: по направлению прострела в системе лазера, порог в градусах от оси g (решение 003). */
+export function vectorAxis(l: Laser, from: P2, to: P2, thresholdDeg: number): { axis: 'b' | 'g'; sign: 1 | -1 } {
+  const a = toLaser(l, from), b = toLaser(l, to);
+  const dg = b.g - a.g, db = b.b - a.b;
+  const ang = Math.atan2(Math.abs(db), Math.abs(dg)) * DEG; // 0° — вдоль g, 90° — вдоль b
+  if (ang < thresholdDeg) return { axis: 'g', sign: dg < 0 ? -1 : 1 };
+  return { axis: 'b', sign: db < 0 ? -1 : 1 };
+}

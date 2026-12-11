@@ -22,7 +22,8 @@ export interface DocOptions {
   singleHeight: number;
 }
 
-export interface Cell { point: string; axis: Axis }
+/** Ячейка ввода: ось точки или (если задан vector) длина вектора, заполняющего эту ось. */
+export interface Cell { point: string; axis: Axis; vector?: string }
 
 export type Brush = 'blue' | 'green' | 'both';
 export const BRUSH_REQUESTS: Record<Brush, Axis[]> = { blue: ['b'], green: ['g'], both: ['b', 'g'] };
@@ -58,13 +59,52 @@ export class Doc {
 
   /** Одиночная точка на виде сверху. Лазера нет — точку ставить некуда. */
   addPointMarker(at: P2, brush: Brush): Marker {
+    return this.addMarker(at, BRUSH_REQUESTS[brush]);
+  }
+
+  addMarker(at: P2, requests: Axis[], height = this.opts.singleHeight): Marker {
     if (!this.laser) throw new Error('нет лазера');
     const pid = this.newId('P');
     const { g, b } = toLaser(this.laser, at);
-    this.model.addPoint(pid, [b, g, this.opts.singleHeight], BRUSH_REQUESTS[brush]);
+    this.model.addPoint(pid, [b, g, height], requests);
     const m: Marker = { id: this.newId('M'), x: at.x, y: at.y, pointIds: [pid], lineId: null };
     this.markers.push(m);
     return m;
+  }
+
+  /**
+   * Вектор от значка к цели. Цель — существующий значок или место на стене (тогда создаётся новый значок
+   * с такой же колонкой точек и с запросом на ось вектора). Длины пока пустые: вектор ждёт число.
+   */
+  addVectorFrom(sourceId: string, target: { marker: string } | { at: P2 }, axis: 'b' | 'g', sign: 1 | -1): { target: Marker; vectors: Vec[] } {
+    const src = this.marker(sourceId);
+    let tgt: Marker;
+    if ('marker' in target) tgt = this.marker(target.marker);
+    else {
+      tgt = this.addMarker(target.at, [axis], this.model.points.get(src.pointIds[0]!)!.sketch[2]);
+      if (src.pointIds.length > 1) {
+        this.makeVertical(tgt.id);
+        // высоты цели — как у источника: прострел горизонтальный
+        tgt.pointIds.forEach((pid, i) => {
+          const sp = this.model.points.get(src.pointIds[i]!);
+          if (sp) this.model.points.get(pid)!.sketch[2] = sp.sketch[2];
+        });
+      }
+    }
+    const pairs: [string, string][] = [];
+    if (src.pointIds.length === tgt.pointIds.length) src.pointIds.forEach((p, i) => pairs.push([p, tgt.pointIds[i]!]));
+    else pairs.push([src.pointIds[Math.floor(src.pointIds.length / 2)]!, tgt.pointIds[Math.floor(tgt.pointIds.length / 2)]!]);
+    const group = pairs.length > 1 ? this.newId('G') : undefined;
+    const vectors = pairs.map(([from, to]) => {
+      this.model.setRequest(to, axis, true);
+      return this.model.addVector({ id: this.newId('V'), from, to, axis, sign, group });
+    });
+    return { target: tgt, vectors };
+  }
+
+  /** Векторы, входящие в точки значка. */
+  incoming(m: Marker): Vec[] {
+    return [...this.model.vectors.values()].filter(v => m.pointIds.includes(v.to));
   }
 
   /** Двойной клик: из точки вертикаль из трёх точек, низ / середина / верх. Высоты — из эскиза, потом их даёт поле. */
@@ -123,36 +163,50 @@ export class Doc {
     this.syncSketch();
   }
 
-  /** Все ячейки запросов в порядке заполнения: значки по созданию, точки снизу вверх, оси b, g, h. */
+  /**
+   * Все ячейки в порядке заполнения: значки по созданию, точки снизу вверх, оси b, g, h.
+   * Запрос оси, которую ждёт вектор без длины, заменяется ячейкой длины этого вектора.
+   */
   cells(): Cell[] {
     const out: Cell[] = [];
     for (const m of this.markers) for (const pid of m.pointIds) {
       const p = this.model.points.get(pid)!;
-      for (const a of AXES) if (p.axes[a].request) out.push({ point: pid, axis: a });
+      for (const a of AXES) {
+        if (!p.axes[a].request) continue;
+        const waiting = [...this.model.vectors.values()].find(v => v.to === pid && v.axis === a && v.length === null);
+        out.push(waiting ? { point: pid, axis: a, vector: waiting.id } : { point: pid, axis: a });
+      }
     }
     return out;
   }
 
-  /** Пустой запрос: по оси есть запрос, а числа автора нет. */
+  /** Пустая ячейка: нет числа автора (для длины — нет длины). */
   isEmpty(c: Cell): boolean {
+    if (c.vector) return this.model.vectors.get(c.vector)?.length === null;
     return this.model.authored(c.point, c.axis) === null;
   }
 
   /** Следующий пустой запрос после ячейки (по кругу). Без ячейки — первый пустой. */
   nextEmpty(after: Cell | null): Cell | null {
     const cells = this.cells();
-    const empties = cells.filter(c => this.isEmpty(c) && !(after && c.point === after.point && c.axis === after.axis));
+    const same = (a: Cell, b: Cell) => a.point === b.point && a.axis === b.axis;
+    const empties = cells.filter(c => this.isEmpty(c) && !(after && same(c, after)));
     if (empties.length === 0) return null;
     if (!after) return empties[0]!;
-    const idx = cells.findIndex(c => c.point === after.point && c.axis === after.axis);
+    const idx = cells.findIndex(c => same(c, after));
     if (idx < 0) return empties[0]!;
-    const rank = new Map(cells.map((c, i) => [`${c.point}:${c.axis}`, i]));
-    for (const c of empties) if (rank.get(`${c.point}:${c.axis}`)! > idx) return c;
+    for (const c of empties) if (cells.indexOf(c) > idx) return c;
     return empties[0]!;
   }
 
   setCell(c: Cell, value: number): void {
-    this.model.setOwn(c.point, c.axis, value);
+    if (c.vector) this.model.setVectorLength(c.vector, value);
+    else this.model.setOwn(c.point, c.axis, value);
+  }
+
+  /** Длина для всей колонки векторов сразу (шапка вектора от вертикали). */
+  setGroupLength(group: string, value: number): void {
+    for (const v of this.model.vectors.values()) if (v.group === group) this.model.setVectorLength(v.id, value);
   }
 
   /** Число на всю вертикаль (шапка линии). */
