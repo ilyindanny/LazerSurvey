@@ -93,6 +93,13 @@ export class Model {
   setHeader(lineId: string, axis: Axis, value: number): void {
     const line = this.lines.get(lineId);
     if (!line) throw new Error(`нет линии ${lineId}`);
+    if (line.axis && line.axis !== axis) {
+      // шапка перешла на другую ось: прежняя больше не задаёт числа
+      for (const pid of line.points) {
+        const st = this.pt(pid).axes[line.axis];
+        if (st.source?.kind === 'own' && st.own === null) st.source = null;
+      }
+    }
     line.axis = axis;
     line.value = value;
     for (const pid of line.points) {

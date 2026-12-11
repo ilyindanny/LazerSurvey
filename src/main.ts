@@ -1,6 +1,7 @@
-import theme from './config/theme.json';
+import './ui/style.css';
+import { App } from './ui/app.ts';
 
-const app = document.getElementById('app');
-if (app) {
-  app.style.background = theme.light.canvasBg;
+const root = document.getElementById('app');
+if (root) {
+  (window as unknown as { __app: App }).__app = new App(root);
 }

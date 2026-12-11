@@ -12,7 +12,15 @@
     "greenAxis": "#3D9A62",
     "heightTriangle": "#9B6EC6",
     "textPrimary": "#1E2226",
-    "textMuted": "#8B939C"
+    "textMuted": "#8B939C",
+    "hover": "rgba(0,0,0,0.05)",
+    "cellBg": "rgba(255,255,255,0.55)",
+    "focusBg": "rgba(255,255,255,0.95)",
+    "keyBg": "rgba(255,255,255,0.6)",
+    "keyOp": "rgba(239,227,196,0.8)",
+    "pointEmpty": "#FFFFFF",
+    "selectHalo": "rgba(120, 204, 198, 0.9)",
+    "laserBody": "#2B2A27"
   },
   "dark": {
     "canvasBg": "#14171A",
@@ -27,6 +35,14 @@
     "greenAxis": "#56B87D",
     "heightTriangle": "#B589DE",
     "textPrimary": "#ECEFF4",
-    "textMuted": "#7D8590"
+    "textMuted": "#7D8590",
+    "hover": "rgba(255,255,255,0.08)",
+    "cellBg": "rgba(255,255,255,0.08)",
+    "focusBg": "rgba(255,255,255,0.18)",
+    "keyBg": "rgba(255,255,255,0.10)",
+    "keyOp": "rgba(120,100,50,0.45)",
+    "pointEmpty": "#14171A",
+    "selectHalo": "rgba(110, 196, 190, 0.9)",
+    "laserBody": "#ECEBE6"
   }
 }
