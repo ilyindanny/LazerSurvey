@@ -138,6 +138,55 @@
       ],
       "done_when": "Адрес приложения записан в progress.md и STATUS.md; автор установил его на iPad с этого адреса и проверил в авиарежиме.",
       "notes": "Автор подтвердил: адрес https://ilyindanny.github.io/LazerSurvey/ установлен на iPad и работает в авиарежиме."
+    },
+    {
+      "id": "T011",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Ядро: высоты",
+      "do": "По docs/spec/heights.md: ноль высоты в ядре — горизонт лазера; замеры пола и поверхность пола (FloorSurface из cloud.ts годится); пол для отсчёта — замер, ближайший к перекрестию (источник в defaults.json); три способа дать высоту (от горизонта, общая горизонталь как шапка линии, от пола под точкой); всё, что видит автор и DXF, — от пола для отсчёта. Знак по эскизу.",
+      "read": [
+        "docs/spec/heights.md",
+        "docs/ui/front-view.md",
+        "docs/spec/point.md",
+        "docs/decisions.md",
+        "research/002-scenarios/04-heights.md"
+      ],
+      "done_when": "Тест сценария 04 в числах проходит (Z линии 900 = 900, потолочная точка, высоты от поля в пределах пол–потолок); старые тесты проходят.",
+      "notes": ""
+    },
+    {
+      "id": "T012",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Вид спереди и панель высот",
+      "do": "По docs/ui/front-view.md и heights.md: вид стены спереди с переходом из вида сверху; вертикали и точки на своих высотах; горизонт лазера; панель высот слева сверху с 6 слотами и пресетами, направляющие прилипания; треугольник высоты; ввод калькулятором с Enter снизу вверх; заготовленная высота стены.",
+      "read": [
+        "docs/spec/heights.md",
+        "docs/ui/front-view.md",
+        "docs/spec/point.md",
+        "docs/decisions.md",
+        "research/002-scenarios/04-heights.md",
+        "docs/sources/2026-12-v3-architecture.md §8"
+      ],
+      "done_when": "Автор на iPad (по адресу Pages) проходит сценарий 04 и подтверждает.",
+      "notes": ""
+    },
+    {
+      "id": "T013",
+      "owner": "builder",
+      "status": "todo",
+      "title": "DXF с высотами и запись в отчёт",
+      "do": "Проверить, что Z в DXF идёт от пола для отсчёта. Добавить в DXF линию пола под стенами (по поверхности пола) и верх стен на заготовленной высоте как линии слоя WALLS. В отчёт progress.md — DXF сценария 04 приложить файлом в tests/fixtures/.",
+      "read": [
+        "docs/spec/heights.md",
+        "docs/ui/front-view.md",
+        "docs/spec/point.md",
+        "docs/decisions.md",
+        "research/002-scenarios/04-heights.md"
+      ],
+      "done_when": "tests/fixtures/scenario04.dxf лежит в репозитории, тест проверяет его Z.",
+      "notes": ""
     }
   ]
 }
