@@ -14,12 +14,12 @@
     {
       "id": "T002",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Проверить, что старые тесты v3 запускаются",
       "do": "В legacy/v3-core выполнить каждый файл из tests/ командой: node --experimental-strip-types --no-warnings tests/<файл>.ts. Ничего не исправлять.",
       "read": ["CLAUDE.md"],
       "done_when": "В plan/progress.md записана версия Node и последняя строка вывода каждого из четырёх тестов.",
-      "notes": ""
+      "notes": "Все четыре теста прошли, Node v26.15.0."
     },
     {
       "id": "T003",
