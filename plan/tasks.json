@@ -42,7 +42,7 @@
     {
       "id": "T004",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Каркас приложения",
       "do": "В корне: Vite + TypeScript (strict), без фреймворков. Папки src/core (модель, без DOM), src/ui, tests. Скрипты: npm run dev (с --host, чтобы открывался на iPad), npm test (node --experimental-strip-types для tests/*.test.ts или vitest — на выбор). Все числа стиля и пороги — в src/config/theme.json и defaults.json. serve.sh оставить для lab/.",
       "read": [
@@ -50,7 +50,7 @@
         "docs/spec/platform.md (если есть), иначе docs/sources/2026-12-v3-architecture.md §1"
       ],
       "done_when": "npm run dev открывает пустую страницу на Маке и iPad; npm test проходит пустой тест. Адреса — в progress.md.",
-      "notes": ""
+      "notes": "Vite 6 + TS strict. npm run dev (--host) и npm test работают. Тесты на node:test, без vitest. Не проверено на iPad, только curl по IP."
     },
     {
       "id": "T005",

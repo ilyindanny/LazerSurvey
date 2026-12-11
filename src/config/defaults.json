@@ -1,0 +1,6 @@
+{
+  "units": "mm",
+  "vectorDirectionThresholdDeg": 45,
+  "orthoSnapDeg": 5,
+  "pointRadiusPx": 7
+}
