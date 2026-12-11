@@ -4,12 +4,12 @@
     {
       "id": "T001",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Завести git и первый коммит",
       "do": "git init в корне папки. Добавить .gitignore (node_modules, .DS_Store, dist, *.log). Первый коммит со всем текущим содержимым.",
       "read": ["STATUS.md", "docs/process.md"],
       "done_when": "git log показывает первый коммит, git status чистый.",
-      "notes": ""
+      "notes": "Готово, коммит 277cee4. Добавлен remote origin (без push)."
     },
     {
       "id": "T002",
