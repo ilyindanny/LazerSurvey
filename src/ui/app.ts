@@ -5,6 +5,8 @@ import type { Brush, Cell, Marker } from '../core/doc.ts';
 import { calcEval, calcPress } from '../core/calc.ts';
 import { defaultTheta, nearestOnWalls, nearestVertex, snapAngle, snapOrtho, vectorAxis } from '../core/plan.ts';
 import { exportDxf } from '../core/dxf.ts';
+import { Library } from '../core/library.ts';
+import { IdbKv, requestPersistent } from './idb.ts';
 import type { P2 } from '../core/plan.ts';
 import { AXES } from '../core/types.ts';
 import type { Axis } from '../core/types.ts';
@@ -13,7 +15,7 @@ type Tool = 'select' | 'wall' | 'laser' | 'point' | 'vector';
 type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; axis: Axis } | { kind: 'vgroup'; group: string; marker: string } | null;
 type Colors = typeof theme.light;
 
-const STORE_KEY = 'laser-survey-doc-v1';
+const OLD_STORE_KEY = 'laser-survey-doc-v1'; // прежнее хранение в localStorage: переносим один раз
 const AXIS_NAME: Record<Axis, string> = { b: 'синяя', g: 'зелёная', h: 'высота' };
 const TOOL_HINT: Record<Tool, string> = {
   select: 'Выбор: нажмите на значок, тяните сцену',
@@ -27,6 +29,12 @@ const docOpts = { verticalHeights: defaults.verticalHeightsMm, singleHeight: def
 
 export class App {
   doc: Doc;
+  lib: Library;
+  objectId: string;
+  zoneId: string;
+  modal = false;
+  snaps: { seq: number; savedAt: number | null; valid: boolean }[] = [];
+  private pending: Promise<unknown> = Promise.resolve();
   tool: Tool = 'select';
   brush: Brush = 'blue';
   selected: string | null = null;
@@ -47,19 +55,47 @@ export class App {
   private ctx: CanvasRenderingContext2D;
   private top: HTMLElement;
   private menu: HTMLElement;
+  private modalEl!: HTMLElement;
   private colors: Colors = theme.light;
   private dark = matchMedia('(prefers-color-scheme: dark)');
   private ptrs = new Map<number, { x: number; y: number }>();
   private drag: null | { kind: 'pan' | 'marker' | 'laser' | 'rotate' | 'pinch' | 'vec'; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number } } = null;
   private lastTap = { t: 0, x: 0, y: 0 };
 
-  constructor(root: HTMLElement) {
-    this.doc = this.load() ?? new Doc(docOpts);
-    root.innerHTML = '<canvas id="plan"></canvas><div id="top"></div><div id="menu"></div>';
+  /** Запуск: открыть хранилище, перенести старое, найти последнюю зону и загрузить её документ. */
+  static async start(root: HTMLElement): Promise<App> {
+    const lib = new Library(new IdbKv());
+    await lib.init();
+    void requestPersistent();
+    if (lib.index.objects.length === 0) {
+      const o = await lib.createObject('Объект 1');
+      try {
+        const old = localStorage.getItem(OLD_STORE_KEY);
+        if (old) { Doc.fromJSON(old, docOpts); await lib.saveZone(o.zones[0]!.id, old); localStorage.removeItem(OLD_STORE_KEY); }
+      } catch { /* старого документа нет или он не читается */ }
+    }
+    let act = lib.index.active;
+    if (!act || !lib.index.objects.some(o => o.id === act!.object)) {
+      const o = lib.index.objects[0]!;
+      act = { object: o.id, zone: o.zones[0]!.id };
+      await lib.setActive(act.object, act.zone);
+    }
+    let doc: Doc | null = null;
+    try { const j = await lib.loadZone(act.zone); doc = j ? Doc.fromJSON(j, docOpts) : null; } catch { doc = null; }
+    return new App(root, lib, act.object, act.zone, doc ?? new Doc(docOpts));
+  }
+
+  private constructor(root: HTMLElement, lib: Library, objectId: string, zoneId: string, doc: Doc) {
+    this.lib = lib;
+    this.objectId = objectId;
+    this.zoneId = zoneId;
+    this.doc = doc;
+    root.innerHTML = '<canvas id="plan"></canvas><div id="top"></div><div id="menu"></div><div id="modal" hidden></div>';
     this.canvas = root.querySelector('#plan') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
     this.top = root.querySelector('#top') as HTMLElement;
     this.menu = root.querySelector('#menu') as HTMLElement;
+    this.modalEl = root.querySelector('#modal') as HTMLElement;
     this.applyTheme();
     this.dark.addEventListener('change', () => { this.applyTheme(); this.render(); });
     new ResizeObserver(() => this.resize()).observe(this.canvas);
@@ -72,15 +108,15 @@ export class App {
 
   // ---------- состояние ----------
 
-  private load(): Doc | null {
-    try {
-      const s = localStorage.getItem(STORE_KEY);
-      return s ? Doc.fromJSON(s, docOpts) : null;
-    } catch { return null; }
-  }
-
-  private save(): void {
-    try { localStorage.setItem(STORE_KEY, this.doc.toJSON()); } catch { /* память переполнена или запрещена */ }
+  /** Запись зоны: каждое изменение уходит сразу новым снимком, записи идут по очереди. */
+  private save(): Promise<unknown> {
+    const json = this.doc.toJSON();
+    const zone = this.zoneId;
+    this.pending = this.pending.then(() => this.lib.saveZone(zone, json)).catch(() => {
+      this.history.unshift('Не удалось сохранить — повторю при следующем изменении');
+      this.renderMenu();
+    });
+    return this.pending;
   }
 
   /** Любое изменение документа идёт через неё: снимок для «Отменить», сохранение, перерисовка. */
@@ -161,7 +197,10 @@ export class App {
     const half = `<span class="sw" style="border-color:${c.blueAxis};background:linear-gradient(90deg,${c.blueAxis} 50%,${c.greenAxis} 50%)"></span>`;
     const brush = (b: Brush, label: string, s: string) =>
       tb(`${s}${label}`, this.tool === 'point' && this.brush === b ? 'on' : '', 'brush', `data-brush="${b}"`);
+    const o = this.lib.index.objects.find(x => x.id === this.objectId);
+    const z = o?.zones.find(x => x.id === this.zoneId);
     this.top.innerHTML =
+      tb(`${this.esc(o?.name ?? '')} · ${this.esc(z?.name ?? '')}`, '', 'modal') + '<span class="sep"></span>' +
       tb('Выбор', this.tool === 'select' ? 'on' : '', 'tool', 'data-tool="select"') +
       tb('Стена', this.tool === 'wall' ? 'on' : '', 'tool', 'data-tool="wall"') +
       tb('Лазер', this.tool === 'laser' ? 'on' : '', 'tool', 'data-tool="laser"') +
@@ -174,7 +213,7 @@ export class App {
           tb(`${sw(c.blueAxis)}Синий`, this.vecAxis === 'b' ? 'on' : '', 'vaxis', 'data-axis="b"') +
           tb(`${sw(c.greenAxis)}Зелёный`, this.vecAxis === 'g' ? 'on' : '', 'vaxis', 'data-axis="g"')
         : '') +
-      '<span class="sep"></span>' + tb('Выгрузить DXF', '', 'dxf') + tb('Новый', '', 'new');
+      '<span class="sep"></span>' + tb('Выгрузить DXF', '', 'dxf');
   }
 
   // ---------- правое меню ----------
@@ -282,15 +321,27 @@ export class App {
     };
     this.menu.addEventListener('click', onTap);
     this.top.addEventListener('click', onTap);
+    this.modalEl.addEventListener('click', e => {
+      if (e.target === this.modalEl) { this.act('modal-close', {}); return; }
+      onTap(e);
+    });
   }
 
   private act(a: string, ds: DOMStringMap): void {
     switch (a) {
       case 'tool': this.setTool(ds.tool as Tool); break;
       case 'brush': this.brush = ds.brush as Brush; this.setTool('point'); break;
-      case 'new':
-        this.mutate(() => { this.doc = new Doc(docOpts); this.selected = null; this.focus = null; });
-        break;
+      case 'modal': void this.openModal(); break;
+      case 'modal-close': this.modal = false; this.modalEl.hidden = true; this.refresh(); break;
+      case 'obj-open': void this.openZone(ds.o!, this.lib.object(ds.o!).zones[0]!.id); break;
+      case 'zone-open': void this.openZone(this.objectId, ds.z!); break;
+      case 'obj-new': { const n = prompt('Название объекта', ''); if (n?.trim()) void this.newObject(n.trim()); break; }
+      case 'obj-rename': { const o = this.lib.object(ds.o!); const n = prompt('Название объекта', o.name); if (n?.trim()) void this.lib.renameObject(o.id, n.trim()).then(() => this.openModal()).then(() => this.renderTop()); break; }
+      case 'zone-new': { const n = prompt('Название зоны', ''); if (n?.trim()) void this.newZone(n.trim()); break; }
+      case 'zone-rename': { const z = this.lib.object(this.objectId).zones.find(x => x.id === ds.z)!; const n = prompt('Название зоны', z.name); if (n?.trim()) void this.lib.renameZone(this.objectId, z.id, n.trim()).then(() => this.openModal()).then(() => this.renderTop()); break; }
+      case 'backup': void this.downloadBackup(); break;
+      case 'restore-file': this.pickBackup(); break;
+      case 'snap-restore': void this.restoreSnapshot(Number(ds.seq)); break;
       case 'finish': this.finishWall(); break;
       case 'undo': this.doUndo(); break;
       case 'redo': this.doRedo(); break;
@@ -390,6 +441,108 @@ export class App {
     const m = this.selMarker();
     const c = m ? this.doc.cells().find(x => m.pointIds.includes(x.point) && this.doc.isEmpty(x)) : null;
     this.focus = c ? { kind: 'cell', cell: c } : null;
+  }
+
+  // ---------- объекты, зоны, бэкап ----------
+
+  private esc(t: string): string {
+    return t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+  }
+
+  private async openModal(): Promise<void> {
+    this.snaps = await this.lib.zoneStore(this.zoneId).history();
+    this.modal = true;
+    this.modalEl.hidden = false;
+    const L = this.lib, cur = L.object(this.objectId);
+    const row = (label: string, on: boolean, act: string, attrs: string, extra = '') =>
+      `<div class="mrow"><button class="mbtn ${on ? 'on' : ''}" data-act="${act}" ${attrs}>${this.esc(label)}</button>${extra}</div>`;
+    const when = (t: number | null) => (t === null ? 'повреждён' : new Date(t).toLocaleString('ru-RU'));
+    this.modalEl.innerHTML = `<div class="sheet"><h3>Объекты</h3>` +
+      L.index.objects.map(o => row(`${o.name} · зон: ${o.zones.length}`, o.id === this.objectId, 'obj-open', `data-o="${o.id}"`,
+        `<button class="mini" data-act="obj-rename" data-o="${o.id}">Переименовать</button>`)).join('') +
+      `<div class="mrow"><button class="mbtn" data-act="obj-new">Новый объект</button><button class="mbtn" data-act="restore-file">Загрузить из файла</button></div>` +
+      `<h3>Зоны: ${this.esc(cur.name)}</h3>` +
+      cur.zones.map(z => row(z.name, z.id === this.zoneId, 'zone-open', `data-z="${z.id}"`,
+        `<button class="mini" data-act="zone-rename" data-z="${z.id}">Переименовать</button>`)).join('') +
+      `<div class="mrow"><button class="mbtn" data-act="zone-new">Новая зона</button><button class="mbtn" data-act="backup">Выгрузить объект в файл</button></div>` +
+      `<h3>Снимки этой зоны</h3>` +
+      (this.snaps.length ? this.snaps.map((s, i) => `<div class="mrow"><span class="snap ${s.valid ? '' : 'bad'}">${i === 0 ? 'сейчас · ' : ''}${when(s.savedAt)}</span>` +
+        (s.valid && i > 0 ? `<button class="mini" data-act="snap-restore" data-seq="${s.seq}">Вернуть</button>` : '') + '</div>').join('') : '<div class="snap">Пока нет</div>') +
+      `<div class="mrow"><button class="mbtn" data-act="modal-close">Закрыть</button></div></div>`;
+  }
+
+  private async flush(): Promise<void> { await this.pending; }
+
+  private async openZone(objectId: string, zoneId: string): Promise<void> {
+    await this.flush();
+    await this.lib.setActive(objectId, zoneId);
+    let doc: Doc | null = null;
+    try { const j = await this.lib.loadZone(zoneId); doc = j ? Doc.fromJSON(j, docOpts) : null; } catch { doc = null; }
+    this.objectId = objectId; this.zoneId = zoneId;
+    this.doc = doc ?? new Doc(docOpts);
+    this.undo = []; this.redo = []; this.selected = null; this.focus = null; this.input = ''; this.history = []; this.wallDraft = []; this.vecFrom = null;
+    this.refresh();
+    await this.openModal();
+  }
+
+  private async newObject(name: string): Promise<void> {
+    await this.flush();
+    const o = await this.lib.createObject(name);
+    await this.openZone(o.id, o.zones[0]!.id);
+  }
+
+  private async newZone(name: string): Promise<void> {
+    await this.flush();
+    const z = await this.lib.createZone(this.objectId, name);
+    await this.openZone(this.objectId, z.id);
+  }
+
+  private async restoreSnapshot(seq: number): Promise<void> {
+    const snap = await this.lib.zoneStore(this.zoneId).snapshot(seq);
+    if (!snap) return;
+    this.pushUndo();
+    this.doc = Doc.fromJSON(snap.data, docOpts);
+    this.selected = null; this.focus = null;
+    this.afterChange();
+    await this.flush();
+    await this.openModal();
+  }
+
+  private download(name: string, text: string, type: string): void {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  private async downloadBackup(): Promise<void> {
+    await this.flush();
+    const text = await this.lib.exportObject(this.objectId);
+    const o = this.lib.object(this.objectId);
+    this.download(`${o.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}-${new Date().toISOString().slice(0, 10)}.laser-survey.json`, text, 'application/json');
+    this.history.unshift(`Бэкап выгружен: ${o.name}`);
+    this.renderMenu();
+  }
+
+  private pickBackup(): void {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.json,application/json';
+    inp.onchange = async () => {
+      const f = inp.files?.[0];
+      if (!f) return;
+      try {
+        await this.flush();
+        const o = await this.lib.importObject(await f.text());
+        await this.openZone(o.id, o.zones[0]!.id);
+        this.history.unshift(`Бэкап загружен: ${o.name}`);
+        this.renderMenu();
+      } catch (e) {
+        alert((e as Error).message);
+      }
+    };
+    inp.click();
   }
 
   private downloadDxf(): void {

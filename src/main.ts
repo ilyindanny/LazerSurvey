@@ -3,7 +3,9 @@ import { App } from './ui/app.ts';
 
 const root = document.getElementById('app');
 if (root) {
-  (window as unknown as { __app: App }).__app = new App(root);
+  App.start(root).then(app => { (window as unknown as { __app: App }).__app = app; }).catch(err => {
+    root.textContent = `Не удалось открыть хранилище: ${(err as Error).message}`;
+  });
 }
 
 // Работа без сети: service worker только в собранной версии (в dev он мешал бы горячей перезагрузке)
