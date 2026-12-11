@@ -1,6 +1,6 @@
 // Документ: стены, лазер, значки точек на виде сверху и модель точек. Без DOM.
 import { Model } from './model.ts';
-import type { Point, Vec, Line } from './model.ts';
+import type { Point, Vec, Line, HMode } from './model.ts';
 import { AXES } from './types.ts';
 import type { Axis } from './types.ts';
 import { fromLaser, toLaser } from './plan.ts';
@@ -265,9 +265,9 @@ export class Doc {
     return empties[0]!;
   }
 
-  setCell(c: Cell, value: number): void {
+  setCell(c: Cell, value: number, hmode?: HMode): void {
     if (c.vector) this.model.setVectorLength(c.vector, value);
-    else this.model.setOwn(c.point, c.axis, value);
+    else this.model.setOwn(c.point, c.axis, value, c.axis === 'h' ? hmode : undefined);
   }
 
   /** Длина для всей колонки векторов сразу (шапка вектора от вертикали). */
@@ -319,8 +319,12 @@ export class Doc {
 
   /** Точка на значке по высоте: подпись для меню. */
   pointLabel(m: Marker, pointId: string): string {
-    if (m.pointIds.length === 1) return 'Точка';
-    return ['Низ', 'Середина', 'Верх'][m.pointIds.indexOf(pointId)] ?? 'Точка';
+    const n = m.pointIds.length;
+    if (n === 1) return 'Точка';
+    const i = m.pointIds.indexOf(pointId);
+    if (n === 3) return ['Низ', 'Середина', 'Верх'][i] ?? 'Точка';
+    // точек больше трёх (линии панели высот): подписываем высотой эскиза
+    return `Точка · ${Math.round(this.model.points.get(pointId)?.sketch[2] ?? 0)}`;
   }
 
   marker(id: string): Marker {

@@ -86,7 +86,7 @@ test('DXF R12: структура, стены линиями, точки с по
   const t = out.text;
   assert.match(t, /^0\nSECTION\n2\nHEADER\n9\n\$ACADVER\n1\nAC1009\n/);
   assert.ok(t.endsWith('0\nEOF\n'));
-  assert.equal((t.match(/\n0\nLINE\n/g) ?? []).length, 3, 'три звена стены');
+  assert.equal((t.match(/\n0\nLINE\n/g) ?? []).length, 6, 'три звена стены: линия пола и верх');
   assert.equal(out.pointsOut.length, 6, 'три слева и три справа');
   assert.equal((t.match(/\n0\nPOINT\n8\nPOINTS\n/g) ?? []).length, 6);
   assert.ok(out.skipped.some(s => s.point === free.pointIds[0] && s.why.includes('нет запросов')));

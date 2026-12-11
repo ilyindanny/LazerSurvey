@@ -1,9 +1,10 @@
 import theme from '../config/theme.json';
 import defaults from '../config/defaults.json';
-import { Doc, BRUSH_REQUESTS } from '../core/doc.ts';
+import { Doc, BRUSH_REQUESTS, SLOT_COUNT } from '../core/doc.ts';
 import type { Brush, Cell, Marker } from '../core/doc.ts';
+import type { HMode } from '../core/model.ts';
 import { calcEval, calcPress } from '../core/calc.ts';
-import { defaultTheta, nearestOnWalls, nearestVertex, snapAngle, snapOrtho, vectorAxis } from '../core/plan.ts';
+import { defaultTheta, nearestOnWalls, nearestVertex, snapAngle, snapOrtho, toLaser, vectorAxis } from '../core/plan.ts';
 import { exportDxf } from '../core/dxf.ts';
 import { Library } from '../core/library.ts';
 import { IdbKv, requestPersistent } from './idb.ts';
@@ -12,7 +13,11 @@ import { AXES } from '../core/types.ts';
 import type { Axis } from '../core/types.ts';
 
 type Tool = 'select' | 'wall' | 'laser' | 'point' | 'vector';
-type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; axis: Axis } | { kind: 'vgroup'; group: string; marker: string } | null;
+type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; axis: Axis } | { kind: 'vgroup'; group: string; marker: string }
+  | { kind: 'slot'; index: number } | { kind: 'wallh' } | null;
+type BrushX = Brush | 'floor';
+type View = 'plan' | 'front';
+type DragKind = 'pan' | 'marker' | 'laser' | 'rotate' | 'pinch' | 'vec' | 'fpan' | 'fpoint';
 type Colors = typeof theme.light;
 
 const OLD_STORE_KEY = 'laser-survey-doc-v1'; // прежнее хранение в localStorage: переносим один раз
@@ -25,7 +30,12 @@ const TOOL_HINT: Record<Tool, string> = {
   vector: 'Вектор: коснитесь источника, затем стены или точки',
 };
 
-const docOpts = { verticalHeights: defaults.verticalHeightsMm, singleHeight: defaults.singleHeightMm };
+const docOpts = {
+  verticalHeights: defaults.verticalHeightsMm,
+  singleHeight: defaults.singleHeightMm,
+  fallbackHorizon: defaults.fallbackHorizonMm,
+  wallHeight: defaults.wallHeightMm,
+};
 
 export class App {
   doc: Doc;
@@ -36,7 +46,12 @@ export class App {
   snaps: { seq: number; savedAt: number | null; valid: boolean }[] = [];
   private pending: Promise<unknown> = Promise.resolve();
   tool: Tool = 'select';
-  brush: Brush = 'blue';
+  brush: BrushX = 'blue';
+  view: View = 'plan';
+  selWall: { wall: string; seg: number } | null = null;
+  hmode: HMode = 'horizon';
+  fs = 0.1; fox = 80; foy = 560;
+  presetsOpen = false;
   selected: string | null = null;
   focus: Focus = null;
   input = '';
@@ -56,10 +71,11 @@ export class App {
   private top: HTMLElement;
   private menu: HTMLElement;
   private modalEl!: HTMLElement;
+  private hpanel!: HTMLElement;
   private colors: Colors = theme.light;
   private dark = matchMedia('(prefers-color-scheme: dark)');
   private ptrs = new Map<number, { x: number; y: number }>();
-  private drag: null | { kind: 'pan' | 'marker' | 'laser' | 'rotate' | 'pinch' | 'vec'; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number } } = null;
+  private drag: null | { kind: DragKind; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number } } = null;
   private lastTap = { t: 0, x: 0, y: 0 };
 
   /** Запуск: открыть хранилище, перенести старое, найти последнюю зону и загрузить её документ. */
@@ -90,12 +106,13 @@ export class App {
     this.objectId = objectId;
     this.zoneId = zoneId;
     this.doc = doc;
-    root.innerHTML = '<canvas id="plan"></canvas><div id="top"></div><div id="menu"></div><div id="modal" hidden></div>';
+    root.innerHTML = '<canvas id="plan"></canvas><div id="top"></div><div id="hpanel" hidden></div><div id="menu"></div><div id="modal" hidden></div>';
     this.canvas = root.querySelector('#plan') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
     this.top = root.querySelector('#top') as HTMLElement;
     this.menu = root.querySelector('#menu') as HTMLElement;
     this.modalEl = root.querySelector('#modal') as HTMLElement;
+    this.hpanel = root.querySelector('#hpanel') as HTMLElement;
     this.applyTheme();
     this.dark.addEventListener('change', () => { this.applyTheme(); this.render(); });
     new ResizeObserver(() => this.resize()).observe(this.canvas);
@@ -157,6 +174,7 @@ export class App {
   refresh(): void {
     this.renderTop();
     this.renderMenu();
+    this.renderHeightPanel();
     this.render();
   }
 
@@ -195,8 +213,9 @@ export class App {
       `<button class="tb ${cls}" data-act="${act}" ${extra}>${label}</button>`;
     const sw = (col: string) => `<span class="sw" style="border-color:${col};background:${col}"></span>`;
     const half = `<span class="sw" style="border-color:${c.blueAxis};background:linear-gradient(90deg,${c.blueAxis} 50%,${c.greenAxis} 50%)"></span>`;
-    const brush = (b: Brush, label: string, s: string) =>
+    const brush = (b: BrushX, label: string, s: string) =>
       tb(`${s}${label}`, this.tool === 'point' && this.brush === b ? 'on' : '', 'brush', `data-brush="${b}"`);
+    const tri = (col: string, down: boolean) => `<span class="tri ${down ? 'down' : 'up'}" style="color:${col}"></span>`;
     const o = this.lib.index.objects.find(x => x.id === this.objectId);
     const z = o?.zones.find(x => x.id === this.zoneId);
     this.top.innerHTML =
@@ -206,7 +225,9 @@ export class App {
       tb('Лазер', this.tool === 'laser' ? 'on' : '', 'tool', 'data-tool="laser"') +
       '<span class="sep"></span>' +
       brush('blue', 'Синяя', sw(c.blueAxis)) + brush('green', 'Зелёная', sw(c.greenAxis)) + brush('both', 'Обе', half) +
+      brush('height', 'Высота', tri(c.heightTriangle, false)) + brush('floor', 'Пол', tri(c.heightTriangle, true)) +
       '<span class="sep"></span>' +
+      (this.view === 'front' ? tb('Сверху', 'on', 'view-plan') : tb('Вид спереди', this.selWall ? '' : 'dim', 'view-front')) +
       tb('Вектор', this.tool === 'vector' ? 'on' : '', 'tool', 'data-tool="vector"') +
       (this.tool === 'vector'
         ? tb('Авто', this.vecAxis === null ? 'on' : '', 'vaxis', 'data-axis=""') +
@@ -232,6 +253,8 @@ export class App {
     if (!f) return '';
     if (f.kind === 'header') return `Вся вертикаль · ${AXIS_NAME[f.axis]}`;
     if (f.kind === 'vgroup') return 'Длина вектора · вся колонка';
+    if (f.kind === 'slot') return `Панель высот · слот ${f.index + 1}`;
+    if (f.kind === 'wallh') return 'Высота стены';
     if (f.cell.vector) {
       const mk = this.doc.markerOfPoint(f.cell.point);
       return `${mk ? this.doc.pointLabel(mk, f.cell.point) : 'Точка'} · длина вектора`;
@@ -244,10 +267,15 @@ export class App {
     const d = this.doc;
     const m = this.selMarker();
     const empty = d.cells().filter(c => d.isEmpty(c)).length;
-    const l2 = !d.laser ? 'Лазера нет — поставьте его' : m ? (m.pointIds.length > 1 ? `Вертикаль · ${m.pointIds.length} точки` : 'Точка') : 'Ничего не выбрано';
+    const hinfo = d.model.heightsInfo();
+    const l2 = this.view === 'front' ? `Горизонт лазера: ${this.fmt(hinfo.dRef)} над полом${hinfo.refPoint ? '' : ' (запас, замеров пола нет)'}` : !d.laser ? 'Лазера нет — поставьте его' : m ? (m.pointIds.length > 1 ? `Вертикаль · ${m.pointIds.length} точки` : 'Точка') : 'Ничего не выбрано';
     const l3 = d.cells().length === 0 ? 'Запросов пока нет' : empty ? `Пустых запросов: ${empty}` : 'Все запросы заполнены';
     let html = `<div id="info"><div>${TOOL_HINT[this.tool]}</div><div class="m">${l2}</div><div class="m">${l3}</div></div>`;
     if (this.tool === 'wall' && this.wallDraft.length) html += '<button class="finish" data-act="finish">Закончить — Стена</button>';
+    if (this.view === 'front') {
+      const wf = this.focus?.kind === 'wallh';
+      html += `<div class="prow hdr"><span class="lbl">Высота стены</span><div class="pcell h ${wf ? 'focus' : ''}"><button class="pv" data-act="wallh">${this.fmt(d.wallHeight)}</button></div></div>`;
+    }
 
     if (m) {
       html += '<div id="props"><div class="axh"><span></span><span>синяя</span><span>зелёная</span><span>высота</span></div>';
@@ -295,6 +323,14 @@ export class App {
       html += '</div>';
     }
 
+    if (this.focus?.kind === 'cell' && this.focus.cell.axis === 'h' && !this.focus.cell.vector) {
+      const fp = d.model.points.get(this.focus.cell.point);
+      if (fp?.floor) html += '<div class="note">Замер пола: число от горизонта вниз до пола</div>';
+      else {
+        const chip = (mode: HMode, label: string) => `<button class="chip ${this.hmode === mode ? 'on' : ''}" data-act="hmode" data-mode="${mode}">${label}</button>`;
+        html += `<div class="chips">${chip('horizon', 'от горизонта')}${chip('ref', 'от пола')}${chip('under', 'от пола под точкой')}</div>`;
+      }
+    }
     const disp = this.input === '' ? '' : this.input;
     html += `<div id="calc"><div id="hist">${this.history.slice(0, 3).map(h => `<div>${h}</div>`).join('')}</div>` +
       `<div id="disp"><small>${this.focusLabel() || 'выберите ячейку'}</small>${disp || '&nbsp;'}</div>` +
@@ -321,6 +357,7 @@ export class App {
     };
     this.menu.addEventListener('click', onTap);
     this.top.addEventListener('click', onTap);
+    this.hpanel.addEventListener('click', onTap);
     this.modalEl.addEventListener('click', e => {
       if (e.target === this.modalEl) { this.act('modal-close', {}); return; }
       onTap(e);
@@ -330,7 +367,19 @@ export class App {
   private act(a: string, ds: DOMStringMap): void {
     switch (a) {
       case 'tool': this.setTool(ds.tool as Tool); break;
-      case 'brush': this.brush = ds.brush as Brush; this.setTool('point'); break;
+      case 'brush': this.brush = ds.brush as BrushX; this.setTool('point'); break;
+      case 'view-plan': this.view = 'plan'; this.refresh(); break;
+      case 'view-front': this.enterFront(); break;
+      case 'presets': this.presetsOpen = !this.presetsOpen; this.renderHeightPanel(); break;
+      case 'preset': {
+        const pr = defaults.heightPresets[Number(ds.i)];
+        if (pr) this.mutate(() => { for (let i = 0; i < SLOT_COUNT; i++) this.doc.setSlot(i, pr.values[i] ?? null); });
+        this.presetsOpen = false;
+        break;
+      }
+      case 'slot': this.focus = { kind: 'slot', index: Number(ds.i) }; this.input = ''; this.refresh(); break;
+      case 'wallh': this.focus = { kind: 'wallh' }; this.input = ''; this.refresh(); break;
+      case 'hmode': this.hmode = ds.mode as HMode; this.refresh(); break;
       case 'modal': void this.openModal(); break;
       case 'modal-close': this.modal = false; this.modalEl.hidden = true; this.refresh(); break;
       case 'obj-open': void this.openZone(ds.o!, this.lib.object(ds.o!).zones[0]!.id); break;
@@ -368,6 +417,7 @@ export class App {
 
   private setTool(t: Tool): void {
     if (this.tool === 'wall' && t !== 'wall') this.finishWall();
+    if (this.view === 'front' && (t === 'wall' || t === 'laser' || t === 'vector')) this.view = 'plan';
     this.vecFrom = null;
     this.tool = t;
     this.refresh();
@@ -407,7 +457,9 @@ export class App {
       this.mutate(() => {
         if (f.kind === 'header') this.doc.setHeader(f.marker, f.axis, val);
         else if (f.kind === 'vgroup') this.doc.setGroupLength(f.group, val);
-        else this.doc.setCell(f.cell, val);
+        else if (f.kind === 'slot') this.doc.setSlot(f.index, val > 0 ? val : null);
+        else if (f.kind === 'wallh') { if (val > 0) this.doc.wallHeight = val; }
+        else this.doc.setCell(f.cell, val, f.cell.axis === 'h' ? this.hmode : undefined);
       });
       this.history.unshift(`${label} = ${this.fmt(val)}`);
       this.input = '';
@@ -422,6 +474,7 @@ export class App {
     const d = this.doc;
     let next: Cell | null = null;
     if (!from) next = d.nextEmpty(null);
+    else if (from.kind === 'slot' || from.kind === 'wallh') next = d.nextEmpty(null);
     else if (from.kind === 'cell') next = d.nextEmpty(from.cell);
     else if (from.kind === 'vgroup') {
       const m = d.marker(from.marker);
@@ -615,6 +668,13 @@ export class App {
   }
 
   private zoomAt(x: number, y: number, k: number): void {
+    if (this.view === 'front') {
+      const u = (x - this.fox) / this.fs, H = (this.foy - y) / this.fs;
+      this.fs = Math.max(0.02, Math.min(2, this.fs * k));
+      this.fox = x - u * this.fs; this.foy = y + H * this.fs;
+      this.render();
+      return;
+    }
     const w = this.toWorld(x, y);
     this.scale = Math.max(0.02, Math.min(2, this.scale * k));
     this.ox = x - w.x * this.scale;
@@ -643,6 +703,7 @@ export class App {
 
   private down(e: PointerEvent): void {
     this.canvas.setPointerCapture(e.pointerId);
+    if (this.view === 'front') { this.fdown(e); return; }
     const p = this.pos(e);
     this.ptrs.set(e.pointerId, p);
     if (this.ptrs.size === 2) {
@@ -675,6 +736,7 @@ export class App {
   }
 
   private move(e: PointerEvent): void {
+    if (this.view === 'front') { this.fmove(e); return; }
     const p = this.pos(e);
     const had = this.ptrs.has(e.pointerId);
     if (had) this.ptrs.set(e.pointerId, p);
@@ -727,6 +789,7 @@ export class App {
   }
 
   private up(e: PointerEvent): void {
+    if (this.view === 'front') { this.fup(e); return; }
     const p = this.pos(e);
     this.ptrs.delete(e.pointerId);
     const d = this.drag;
@@ -770,7 +833,7 @@ export class App {
       const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
       if (!hit) return;
       this.mutate(() => {
-        const m = this.doc.addPointMarker(hit.point, this.brush);
+        const m = this.brush === 'floor' ? this.doc.addFloorMarker(hit.point) : this.doc.addPointMarker(hit.point, this.brush);
         this.selectMarker(m.id);
       });
       return;
@@ -780,7 +843,12 @@ export class App {
       return;
     }
     if (this.tool === 'select') {
-      if (!onMarker) { this.selectMarker(null); this.refresh(); }
+      if (!onMarker) {
+        this.selectMarker(null);
+        const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
+        this.selWall = hit ? { wall: hit.wall.id, seg: hit.seg } : null;
+        this.refresh();
+      }
     }
   }
 
@@ -795,11 +863,18 @@ export class App {
     ctx.clearRect(0, 0, W, H);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    if (this.view === 'front') { this.renderFront(W, H); return; }
 
     // стены
     ctx.strokeStyle = c.archLine;
     ctx.lineWidth = 5;
     for (const w of this.doc.walls) this.path(w.pts);
+    const sg = this.frontSeg();
+    if (sg) {
+      ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 8;
+      this.path([sg.a, sg.b]);
+      ctx.strokeStyle = c.archLine; ctx.lineWidth = 5;
+    }
     if (this.wallDraft.length) {
       ctx.setLineDash([8, 6]);
       const pts = [...this.wallDraft];
@@ -912,38 +987,327 @@ export class App {
       const x = s.x - r - 5, w = (r + 5) * 2;
       ctx.beginPath(); ctx.roundRect(x, top, w, bot - top, r + 5); ctx.stroke();
     }
-    m.pointIds.forEach((pid, i) => {
-      const p = this.doc.model.points.get(pid);
-      if (!p) return;
-      const reqs = AXES.filter(a => p.axes[a].request);
-      const y = ys[i]!;
-      const col = (a: Axis) => (a === 'b' ? c.blueAxis : a === 'g' ? c.greenAxis : c.heightTriangle);
-      const filled = (a: Axis) => this.doc.model.authored(pid, a) !== null;
-      ctx.lineWidth = 2.5;
-      if (reqs.length === 0) {
-        ctx.strokeStyle = c.textMuted; ctx.fillStyle = c.pointEmpty;
-        ctx.beginPath(); ctx.arc(s.x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      } else if (reqs.length === 1) {
-        const a = reqs[0]!;
-        ctx.strokeStyle = col(a); ctx.fillStyle = filled(a) ? col(a) : c.pointEmpty;
-        ctx.beginPath(); ctx.arc(s.x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      } else {
-        // сине-зелёная: левая половина — синяя ось, правая — зелёная; заливка по половинам
-        const halves: [Axis, number, number][] = [[reqs[0]!, Math.PI / 2, Math.PI * 1.5], [reqs[1]!, -Math.PI / 2, Math.PI / 2]];
-        for (const [a, from, to] of halves) {
-          ctx.fillStyle = filled(a) ? col(a) : c.pointEmpty;
-          ctx.strokeStyle = col(a);
-          ctx.beginPath(); ctx.arc(s.x, y, r, from, to); ctx.closePath(); ctx.fill(); ctx.stroke();
-        }
+    m.pointIds.forEach((pid, i) => this.drawBadge(s.x, ys[i]!, pid, this.heightUp(pid)));
+  }
+
+  /** Выше горизонта лазера (по числу автора, иначе по эскизу) — пирамидкой; на горизонте и ниже — остриём вниз. */
+  private heightUp(pid: string, solved?: Map<string, { h: { value: number } }>): boolean {
+    const dRef = this.doc.model.heightsInfo().dRef;
+    const v = solved?.get(pid)?.h.value ?? this.doc.model.authored(pid, 'h') ?? this.doc.model.points.get(pid)?.sketch[2] ?? 0;
+    return v > dRef;
+  }
+
+  /** Значок точки: кружок оси (половинками для сине-зелёной), треугольник высоты; пустой — белый, заполненный — залит. */
+  private drawBadge(x: number, y: number, pid: string, up: boolean): void {
+    const ctx = this.ctx, c = this.colors;
+    const p = this.doc.model.points.get(pid);
+    if (!p) return;
+    const r = defaults.pointRadiusPx;
+    const reqs = AXES.filter(a => p.axes[a].request);
+    const col = (a: Axis) => (a === 'b' ? c.blueAxis : a === 'g' ? c.greenAxis : c.heightTriangle);
+    const filled = (a: Axis) => this.doc.model.authored(pid, a) !== null;
+    ctx.lineWidth = 2.5;
+    if (reqs.length === 1 && reqs[0] === 'h') {
+      const k = r * 1.15;
+      ctx.strokeStyle = c.heightTriangle; ctx.fillStyle = filled('h') ? c.heightTriangle : c.pointEmpty;
+      ctx.beginPath();
+      if (up) { ctx.moveTo(x, y - k); ctx.lineTo(x + k, y + k * 0.8); ctx.lineTo(x - k, y + k * 0.8); }
+      else { ctx.moveTo(x, y + k); ctx.lineTo(x + k, y - k * 0.8); ctx.lineTo(x - k, y - k * 0.8); }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (reqs.length === 0) {
+      ctx.strokeStyle = c.textMuted; ctx.fillStyle = c.pointEmpty;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (reqs.length === 1) {
+      const a = reqs[0]!;
+      ctx.strokeStyle = col(a); ctx.fillStyle = filled(a) ? col(a) : c.pointEmpty;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else {
+      // сине-зелёная: левая половина — синяя ось, правая — зелёная; заливка по половинам
+      const halves: [Axis, number, number][] = [[reqs[0]!, Math.PI / 2, Math.PI * 1.5], [reqs[1]!, -Math.PI / 2, Math.PI / 2]];
+      for (const [a, from, to] of halves) {
+        ctx.fillStyle = filled(a) ? col(a) : c.pointEmpty;
+        ctx.strokeStyle = col(a);
+        ctx.beginPath(); ctx.arc(x, y, r, from, to); ctx.closePath(); ctx.fill(); ctx.stroke();
       }
-      // число автора рядом со значком
-      const nums = reqs.map(a => this.doc.model.authored(pid, a)).filter((v): v is number => v !== null);
-      if (nums.length) {
-        ctx.fillStyle = c.textMuted;
-        ctx.font = '11px -apple-system, system-ui, sans-serif';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(nums.map(v => this.fmt(v)).join(' · '), s.x + r + 8, y);
+    }
+    const nums = reqs.map(a => this.doc.model.authored(pid, a)).filter((v): v is number => v !== null);
+    if (nums.length) {
+      ctx.fillStyle = c.textMuted;
+      ctx.font = '11px -apple-system, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(nums.map(v => this.fmt(v)).join(' · '), x + r + 8, y);
+    }
+  }
+
+  // ---------- вид спереди ----------
+
+  private frontSeg(): { a: P2; b: P2; len: number } | null {
+    const sel = this.selWall;
+    if (!sel) return null;
+    const w = this.doc.walls.find(x => x.id === sel.wall);
+    const a = w?.pts[sel.seg], b = w?.pts[sel.seg + 1];
+    if (!a || !b) return null;
+    return { a, b, len: Math.hypot(b.x - a.x, b.y - a.y) };
+  }
+
+  private enterFront(): void {
+    const g = this.frontSeg();
+    if (!g || g.len < 1) {
+      this.history.unshift('Вид спереди: выберите стену (инструмент «Выбор», касание по стене)');
+      this.renderMenu();
+      return;
+    }
+    this.view = 'front';
+    const r = this.canvas.getBoundingClientRect();
+    const availW = Math.max(200, r.width - defaults.rightMenuWidthPx - 180);
+    const availH = Math.max(200, r.height - 220);
+    this.fs = Math.min(availW / g.len, availH / this.doc.wallHeight);
+    this.fox = 100 + (availW - g.len * this.fs) / 2;
+    this.foy = r.height - 90;
+    this.refresh();
+  }
+
+  private fScreen(u: number, h: number): P2 { return { x: this.fox + u * this.fs, y: this.foy - h * this.fs }; }
+  private fModel(x: number, y: number): { u: number; h: number } { return { u: (x - this.fox) / this.fs, h: (this.foy - y) / this.fs }; }
+
+  private planAt(g: { a: P2; b: P2; len: number }, u: number): P2 {
+    const t = u / g.len;
+    return { x: g.a.x + (g.b.x - g.a.x) * t, y: g.a.y + (g.b.y - g.a.y) * t };
+  }
+
+  /** Значки, стоящие на выбранной стене, и их место вдоль неё. */
+  private frontMarkers(): { m: Marker; u: number }[] {
+    const g = this.frontSeg();
+    if (!g) return [];
+    const out: { m: Marker; u: number }[] = [];
+    const dx = (g.b.x - g.a.x) / g.len, dy = (g.b.y - g.a.y) / g.len;
+    for (const m of this.doc.markers) {
+      const rx = m.x - g.a.x, ry = m.y - g.a.y;
+      const u = rx * dx + ry * dy, off = Math.abs(-rx * dy + ry * dx);
+      if (off <= defaults.wallMatchMm && u >= -defaults.wallMatchMm && u <= g.len + defaults.wallMatchMm) out.push({ m, u: Math.max(0, Math.min(g.len, u)) });
+    }
+    return out;
+  }
+
+  /** Прилипание высоты к направляющим панели (на них встаёт общая горизонталь) и к горизонту лазера. */
+  private snapHeight(h: number): { h: number; line: number | null } {
+    const tol = defaults.heightSnapPx / this.fs;
+    let best: { h: number; line: number | null } | null = null;
+    let bd = tol;
+    for (const v of this.doc.slots) if (v !== null && Math.abs(v - h) <= bd) { bd = Math.abs(v - h); best = { h: v, line: v }; }
+    const hor = this.doc.model.heightsInfo().dRef;
+    if (Math.abs(hor - h) <= bd) best = { h: hor, line: null };
+    return best ?? { h: Math.round(h), line: null };
+  }
+
+  private frontHit(x: number, y: number, solved: ReturnType<Doc['model']['solve']>): { m: Marker; pid: string } | null {
+    const pad = defaults.frontHitPaddingPx, r = defaults.pointRadiusPx; // в виде спереди точки стоят плотно: зона нажатия уже
+    for (const { m, u } of this.frontMarkers()) for (const pid of m.pointIds) {
+      const hh = solved.get(pid)?.h.value ?? 0;
+      const sp = this.fScreen(u, hh);
+      if (Math.abs(x - sp.x) <= r + pad && Math.abs(y - sp.y) <= r + pad) return { m, pid };
+    }
+    return null;
+  }
+
+  private focusPoint(m: Marker, pid: string): void {
+    this.selected = m.id;
+    this.input = '';
+    const p = this.doc.model.points.get(pid)!;
+    const cells = this.doc.cells().filter(c => c.point === pid);
+    const c = cells.find(x => this.doc.isEmpty(x)) ?? cells[0];
+    this.focus = c ? { kind: 'cell', cell: c } : null;
+    void p;
+  }
+
+  private fdown(e: PointerEvent): void {
+    const p = this.pos(e);
+    this.ptrs.set(e.pointerId, p);
+    if (this.ptrs.size === 2) {
+      const [a, b] = [...this.ptrs.values()] as [P2, P2];
+      this.drag = { kind: 'pinch', moved: true, sx: 0, sy: 0, pinch: { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.fs, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 } };
+      return;
+    }
+    const base = { moved: false, sx: p.x, sy: p.y };
+    const hit = this.frontHit(p.x, p.y, this.doc.model.solve());
+    if (hit) {
+      if (this.selected !== hit.m.id || !(this.focus?.kind === 'cell' && this.focus.cell.point === hit.pid)) { this.focusPoint(hit.m, hit.pid); this.refresh(); }
+      this.drag = { kind: 'fpoint', id: hit.pid, ...base };
+      return;
+    }
+    this.drag = { kind: 'fpan', ...base };
+  }
+
+  private fmove(e: PointerEvent): void {
+    const p = this.pos(e);
+    if (this.ptrs.has(e.pointerId)) this.ptrs.set(e.pointerId, p);
+    const d = this.drag;
+    if (!d) return;
+    if (d.kind === 'pinch' && d.pinch && this.ptrs.size >= 2) {
+      const [a, b] = [...this.ptrs.values()] as [P2, P2];
+      const k = Math.hypot(a.x - b.x, a.y - b.y) / d.pinch.d;
+      const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      const u = (d.pinch.cx - this.fox) / this.fs, h = (this.foy - d.pinch.cy) / this.fs;
+      this.fs = Math.max(0.02, Math.min(2, d.pinch.scale * k));
+      this.fox = cx - u * this.fs; this.foy = cy + h * this.fs;
+      this.render();
+      return;
+    }
+    if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < 6) return;
+    if (d.kind === 'fpan') {
+      this.fox += p.x - d.sx; this.foy += p.y - d.sy;
+      d.sx = p.x; d.sy = p.y; d.moved = true;
+      this.render();
+    } else if (d.kind === 'fpoint' && d.id) {
+      const pid = d.id;
+      const m = this.doc.markerOfPoint(pid);
+      if (!m) return;
+      // тянуть можно точку, чью высоту даёт поле; точка с числом автора стоит там, куда её вынесли числа
+      if (this.doc.model.authored(pid, 'h') !== null && !this.doc.model.points.get(pid)!.hline) return;
+      if (!d.moved) this.pushUndo();
+      d.moved = true;
+      const sn = this.snapHeight(this.fModel(p.x, p.y).h);
+      let h = sn.h;
+      // соседей не двигаем: точка упирается в соседнюю и встаёт вплотную
+      const others = m.pointIds.filter(x => x !== pid).map(x => this.doc.model.points.get(x)!.sketch[2]);
+      const idx = m.pointIds.indexOf(pid);
+      const lo = idx > 0 ? this.doc.model.points.get(m.pointIds[idx - 1]!)!.sketch[2] + defaults.pointMinGapMm : -Infinity;
+      const hi = idx < m.pointIds.length - 1 ? this.doc.model.points.get(m.pointIds[idx + 1]!)!.sketch[2] - defaults.pointMinGapMm : Infinity;
+      void others;
+      h = Math.max(lo, Math.min(hi, h));
+      this.doc.setSketchHeight(pid, h);
+      if (sn.line !== null && h === sn.h) this.doc.placeOnHeightLine(pid, sn.line);
+      else this.doc.model.detachFromHeightLine(pid);
+      this.render();
+    }
+  }
+
+  private fup(e: PointerEvent): void {
+    const p = this.pos(e);
+    this.ptrs.delete(e.pointerId);
+    const d = this.drag;
+    if (!d) return;
+    if (d.kind === 'pinch') { if (this.ptrs.size === 0) this.drag = null; return; }
+    this.drag = null;
+    if (d.kind === 'fpoint') { if (d.moved) this.afterChange(); return; }
+    if (d.kind === 'fpan' && !d.moved) this.ftap(p);
+  }
+
+  /** Касание в виде спереди: по вертикали — точка на ней, по пустому месту стены — новая вертикаль с одной точкой. */
+  private ftap(p: P2): void {
+    const g = this.frontSeg();
+    if (!g) return;
+    const { u, h } = this.fModel(p.x, p.y);
+    const inside = u >= 0 && u <= g.len && h >= -200 && h <= this.doc.wallHeight + 200;
+    if (this.tool !== 'point') {
+      if (this.tool === 'select') { this.selectMarker(null); this.refresh(); }
+      return;
+    }
+    if (!inside || !this.doc.laser) { this.refresh(); return; }
+    const floor = this.brush === 'floor';
+    const requests = floor ? (['h'] as Axis[]) : BRUSH_REQUESTS[this.brush as Brush];
+    const sn = floor ? { h: 0, line: null } : this.snapHeight(h);
+    // существующая вертикаль рядом по горизонтали?
+    const near = floor ? null : this.frontMarkers().find(x => Math.abs(this.fScreen(x.u, 0).x - p.x) <= defaults.hitPaddingPx + defaults.pointRadiusPx);
+    this.mutate(() => {
+      let pid: string;
+      let m: Marker;
+      if (near) { m = near.m; pid = this.doc.addPointToMarker(m.id, sn.h, requests); }
+      else {
+        const at = this.planAt(g, Math.max(0, Math.min(g.len, u)));
+        m = floor ? this.doc.addFloorMarker(at) : this.doc.addPointMarker(at, this.brush as Brush);
+        pid = m.pointIds[0]!;
+        if (!floor) this.doc.setSketchHeight(pid, sn.h);
       }
+      if (sn.line !== null) this.doc.placeOnHeightLine(pid, sn.line);
+      this.focusPoint(m, pid);
     });
+  }
+
+  private renderFront(W: number, H: number): void {
+    const ctx = this.ctx, c = this.colors;
+    const g = this.frontSeg();
+    if (!g) { this.view = 'plan'; this.refresh(); return; }
+    const d = this.doc;
+    const info = d.model.heightsInfo();
+    const solved = d.model.solve();
+    const laser = d.laser;
+    const floorAt = (u: number) => {
+      if (!laser) return 0;
+      const { g: gg, b } = toLaser(laser, this.planAt(g, u));
+      return info.floorH(b, gg);
+    };
+    const tl = this.fScreen(0, d.wallHeight), br = this.fScreen(g.len, 0);
+    // стена
+    ctx.fillStyle = c.archPlane;
+    ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    ctx.strokeStyle = c.archLine; ctx.lineWidth = 3;
+    ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    ctx.font = '12px -apple-system, system-ui, sans-serif';
+    ctx.fillStyle = c.textMuted; ctx.textBaseline = 'bottom'; ctx.textAlign = 'right';
+    ctx.fillText(`верх стены ${this.fmt(d.wallHeight)}`, br.x, tl.y - 4);
+    // пол по замерам
+    ctx.strokeStyle = c.textMuted; ctx.lineWidth = 2; ctx.setLineDash([]);
+    const f0 = this.fScreen(0, floorAt(0)), f1 = this.fScreen(g.len, floorAt(g.len));
+    ctx.beginPath(); ctx.moveTo(f0.x - 20, f0.y); ctx.lineTo(f1.x + 20, f1.y); ctx.stroke();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText(info.floorsUsed ? `пол для отсчёта 0 · замеров пола ${info.floorsUsed}` : 'пол для отсчёта 0 · замеров пола нет', tl.x, br.y + 8);
+    // горизонт лазера
+    const hz = this.fScreen(0, info.dRef);
+    ctx.strokeStyle = c.heightTriangle; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(tl.x - 30, hz.y); ctx.lineTo(br.x + 30, hz.y); ctx.stroke();
+    ctx.fillStyle = c.heightTriangle; ctx.textBaseline = 'bottom';
+    ctx.fillText(`горизонт ${this.fmt(info.dRef)}`, br.x + 34, hz.y + 5);
+    // направляющие панели высот
+    ctx.strokeStyle = c.snapGuide; ctx.lineWidth = 1.5; ctx.setLineDash([8, 5]);
+    ctx.fillStyle = c.textMuted;
+    for (const v of d.slots) {
+      if (v === null) continue;
+      const y = this.fScreen(0, v).y;
+      ctx.beginPath(); ctx.moveTo(tl.x - 30, y); ctx.lineTo(br.x + 30, y); ctx.stroke();
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.fillText(this.fmt(v), tl.x - 34, y);
+    }
+    ctx.setLineDash([]);
+    ctx.textAlign = 'start';
+    // вертикали и точки
+    const r = defaults.pointRadiusPx;
+    for (const { m, u } of this.frontMarkers()) {
+      const hs = m.pointIds.map(pid => solved.get(pid)?.h.value ?? 0);
+      const x = this.fScreen(u, 0).x;
+      if (m.pointIds.length > 1) {
+        ctx.strokeStyle = c.verticalGuide; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(x, this.fScreen(0, Math.min(...hs)).y); ctx.lineTo(x, this.fScreen(0, Math.max(...hs)).y); ctx.stroke();
+      }
+      if (m.id === this.selected) {
+        ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 3;
+        const top = this.fScreen(0, Math.max(...hs)).y - r - 6, bot = this.fScreen(0, Math.min(...hs)).y + r + 6;
+        ctx.beginPath(); ctx.roundRect(x - r - 6, top, (r + 6) * 2, bot - top, r + 6); ctx.stroke();
+      }
+      m.pointIds.forEach((pid, i) => {
+        const y = this.fScreen(0, hs[i]!).y;
+        this.drawBadge(x, y, pid, this.heightUp(pid, solved));
+        const fld = solved.get(pid)?.h.origin === 'field';
+        ctx.fillStyle = c.textMuted; ctx.font = '11px -apple-system, system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+        ctx.fillText(`${this.fmt(hs[i]!)}${fld ? '*' : ''}`, x - r - 8 - 34, y);
+      });
+    }
+    void W; void H;
+  }
+
+  private renderHeightPanel(): void {
+    const el = this.hpanel;
+    if (this.view !== 'front') { el.hidden = true; return; }
+    el.hidden = false;
+    const slot = (i: number) => {
+      const v = this.doc.slots[i];
+      const foc = this.focus?.kind === 'slot' && this.focus.index === i;
+      return `<button class="slot ${foc ? 'focus' : ''} ${v === null ? 'empty' : ''}" data-act="slot" data-i="${i}">${v === null ? '—' : this.fmt(v!)}</button>`;
+    };
+    el.innerHTML = '<div class="hp-title">Высоты</div>' +
+      Array.from({ length: SLOT_COUNT }, (_, i) => slot(i)).join('') +
+      `<button class="mini" data-act="presets">Пресеты ▾</button>` +
+      (this.presetsOpen ? '<div class="presets">' + defaults.heightPresets.map((pr, i) =>
+        `<button data-act="preset" data-i="${i}"><b>${this.esc(pr.name)}</b><span>${pr.values.join(' · ')}</span></button>`).join('') + '</div>' : '');
   }
 }

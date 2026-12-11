@@ -1,5 +1,5 @@
 // Выгрузка в DXF R12 (ASCII). Система координат — лазера: X = g, Y = −b (чтобы план выглядел как на экране), Z = h, мм.
-// Слоёв по классам точности нет (решение 018). Подписи — латиницей: ASCII R12 не знает юникода.
+// Z — высота от пола для отсчёта (замер «горизонт → пол», ближайший к перекрестию лазера). Слоёв по классам точности нет (решение 018). Подписи — латиницей: ASCII R12 не знает юникода.
 import { Doc } from './doc.ts';
 import { toLaser } from './plan.ts';
 import { AXES } from './types.ts';
@@ -32,12 +32,14 @@ export function exportDxf(doc: Doc): DxfResult {
     ent.push(pair(0, 'TEXT') + pair(8, layer) + pair(10, num(p[0] + textH / 2)) + pair(20, num(p[1] + textH / 2)) + pair(30, num(p[2])) +
       pair(40, num(textH)) + pair(1, s));
 
-  // стены — линиями в плоскости пола
+  // стены: линия пола по поверхности пола (по замерам) и верх на заготовленной высоте; Z — от пола для отсчёта
   if (doc.laser) {
+    const info = doc.model.heightsInfo();
     for (const w of doc.walls) {
       for (let i = 0; i + 1 < w.pts.length; i++) {
         const a = toLaser(doc.laser, w.pts[i]!), b = toLaser(doc.laser, w.pts[i + 1]!);
-        line('WALLS', [a.g, -a.b, 0], [b.g, -b.b, 0]);
+        line('WALLS', [a.g, -a.b, info.floorH(a.b, a.g)], [b.g, -b.b, info.floorH(b.b, b.g)]);
+        line('WALLS', [a.g, -a.b, doc.wallHeight], [b.g, -b.b, doc.wallHeight]);
       }
     }
     point('LASER', [0, 0, 0]);

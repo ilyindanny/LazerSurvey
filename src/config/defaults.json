@@ -10,9 +10,55 @@
   "doubleTapMs": 350,
   "doubleTapPx": 14,
   "initialScalePxPerMm": 0.14,
-  "verticalHeightsMm": [100, 1000, 2000],
+  "verticalHeightsMm": [
+    100,
+    1000,
+    2000
+  ],
   "singleHeightMm": 1000,
   "rightMenuWidthPx": 304,
   "beamLengthMm": 4000,
-  "undoDepth": 100
+  "undoDepth": 100,
+  "wallHeightMm": 2900,
+  "fallbackHorizonMm": 1100,
+  "heightSnapPx": 12,
+  "pointMinGapMm": 40,
+  "wallMatchMm": 60,
+  "heightPresets": [
+    {
+      "name": "Кухня",
+      "values": [
+        130,
+        900,
+        1500,
+        2700
+      ]
+    },
+    {
+      "name": "Кухня с плинтусом",
+      "values": [
+        190,
+        960,
+        1560,
+        2760
+      ]
+    },
+    {
+      "name": "Шкафы",
+      "values": [
+        130,
+        1500,
+        2700
+      ]
+    },
+    {
+      "name": "Шкафы с плинтусом",
+      "values": [
+        190,
+        1560,
+        2760
+      ]
+    }
+  ],
+  "frontHitPaddingPx": 3
 }
