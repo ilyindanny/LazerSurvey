@@ -113,7 +113,7 @@
         "docs/sources/2026-12-11-v3-to-v4-trends.md ч.2 «Хранение»"
       ],
       "done_when": "Собранное приложение открывается с экрана «Домой» в авиарежиме и проходит сценарий 03.",
-      "notes": "Построено: manifest, иконки, sw.js из сборки, 4 теста SW в песочнице. Ждёт автора: на iPad service worker работает только по https (после T010); во встроенном браузере Claude service worker не регистрируется вовсе, поэтому проверка в авиарежиме остаётся за автором."
+      "notes": "Построено, 4 теста SW. Адрес для проверки на iPad есть (см. T010): https://ilyindanny.github.io/LazerSurvey/. Ждёт автора: авиарежим и сценарий 03."
     },
     {
       "id": "T009",
@@ -130,14 +130,14 @@
     {
       "id": "T010",
       "owner": "builder",
-      "status": "blocked",
+      "status": "doing",
       "title": "Публикация в интернет для установки на iPad",
       "do": "Автоматическая публикация сборки при push в main через GitHub Actions на GitHub Pages (https нужен для service worker на iPad). Если репозиторий приватный и Pages для него недоступны, спросить автора: сделать репозиторий публичным (в нём только код, данные замеров живут на устройстве) или публиковать на Cloudflare Pages/Netlify.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "Адрес приложения записан в progress.md и STATUS.md; автор установил его на iPad с этого адреса и проверил в авиарежиме.",
-      "notes": "Автор выбрал: сделать репозиторий публичным. Workflow готов. Ждём два действия автора на github.com: (1) Settings → General → Change visibility → Public; (2) Settings → Pages → Source: GitHub Actions. Затем запуск workflow и адрес https://ilyindanny.github.io/LazerSurvey/."
+      "notes": "Опубликовано: https://ilyindanny.github.io/LazerSurvey/ (workflow зелёный, sw.js и manifest отдаются 200). Ждёт автора: поставить на iPad с этого адреса и проверить в авиарежиме."
     }
   ]
 }
