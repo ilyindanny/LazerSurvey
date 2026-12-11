@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Laser Survey — проверка песочницы</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f7f6f2; --fg:#2b2a27; --mint:#e6f0e4; --gold:#efe3c4; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1d1d1b; --fg:#ecebe6; --mint:#2c3a2c; --gold:#3d3626; } }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:16px -apple-system, system-ui, sans-serif; -webkit-user-select:none; user-select:none; }
+  main { height:100%; display:grid; place-items:center; text-align:center; }
+  button { border:0; border-radius:18px; padding:22px 40px; font:600 20px -apple-system, system-ui;
+    color:var(--fg); background:var(--mint); transition:transform .12s, background .2s; touch-action:manipulation; }
+  button:active { transform:scale(.96); background:var(--gold); }
+  p { opacity:.6; margin-top:18px; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <button id="b">Нажми</button>
+    <p id="out">Касаний: 0 · <span id="dev"></span></p>
+  </div>
+</main>
+<script type="module">
+  let n = 0;
+  const out = document.getElementById('out');
+  const dev = matchMedia('(pointer: coarse)').matches ? 'сенсорный экран' : 'мышь или трекпад';
+  const show = () => { out.textContent = `Касаний: ${n} · ${dev}`; };
+  document.getElementById('b').addEventListener('pointerup', () => { n++; show(); });
+  show();
+</script>
+</body>
+</html>

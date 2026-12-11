@@ -1,0 +1,32 @@
+{
+  "light": {
+    "canvasBg": "#FFFFFF",
+    "archPlane": "rgba(232, 195, 206, 0.28)",
+    "archPlaneSelected": "rgba(225, 205, 192, 0.42)",
+    "archLine": "rgba(175, 130, 145, 0.72)",
+    "rightMenuBg": "rgba(228, 240, 224, 0.88)",
+    "snapGuide": "rgba(224, 214, 110, 0.75)",
+    "verticalGuide": "rgba(120, 204, 198, 0.65)",
+    "vectorArrow": "#9E7B56",
+    "blueAxis": "#3A7BD5",
+    "greenAxis": "#3D9A62",
+    "heightTriangle": "#9B6EC6",
+    "textPrimary": "#1E2226",
+    "textMuted": "#8B939C"
+  },
+  "dark": {
+    "canvasBg": "#14171A",
+    "archPlane": "rgba(220, 170, 185, 0.16)",
+    "archPlaneSelected": "rgba(220, 195, 175, 0.28)",
+    "archLine": "rgba(215, 165, 180, 0.55)",
+    "rightMenuBg": "rgba(38, 46, 40, 0.90)",
+    "snapGuide": "rgba(230, 220, 120, 0.65)",
+    "verticalGuide": "rgba(110, 196, 190, 0.60)",
+    "vectorArrow": "#C29B70",
+    "blueAxis": "#5C9CE6",
+    "greenAxis": "#56B87D",
+    "heightTriangle": "#B589DE",
+    "textPrimary": "#ECEFF4",
+    "textMuted": "#7D8590"
+  }
+}

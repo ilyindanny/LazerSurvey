@@ -1,0 +1,35 @@
+{
+  "_about": "Задания строителю. Строитель меняет только status и notes. Ставит задания ведущий.",
+  "tasks": [
+    {
+      "id": "T001",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Завести git и первый коммит",
+      "do": "git init в корне папки. Добавить .gitignore (node_modules, .DS_Store, dist, *.log). Первый коммит со всем текущим содержимым.",
+      "read": ["STATUS.md", "docs/process.md"],
+      "done_when": "git log показывает первый коммит, git status чистый.",
+      "notes": ""
+    },
+    {
+      "id": "T002",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Проверить, что старые тесты v3 запускаются",
+      "do": "В legacy/v3-core выполнить каждый файл из tests/ командой: node --experimental-strip-types --no-warnings tests/<файл>.ts. Ничего не исправлять.",
+      "read": ["CLAUDE.md"],
+      "done_when": "В plan/progress.md записана версия Node и последняя строка вывода каждого из четырёх тестов.",
+      "notes": ""
+    },
+    {
+      "id": "T003",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Локальный сервер и первая песочница",
+      "do": "Создать в корне скрипт serve.sh, который раздаёт папку статическим сервером на порту 8080 и доступен из локальной сети (python3 -m http.server 8080 --bind 0.0.0.0). Скрипт печатает адрес для Мака (http://localhost:8080/lab/000-hello/) и адрес по IP Мака в локальной сети для iPad. Запустить его и сказать автору открыть lab/000-hello в Safari на Маке и, если есть, на iPad.",
+      "read": ["lab/README.md", "lab/000-hello/index.html"],
+      "done_when": "Автор подтвердил, что страница открылась и кнопка реагирует на клик и касание. Адреса записаны в plan/progress.md.",
+      "notes": ""
+    }
+  ]
+}

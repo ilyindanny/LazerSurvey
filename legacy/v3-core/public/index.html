@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Laser Survey</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- Floating top toolbar (no panel background) -->
+    <div id="top-floating-bar">
+      <button id="btn-mode" class="float-icon active" title="Edit Architecture">Arch</button>
+      <button id="btn-view-3d" class="float-icon" title="3D">3D</button>
+      <button id="btn-view-top" class="float-icon active" title="Top">Top</button>
+      <button id="btn-view-ortho" class="float-icon" title="Orthogonal">Ortho</button>
+      <span id="tool-icons"></span>
+    </div>
+
+    <!-- Left 6-slot heights panel -->
+    <aside id="left-heights-panel">
+      <div id="height-preset-name">Kitchen</div>
+      <div id="height-slots"></div>
+    </aside>
+
+    <!-- Right permanent golden-mint panel -->
+    <aside id="right-panel">
+      <div id="info-banner" class="info-banner"></div>
+      <div id="finish-tool-bar" class="finish-bar" hidden></div>
+      <div id="props-area"></div>
+      <div id="keypad-area">
+        <div id="calc-history"></div>
+        <div id="calc-display">0</div>
+        <div id="calc-keys"></div>
+      </div>
+      <div id="bottom-actions">
+        <button id="btn-undo" class="subtle-action">Undo</button>
+        <button id="btn-redo" class="subtle-action">Redo</button>
+        <button id="btn-dup" class="subtle-action">Duplicate</button>
+        <button id="btn-del" class="subtle-action">Delete</button>
+      </div>
+    </aside>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "Laser Survey",
+  "short_name": "Laser Survey",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#E4F0E0",
+  "icons": []
+}
