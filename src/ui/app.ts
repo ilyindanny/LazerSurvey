@@ -18,16 +18,16 @@ type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; ax
   | { kind: 'slot'; index: number } | { kind: 'wallh' } | null;
 type BrushX = Brush | 'floor';
 type View = 'plan' | 'front';
-type DragKind = 'pan' | 'marker' | 'laser' | 'rotate' | 'pinch' | 'vec' | 'fpan' | 'fpoint';
+type DragKind = 'pan' | 'marker' | 'laser' | 'rotate' | 'pinch' | 'vec' | 'fpan' | 'fpoint' | 'box' | 'tap' | 'fbox';
 type Colors = typeof theme.light;
 
 const OLD_STORE_KEY = 'laser-survey-doc-v1'; // прежнее хранение в localStorage: переносим один раз
 const AXIS_NAME: Record<Axis, string> = { b: 'синяя', g: 'зелёная', h: 'высота' };
 const TOOL_HINT: Record<Tool, string> = {
-  select: 'Выбор: нажмите на значок, тяните сцену',
+  select: 'Выбор: касание — выделить, по пустому месту — рамка',
   wall: 'Стена: касания ставят углы, двойное касание — конец',
   laser: 'Лазер: нажмите и тяните, поворот прилипает к стенам',
-  point: 'Точка: касание по стене ставит, двойное — вертикаль',
+  point: 'Точка: касание по стене ставит, двойное по точке — вертикаль',
   vector: 'Вектор: коснитесь источника, затем стены или точки',
 };
 
@@ -37,6 +37,20 @@ const docOpts = {
   fallbackHorizon: defaults.fallbackHorizonMm,
   wallHeight: defaults.wallHeightMm,
 };
+
+type Rect = { x: number; y: number; w: number; h: number };
+const boxRect = (b: { x0: number; y0: number; x1: number; y1: number }): Rect =>
+  ({ x: Math.min(b.x0, b.x1), y: Math.min(b.y0, b.y1), w: Math.abs(b.x1 - b.x0), h: Math.abs(b.y1 - b.y0) });
+const inRect = (p: P2, r: Rect): boolean => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+/** Отрезок касается прямоугольника: конец внутри или пересекает одну из сторон. */
+function segTouchesRect(a: P2, b: P2, r: Rect): boolean {
+  if (inRect(a, r) || inRect(b, r)) return true;
+  const c = [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }];
+  const cross = (p: P2, q: P2, s: P2) => (q.x - p.x) * (s.y - p.y) - (q.y - p.y) * (s.x - p.x);
+  const hit = (p1: P2, p2: P2, p3: P2, p4: P2) =>
+    cross(p1, p2, p3) * cross(p1, p2, p4) <= 0 && cross(p3, p4, p1) * cross(p3, p4, p2) <= 0;
+  return c.some((p, i) => hit(a, b, p, c[(i + 1) % 4]!));
+}
 
 export class App {
   doc: Doc;
@@ -61,6 +75,15 @@ export class App {
   vecFrom: string | null = null;
   /** Выделенный вектор (стрелка целиком: группа колонки или одиночный). */
   selVec: string | null = null;
+  /** Дополнительное выделение (рамка, Shift): «m:ID» значок, «v:GROUP» вектор, «w:WALL:SEG» отрезок стены, «laser». */
+  extra = new Set<string>();
+  /** Отрезок selWall выделен как объект (его можно удалить), а не только запомнен как стена для вида спереди. */
+  wallPicked = false;
+  /** Выделен лазер. */
+  selLaser = false;
+  /** Почему последнее действие ничего не сделало — первая строка меню, пока не случится следующее действие. */
+  notice = '';
+  private box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   vecAxis: 'b' | 'g' | null = null;
   hover: P2 | null = null;
   scale = defaults.initialScalePxPerMm;
@@ -78,7 +101,7 @@ export class App {
   private colors: Colors = theme.light;
   private dark = matchMedia('(prefers-color-scheme: dark)');
   private ptrs = new Map<number, { x: number; y: number }>();
-  private drag: null | { kind: DragKind; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number; wx: number; wy: number } } = null;
+  private drag: null | { kind: DragKind; moved: boolean; sx: number; sy: number; id?: string; shift?: boolean; pinch?: { d: number; scale: number; cx: number; cy: number; wx: number; wy: number } } = null;
   private lastTap = { t: 0, x: 0, y: 0 };
 
   /** Запуск: открыть хранилище, перенести старое, найти последнюю зону и загрузить её документ. */
@@ -141,6 +164,7 @@ export class App {
 
   /** Любое изменение документа идёт через неё: снимок для «Отменить», сохранение, перерисовка. */
   mutate(fn: () => void): void {
+    this.notice = '';
     this.pushUndo();
     fn();
     this.afterChange();
@@ -155,6 +179,7 @@ export class App {
   private afterChange(): void {
     if (this.selected && !this.doc.markers.some(m => m.id === this.selected)) { this.selected = null; this.focus = null; }
     if (this.selVec && this.doc.groupVectors(this.selVec).length === 0) { this.selVec = null; this.focus = null; }
+    this.pruneSelection();
     this.save();
     this.refresh();
   }
@@ -275,8 +300,12 @@ export class App {
     const hinfo = d.model.heightsInfo();
     const l2 = this.view === 'front' ? `Горизонт лазера: ${this.fmt(hinfo.dRef)} над полом${hinfo.refPoint ? '' : ' (запас, замеров пола нет)'}` : !d.laser ? 'Лазера нет — поставьте его' : this.selVec ? 'Вектор' : m ? (m.pointIds.length > 1 ? `Вертикаль · ${m.pointIds.length} точки` : 'Точка') : 'Ничего не выбрано';
     const l3 = d.cells().length === 0 ? 'Запросов пока нет' : empty ? `Пустых запросов: ${empty}` : 'Все запросы заполнены';
-    // при выделенном векторе подсказки убраны: его меню должно помещаться целиком
-    let html = this.selVec ? '' : `<div id="info"><div>${TOOL_HINT[this.tool]}</div><div class="m">${l2}</div><div class="m">${l3}</div></div>`;
+    const ks = this.selKeys();
+    const selLine = ks.size > 1 ? `Выделено объектов: ${ks.size}` : this.selLaser ? 'Лазер' : this.wallPicked && this.selWall ? 'Отрезок стены' : null;
+    const line2 = this.view === 'plan' && d.laser && selLine ? selLine : l2;
+    const first = this.notice ? `<div class="notice">${this.esc(this.notice)}</div>` : `<div>${TOOL_HINT[this.tool]}</div>`;
+    // при выделенном векторе подсказки убраны: его меню должно помещаться целиком (сообщение «почему не вышло» остаётся)
+    let html = this.selVec ? (this.notice ? `<div id="info">${first}</div>` : '') : `<div id="info">${first}<div class="m">${line2}</div><div class="m">${l3}</div></div>`;
     if (this.tool === 'wall' && this.wallDraft.length) html += '<button class="finish" data-act="finish">Закончить — Стена</button>';
     if (this.view === 'front') {
       const wf = this.focus?.kind === 'wallh';
@@ -344,9 +373,10 @@ export class App {
         const [key, label, cls] = k.split(':');
         return `<button class="${cls ?? ''}" data-act="key" data-key="${key}">${label}</button>`;
       }).join('') + '</div></div>';
-    html += `<div id="bottom"><button data-act="undo" ${this.undo.length ? '' : 'disabled'}>Отменить</button>` +
-      `<button data-act="redo" ${this.redo.length ? '' : 'disabled'}>Вернуть</button>` +
-      `<button data-act="delete" ${m || this.selVec ? '' : 'disabled'}>Удалить</button></div>`;
+    html += `<div id="bottom"><button data-act="undo" ${this.undo.length ? '' : 'disabled'} title="⌘Z">Отменить</button>` +
+      `<button data-act="redo" ${this.redo.length ? '' : 'disabled'} title="⌘⇧Z">Вернуть</button>` +
+      `<button data-act="deselect" ${this.hasSel() || this.input || this.vecFrom || this.wallDraft.length ? '' : 'disabled'} title="Esc">Снять</button>` +
+      `<button data-act="delete" ${this.hasSel() ? '' : 'disabled'} title="Delete">Удалить</button></div>`;
     this.menu.innerHTML = html;
   }
 
@@ -380,6 +410,7 @@ export class App {
   }
 
   private selectVector(gid: string): void {
+    this.resetExtra();
     this.selVec = gid;
     this.selected = null;
     this.input = '';
@@ -420,8 +451,15 @@ export class App {
       case 'tool': this.setTool(ds.tool as Tool); break;
       case 'brush': this.brush = ds.brush as BrushX; this.setTool('point'); break;
       // кнопки видов — ещё и кадрирование: повторное нажатие вписывает всё в экран
-      case 'view-plan': if (this.view === 'plan') this.fitPlan(); else { this.view = 'plan'; this.refresh(); } break;
-      case 'view-front': this.selVec = null; if (!this.frontSeg()) this.selWall = this.defaultFrontWall(); this.enterFront(); break;
+      // кнопки видов всегда вписывают всё в экран: потерять сцену нельзя
+      case 'view-plan': this.view = 'plan'; this.fitPlan(); break;
+      case 'view-front':
+        if (!this.doc.walls.length) { this.say('Вид спереди: сначала нарисуйте стены'); break; }
+        this.selVec = null;
+        if (!this.frontSeg()) this.selWall = this.defaultFrontWall();
+        this.enterFront();
+        break;
+      case 'deselect': this.escape(); break;
       case 'selvec': this.selectVector(ds.g!); this.refresh(); break;
       case 'vcolor': this.mutate(() => this.doc.setGroupAxis(ds.g!, ds.axis as 'b' | 'g')); break;
       case 'vsetter': this.mutate(() => this.doc.setGroupSetter(ds.g!, !this.doc.groupSetter(ds.g!))); break;
@@ -452,10 +490,7 @@ export class App {
       case 'finish': this.finishWall(); break;
       case 'undo': this.doUndo(); break;
       case 'redo': this.doRedo(); break;
-      case 'delete':
-        if (this.selVec) { const g = this.selVec; this.mutate(() => this.doc.removeGroup(g)); }
-        else if (this.selected) { const id = this.selected; this.mutate(() => this.doc.removeMarker(id)); }
-        break;
+      case 'delete': this.deleteSelection(); break;
       case 'key': this.press(ds.key!); break;
       case 'focus': this.focus = { kind: 'cell', cell: { point: ds.p!, axis: ds.axis as Axis } }; this.input = ''; this.refresh(); break;
       case 'focus-g': this.focus = { kind: 'vgroup', group: ds.g! }; this.input = ''; this.refresh(); break;
@@ -476,6 +511,7 @@ export class App {
     if (this.tool === 'wall' && t !== 'wall') this.finishWall();
     if (this.view === 'front' && (t === 'wall' || t === 'laser' || t === 'vector')) this.view = 'plan';
     this.vecFrom = null;
+    this.notice = '';
     this.tool = t;
     this.refresh();
   }
@@ -484,7 +520,19 @@ export class App {
 
   private bindKeys(): void {
     window.addEventListener('keydown', e => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.modal) return;
+      // ⌘Z — отменить, ⌘⇧Z или ⌘Y — вернуть (на Windows то же с Ctrl)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z') { e.preventDefault(); if (e.shiftKey) this.doRedo(); else this.doUndo(); }
+        else if (key === 'y') { e.preventDefault(); this.doRedo(); }
+        return;
+      }
+      if (e.altKey) return;
+      // Delete — удалить выделенное; Backspace удаляет, только когда калькулятор ни во что не вводит
+      if (e.key === 'Delete' || (e.key === 'Backspace' && this.input === '' && !this.focus)) {
+        if (this.hasSel()) { e.preventDefault(); this.deleteSelection(); return; }
+      }
       let k: string | null = null;
       if (/^[0-9]$/.test(e.key)) k = e.key;
       else if (e.key === '.' || e.key === ',') k = '.';
@@ -494,9 +542,19 @@ export class App {
       else if (e.key === '/') k = '÷';
       else if (e.key === 'Backspace') k = 'back';
       else if (e.key === 'Enter') k = 'enter';
-      else if (e.key === 'Escape') { if (this.tool === 'wall') this.finishWall(); else { this.input = ''; this.refresh(); } e.preventDefault(); return; }
+      else if (e.key === 'Escape') { e.preventDefault(); this.escape(); return; }
       if (k) { e.preventDefault(); this.press(k); }
     });
+  }
+
+  /** Esc (и кнопка «Снять»): закончить стену, бросить начатый вектор, стереть ввод, иначе снять выделение. */
+  private escape(): void {
+    if (this.tool === 'wall' && this.wallDraft.length) { this.finishWall(); return; }
+    if (this.vecFrom) { this.vecFrom = null; this.hover = null; this.refresh(); return; }
+    if (this.input !== '') { this.input = ''; this.renderMenu(); return; }
+    this.clearSel();
+    this.notice = '';
+    this.refresh();
   }
 
   press(key: string): void {
@@ -547,12 +605,139 @@ export class App {
   }
 
   private selectMarker(id: string | null): void {
+    this.resetExtra();
     this.selected = id;
     this.selVec = null;
     this.input = '';
     const m = this.selMarker();
     const c = m ? this.doc.cells().find(x => !x.vector && m.pointIds.includes(x.point) && this.doc.isEmpty(x)) : null;
     this.focus = c ? { kind: 'cell', cell: c } : null;
+  }
+
+
+  // ---------- выделение ----------
+
+  /** Всё выделенное одним списком ключей: «m:ID», «v:GROUP», «w:WALL:SEG», «laser». */
+  private selKeys(): Set<string> {
+    const k = new Set(this.extra);
+    if (this.selected) k.add(`m:${this.selected}`);
+    if (this.selVec) k.add(`v:${this.selVec}`);
+    if (this.wallPicked && this.selWall) k.add(`w:${this.selWall.wall}:${this.selWall.seg}`);
+    if (this.selLaser) k.add('laser');
+    return k;
+  }
+
+  private hasSel(): boolean { return this.selKeys().size > 0; }
+
+  /** Дополнительное выделение сбрасывается, когда выбирают один объект. */
+  private resetExtra(): void {
+    this.extra.clear();
+    this.wallPicked = false;
+    this.selLaser = false;
+  }
+
+  /** Снять всё выделение. Стена для вида спереди (selWall) запоминается дальше. */
+  private clearSel(): void {
+    this.resetExtra();
+    this.selected = null;
+    this.selVec = null;
+    this.focus = null;
+    this.input = '';
+  }
+
+  /** Убрать из выделения то, чего больше нет (после отмены, удаления). */
+  private pruneSelection(): void {
+    const d = this.doc;
+    for (const k of [...this.extra]) {
+      const [t, a, b] = k.split(':');
+      const ok = t === 'm' ? d.markers.some(m => m.id === a)
+        : t === 'v' ? d.groupVectors(a!).length > 0
+          : t === 'w' ? !!d.walls.find(w => w.id === a)?.pts[Number(b) + 1]
+            : t === 'laser' && !!d.laser;
+      if (!ok) this.extra.delete(k);
+    }
+    const sw = this.selWall;
+    if (sw && !d.walls.find(w => w.id === sw.wall)?.pts[sw.seg + 1]) { this.selWall = null; this.wallPicked = false; }
+    if (this.selLaser && !d.laser) this.selLaser = false;
+  }
+
+  /** Shift: добавить к выделению или убрать из него. */
+  private toggleSel(key: string): void {
+    if (!this.selKeys().has(key)) { this.extra.add(key); return; }
+    this.extra.delete(key);
+    if (key === `m:${this.selected}`) { this.selected = null; this.focus = null; }
+    if (key === `v:${this.selVec}`) { this.selVec = null; this.focus = null; }
+    if (key === 'laser') this.selLaser = false;
+    if (this.selWall && key === `w:${this.selWall.wall}:${this.selWall.seg}`) this.wallPicked = false;
+  }
+
+  /** Выделен ровно один значок или вектор — он становится основным: его меню и калькулятор. */
+  private promoteSingle(): void {
+    const ks = [...this.selKeys()];
+    if (ks.length !== 1) return;
+    const [t, a] = ks[0]!.split(':');
+    if (t === 'm' && this.selected !== a) this.selectMarker(a!);
+    else if (t === 'v' && this.selVec !== a) this.selectVector(a!);
+  }
+
+  /** Удалить всё выделенное одним шагом отмены. Удаление ничего не тянет за собой (решение 002). */
+  private deleteSelection(): void {
+    const keys = [...this.selKeys()];
+    if (!keys.length) { this.say('Нечего удалять: сначала выделите объект'); return; }
+    const d = this.doc;
+    this.mutate(() => {
+      const segs = new Map<string, number[]>();
+      for (const k of keys) {
+        const [t, a, b] = k.split(':');
+        if (t === 'v' && d.groupVectors(a!).length) d.removeGroup(a!);
+        else if (t === 'm' && d.markers.some(m => m.id === a)) d.removeMarker(a!);
+        else if (t === 'w') segs.set(a!, [...(segs.get(a!) ?? []), Number(b)]);
+        else if (t === 'laser') d.removeLaser();
+      }
+      for (const [w, ss] of segs) d.removeWallSegments(w, ss);
+      this.clearSel();
+      if (segs.size) this.selWall = null;
+    });
+  }
+
+  /** Рамка на виде сверху. Слева направо — только целиком внутри, справа налево — всё, чего коснулась (v3 §6). */
+  private applyBox(bx: { x0: number; y0: number; x1: number; y1: number }, additive: boolean): void {
+    const r = boxRect(bx);
+    const touch = bx.x1 < bx.x0;
+    const seg = (a: P2, b: P2) => (touch ? segTouchesRect(a, b, r) : inRect(a, r) && inRect(b, r));
+    if (!additive) this.clearSel();
+    for (const m of this.doc.markers) if (inRect(this.toScreen(m), r)) this.extra.add(`m:${m.id}`);
+    for (const a of this.arrows()) if (seg({ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 })) this.extra.add(`v:${a.group}`);
+    for (const w of this.doc.walls) for (let i = 0; i + 1 < w.pts.length; i++) {
+      if (seg(this.toScreen(w.pts[i]!), this.toScreen(w.pts[i + 1]!))) this.extra.add(`w:${w.id}:${i}`);
+    }
+    if (this.doc.laser && inRect(this.toScreen(this.doc.laser), r)) this.extra.add('laser');
+    this.promoteSingle();
+  }
+
+  /** Сообщение в первой строке меню: почему действие ничего не сделало. Гаснет при следующем изменении. */
+  private say(text: string): void {
+    this.notice = text;
+    this.refresh();
+  }
+
+  private panBy(dx: number, dy: number): void {
+    if (this.view === 'front') { this.fox += dx; this.foy += dy; } else { this.ox += dx; this.oy += dy; }
+    this.render();
+  }
+
+  private drawBox(): void {
+    const bx = this.box;
+    if (!bx) return;
+    const ctx = this.ctx, r = boxRect(bx);
+    ctx.save();
+    ctx.strokeStyle = this.colors.selectHalo; ctx.fillStyle = this.colors.selectHalo;
+    ctx.globalAlpha = 0.15; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.globalAlpha = 1; ctx.lineWidth = 1.5;
+    // справа налево — пунктир: берёт всё, чего коснулась
+    if (bx.x1 < bx.x0) ctx.setLineDash([5, 4]);
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.restore();
   }
 
   // ---------- объекты, зоны, бэкап ----------
@@ -675,7 +860,8 @@ export class App {
     const d = this.doc;
     const src = d.markers.find(m => m.id === srcId);
     this.vecFrom = null;
-    if (!src || !d.laser) { this.refresh(); return; }
+    if (!src) { this.refresh(); return; }
+    if (!d.laser) { this.say('Вектору нужен лазер: поставьте его'); return; }
     const world = this.toWorld(p.x, p.y);
     const tm = this.markerAt(p.x, p.y);
     let target: { marker: string } | { at: P2 } | null = null;
@@ -685,7 +871,7 @@ export class App {
       const hit = nearestOnWalls(d.walls, world, defaults.wallSnapPx / this.scale);
       if (hit) { target = { at: hit.point }; to = hit.point; }
     }
-    if (!target || !to) { this.refresh(); return; }
+    if (!target || !to) { this.say('Вектор ведут к стене или к точке: отпустите на линии стены'); return; }
     const auto = vectorAxis(d.laser, src, to, defaults.vectorDirectionThresholdDeg);
     const axis = this.vecAxis ?? auto.axis;
     const sign: 1 | -1 = axis === auto.axis ? auto.sign : vectorAxis(d.laser, src, to, axis === 'g' ? 90 : 0).sign;
@@ -720,10 +906,16 @@ export class App {
     c.addEventListener('pointermove', e => this.move(e));
     c.addEventListener('pointerup', e => this.up(e));
     c.addEventListener('pointercancel', e => { this.ptrs.delete(e.pointerId); this.drag = null; });
+    // правая кнопка двигает сцену — своего меню у холста нет
+    c.addEventListener('contextmenu', e => e.preventDefault());
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const p = this.pos(e as unknown as PointerEvent);
-      this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0015));
+      // щипок трекпада приходит как колесо с Ctrl; ⌘ или Ctrl с колесом — тоже приближение
+      if (e.ctrlKey || e.metaKey) { this.zoomAt(p.x, p.y, Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.01)); return; }
+      // без клавиш — сдвиг сцены (два пальца по трекпаду, колесо мыши)
+      const k = e.deltaMode === 1 ? 16 : 1;
+      this.panBy(-e.deltaX * k, -e.deltaY * k);
     }, { passive: false });
   }
 
@@ -766,6 +958,8 @@ export class App {
     if (this.view === 'front') { this.fdown(e); return; }
     const p = this.pos(e);
     this.ptrs.set(e.pointerId, p);
+    // правая и средняя кнопки мыши двигают сцену
+    if (e.pointerType === 'mouse' && e.button !== 0) { this.drag = { kind: 'pan', moved: true, sx: p.x, sy: p.y }; return; }
     if (this.ptrs.size === 2) {
       const [a, b] = [...this.ptrs.values()] as [P2, P2];
       this.drag = { kind: 'pinch', moved: true, sx: 0, sy: 0, pinch: { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.scale, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, ...(() => { const w = this.toWorld((a.x + b.x) / 2, (a.y + b.y) / 2); return { wx: w.x, wy: w.y }; })() } };
@@ -787,12 +981,19 @@ export class App {
       return;
     }
     if (mk) {
+      if (e.shiftKey && this.tool === 'select') { this.toggleSel(`m:${mk.id}`); this.promoteSingle(); this.refresh(); this.drag = null; return; }
       if (this.selected !== mk.id) { this.selectMarker(mk.id); this.refresh(); }
       this.drag = { kind: 'marker', id: mk.id, ...base };
       return;
     }
-    if (this.tool === 'select' && this.laserHit(p.x, p.y)) { this.drag = { kind: 'laser', ...base }; return; }
-    this.drag = { kind: 'pan', ...base };
+    if (this.tool === 'select' && this.laserHit(p.x, p.y)) {
+      if (e.shiftKey) { this.toggleSel('laser'); this.refresh(); this.drag = null; return; }
+      this.clearSel(); this.selLaser = true; this.refresh();
+      this.drag = { kind: 'laser', ...base };
+      return;
+    }
+    // пустое место: в «Выборе» — рамка, в других инструментах — касание (тянуть сцену — правой кнопкой или двумя пальцами)
+    this.drag = { kind: this.tool === 'select' ? 'box' : 'tap', ...base, shift: e.shiftKey };
   }
 
   private move(e: PointerEvent): void {
@@ -820,7 +1021,13 @@ export class App {
     }
     if (!had) return;
     if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < 6) return;
-    if (d.kind === 'vec') {
+    if (d.kind === 'box') {
+      d.moved = true;
+      this.box = { x0: d.sx, y0: d.sy, x1: p.x, y1: p.y };
+      this.render();
+    } else if (d.kind === 'tap') {
+      d.moved = true;
+    } else if (d.kind === 'vec') {
       d.moved = true;
       this.hover = world;
       this.render();
@@ -867,11 +1074,18 @@ export class App {
       return;
     }
     if (d.kind === 'marker') { if (d.moved) this.afterChange(); else this.tap(p, true); return; }
+    if (d.kind === 'box') {
+      const bx = this.box;
+      this.box = null;
+      if (d.moved && bx) { this.applyBox(bx, !!d.shift); this.refresh(); } else this.tap(p, false, !!d.shift);
+      return;
+    }
+    if (d.kind === 'tap') { if (!d.moved) this.tap(p, false); return; }
     if (d.kind === 'pan' && !d.moved) this.tap(p, false);
   }
 
   /** Касание без перетаскивания: действие инструмента; второе касание рядом — двойное. */
-  private tap(p: P2, onMarker: boolean): void {
+  private tap(p: P2, onMarker: boolean, shift = false): void {
     const now = performance.now();
     const dbl = now - this.lastTap.t < defaults.doubleTapMs && Math.hypot(p.x - this.lastTap.x, p.y - this.lastTap.y) < defaults.doubleTapPx;
     this.lastTap = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x: p.x, y: p.y };
@@ -886,12 +1100,14 @@ export class App {
     if (this.tool === 'point') {
       const mk = this.markerAt(p.x, p.y);
       if (mk) {
+        // касание по стоящей точке выделяет её (это сделал down), двойное — делает вертикаль
         if (dbl && mk.pointIds.length === 1) this.mutate(() => { this.doc.makeVertical(mk.id); this.selectMarker(mk.id); });
         return;
       }
-      if (!this.doc.laser) { this.refresh(); return; }
+      if (!this.doc.walls.length) { this.say('Точку ставят на стену: сначала нарисуйте стены (инструмент «Стена»)'); return; }
+      if (!this.doc.laser) { this.say('Сначала поставьте лазер: от него считаются числа точек'); return; }
       const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
-      if (!hit) return;
+      if (!hit) { this.say('Точка ставится на стену: коснитесь ближе к линии стены'); return; }
       this.mutate(() => {
         const m = this.brush === 'floor' ? this.doc.addFloorMarker(hit.point) : this.doc.addPointMarker(hit.point, this.brush);
         this.selectMarker(m.id);
@@ -901,18 +1117,22 @@ export class App {
     if (this.tool === 'vector') {
       if (this.vecFrom) { this.dropVector(this.vecFrom, p); return; }
       const g = this.vectorAt(p);
-      if (g) { this.selectVector(g); this.refresh(); }
+      if (g) { this.selectVector(g); this.refresh(); return; }
+      this.say('Вектор: коснитесь точки-источника, затем стены или точки, куда стреляете');
       return;
     }
-    if (this.tool === 'select') {
-      if (!onMarker) {
-        const g = this.vectorAt(p);
-        if (g) { this.selectVector(g); this.refresh(); return; }
-        this.selectMarker(null);
-        const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
-        this.selWall = hit ? { wall: hit.wall.id, seg: hit.seg } : null;
+    if (this.tool === 'select' && !onMarker) {
+      const g = this.vectorAt(p);
+      if (g) {
+        if (shift) { this.toggleSel(`v:${g}`); this.promoteSingle(); } else this.selectVector(g);
         this.refresh();
+        return;
       }
+      const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
+      if (hit && shift) this.toggleSel(`w:${hit.wall.id}:${hit.seg}`);
+      else if (hit) { this.clearSel(); this.selWall = { wall: hit.wall.id, seg: hit.seg }; this.wallPicked = true; }
+      else if (!shift) this.clearSel();
+      this.refresh();
     }
   }
 
@@ -927,18 +1147,18 @@ export class App {
     ctx.clearRect(0, 0, W, H);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    if (this.view === 'front') { this.renderFront(W, H); return; }
+    if (this.view === 'front') { this.renderFront(W, H); this.drawBox(); return; }
 
+    // выделенные отрезки стен — подсветкой под линией
+    const keys = this.selKeys();
+    ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 11;
+    for (const w of this.doc.walls) for (let i = 0; i + 1 < w.pts.length; i++) {
+      if (keys.has(`w:${w.id}:${i}`)) this.path([w.pts[i]!, w.pts[i + 1]!]);
+    }
     // стены
     ctx.strokeStyle = c.archLine;
     ctx.lineWidth = 5;
     for (const w of this.doc.walls) this.path(w.pts);
-    const sg = this.frontSeg();
-    if (sg) {
-      ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 8;
-      this.path([sg.a, sg.b]);
-      ctx.strokeStyle = c.archLine; ctx.lineWidth = 5;
-    }
     if (this.wallDraft.length) {
       ctx.setLineDash([8, 6]);
       const pts = [...this.wallDraft];
@@ -951,6 +1171,11 @@ export class App {
 
     // лазер и лучи
     const l = this.doc.laser;
+    if (l && keys.has('laser')) {
+      const s0 = this.toScreen(l);
+      ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(s0.x, s0.y, 20, 0, Math.PI * 2); ctx.stroke();
+    }
     if (l) this.drawLaser(l);
 
     this.drawVectors();
@@ -965,7 +1190,8 @@ export class App {
     }
 
     // значки точек
-    for (const m of this.doc.markers) this.drawMarker(m, m.id === this.selected);
+    for (const m of this.doc.markers) this.drawMarker(m, keys.has(`m:${m.id}`));
+    this.drawBox();
   }
 
   /** Где на экране лежат стрелки: по одной на вектор или колонку. Вдоль стены и друг рядом с другом — со сдвигом. */
@@ -1023,7 +1249,7 @@ export class App {
       const vs = this.doc.groupVectors(group);
       const len = Math.hypot(x2 - x1, y2 - y1) || 1;
       const ux = (x2 - x1) / len, uy = (y2 - y1) / len;
-      if (group === this.selVec) {
+      if (group === this.selVec || this.extra.has(`v:${group}`)) {
         ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 8;
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       }
@@ -1152,17 +1378,30 @@ export class App {
     for (const w of this.doc.walls) pts.push(...w.pts);
     for (const m of this.doc.markers) pts.push({ x: m.x, y: m.y });
     if (this.doc.laser) pts.push(this.doc.laser);
-    const r = this.canvas.getBoundingClientRect();
-    const availW = Math.max(200, r.width - defaults.rightMenuWidthPx - 120);
-    const availH = Math.max(200, r.height - 160);
-    if (!pts.length) { this.scale = defaults.initialScalePxPerMm; this.ox = 60; this.oy = 100; this.refresh(); return; }
+    const f = this.freeArea();
+    if (!pts.length) { this.scale = defaults.initialScalePxPerMm; this.ox = f.x + 20; this.oy = f.y + 20; this.refresh(); return; }
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const w = Math.max(x1 - x0, 500), h = Math.max(y1 - y0, 500);
-    this.scale = Math.max(0.02, Math.min(2, Math.min(availW / w, availH / h)));
-    this.ox = 60 + availW / 2 - ((x0 + x1) / 2) * this.scale;
-    this.oy = 80 + availH / 2 - ((y0 + y1) / 2) * this.scale;
+    this.scale = Math.max(0.02, Math.min(2, Math.min(f.w / w, f.h / h)));
+    this.ox = f.x + f.w / 2 - ((x0 + x1) / 2) * this.scale;
+    this.oy = f.y + f.h / 2 - ((y0 + y1) / 2) * this.scale;
     this.refresh();
+  }
+
+  /** Свободная часть холста: между панелью высот слева, верхними кнопками и правым меню, с полями. */
+  private freeArea(): { x: number; y: number; w: number; h: number } {
+    const c = this.canvas.getBoundingClientRect();
+    const hp = this.hpanel.hidden ? null : this.hpanel.getBoundingClientRect();
+    const tp = this.top.getBoundingClientRect();
+    const mn = this.menu.getBoundingClientRect();
+    const pad = 40;
+    const x = (hp && hp.width ? hp.right - c.left : 0) + pad;
+    const y = tp.bottom - c.top + pad;
+    // меню справа на iPad/Mac; на узком экране оно снизу (тогда ограничивает высоту)
+    const right = mn.left > c.left + c.width / 2 ? mn.left - c.left - pad : c.width - pad;
+    const bottom = mn.top > c.top + c.height / 2 ? mn.top - c.top - pad : c.height - pad;
+    return { x, y, w: Math.max(150, right - x), h: Math.max(150, bottom - y) };
   }
 
   /** Стена для вида спереди, если ничего не выбрано: самый длинный отрезок вдоль фронта лазера (зелёной оси), иначе самый длинный. */
@@ -1198,12 +1437,13 @@ export class App {
       return;
     }
     this.view = 'front';
-    const r = this.canvas.getBoundingClientRect();
-    const availW = Math.max(200, r.width - defaults.rightMenuWidthPx - 180);
-    const availH = Math.max(200, r.height - 220);
-    this.fs = Math.min(availW / g.len, availH / this.doc.wallHeight);
-    this.fox = 100 + (availW - g.len * this.fs) / 2;
-    this.foy = r.height - 90;
+    this.renderHeightPanel();
+    const f = this.freeArea();
+    // место под подписи высот слева от стены
+    const lab = 50;
+    this.fs = Math.min((f.w - lab) / g.len, f.h / this.doc.wallHeight);
+    this.fox = f.x + lab + (f.w - lab - g.len * this.fs) / 2;
+    this.foy = f.y + f.h - (f.h - this.doc.wallHeight * this.fs) / 2;
     this.refresh();
   }
 
@@ -1251,6 +1491,8 @@ export class App {
   }
 
   private focusPoint(m: Marker, pid: string): void {
+    this.resetExtra();
+    this.selVec = null;
     this.selected = m.id;
     this.input = '';
     const p = this.doc.model.points.get(pid)!;
@@ -1263,6 +1505,7 @@ export class App {
   private fdown(e: PointerEvent): void {
     const p = this.pos(e);
     this.ptrs.set(e.pointerId, p);
+    if (e.pointerType === 'mouse' && e.button !== 0) { this.drag = { kind: 'fpan', moved: true, sx: p.x, sy: p.y }; return; }
     if (this.ptrs.size === 2) {
       const [a, b] = [...this.ptrs.values()] as [P2, P2];
       this.drag = { kind: 'pinch', moved: true, sx: 0, sy: 0, pinch: { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.fs, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, wx: ((a.x + b.x) / 2 - this.fox) / this.fs, wy: (this.foy - (a.y + b.y) / 2) / this.fs } };
@@ -1271,11 +1514,13 @@ export class App {
     const base = { moved: false, sx: p.x, sy: p.y };
     const hit = this.frontHit(p.x, p.y, this.doc.model.solve());
     if (hit) {
+      if (e.shiftKey && this.tool === 'select') { this.toggleSel(`m:${hit.m.id}`); this.promoteSingle(); this.refresh(); this.drag = null; return; }
       if (this.selected !== hit.m.id || !(this.focus?.kind === 'cell' && this.focus.cell.point === hit.pid)) { this.focusPoint(hit.m, hit.pid); this.refresh(); }
       this.drag = { kind: 'fpoint', id: hit.pid, ...base };
       return;
     }
-    this.drag = { kind: 'fpan', ...base };
+    // пустое место: в «Выборе» — рамка, иначе касание; сцену двигают правой кнопкой или двумя пальцами
+    this.drag = { kind: this.tool === 'select' ? 'fbox' : 'tap', ...base, shift: e.shiftKey };
   }
 
   private fmove(e: PointerEvent): void {
@@ -1293,7 +1538,13 @@ export class App {
       return;
     }
     if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < 6) return;
-    if (d.kind === 'fpan') {
+    if (d.kind === 'fbox') {
+      d.moved = true;
+      this.box = { x0: d.sx, y0: d.sy, x1: p.x, y1: p.y };
+      this.render();
+    } else if (d.kind === 'tap') {
+      d.moved = true;
+    } else if (d.kind === 'fpan') {
       this.fox += p.x - d.sx; this.foy += p.y - d.sy;
       d.sx = p.x; d.sy = p.y; d.moved = true;
       this.render();
@@ -1329,20 +1580,41 @@ export class App {
     if (d.kind === 'pinch') { if (this.ptrs.size === 0) this.drag = null; return; }
     this.drag = null;
     if (d.kind === 'fpoint') { if (d.moved) this.afterChange(); return; }
+    if (d.kind === 'fbox') {
+      const bx = this.box;
+      this.box = null;
+      if (d.moved && bx) { this.applyFrontBox(bx, !!d.shift); this.refresh(); } else this.ftap(p);
+      return;
+    }
+    if (d.kind === 'tap') { if (!d.moved) this.ftap(p); return; }
     if (d.kind === 'fpan' && !d.moved) this.ftap(p);
+  }
+
+  /** Рамка на виде спереди: значки этой стены, чьи точки внутри (слева направо — все, справа налево — хоть одна). */
+  private applyFrontBox(bx: { x0: number; y0: number; x1: number; y1: number }, additive: boolean): void {
+    const r = boxRect(bx);
+    const touch = bx.x1 < bx.x0;
+    const solved = this.doc.model.solve();
+    if (!additive) this.clearSel();
+    for (const { m, u } of this.frontMarkers()) {
+      const ins = m.pointIds.map(pid => inRect(this.fScreen(u, solved.get(pid)?.h.value ?? 0), r));
+      if (touch ? ins.some(Boolean) : ins.every(Boolean)) this.extra.add(`m:${m.id}`);
+    }
+    this.promoteSingle();
   }
 
   /** Касание в виде спереди: по вертикали — точка на ней, по пустому месту стены — новая вертикаль с одной точкой. */
   private ftap(p: P2): void {
     const g = this.frontSeg();
-    if (!g) return;
+    if (!g) { this.say('Вид спереди: стена не выбрана — нажмите «Вид спереди»'); return; }
     const { u, h } = this.fModel(p.x, p.y);
     const inside = u >= 0 && u <= g.len && h >= -200 && h <= this.doc.wallHeight + 200;
     if (this.tool !== 'point') {
-      if (this.tool === 'select') { this.selectMarker(null); this.refresh(); }
+      if (this.tool === 'select') { this.clearSel(); this.refresh(); }
       return;
     }
-    if (!inside || !this.doc.laser) { this.refresh(); return; }
+    if (!this.doc.laser) { this.say('Сначала поставьте лазер на виде сверху: от него считаются числа точек'); return; }
+    if (!inside) { this.say('Точку ставят на стену: коснитесь внутри прямоугольника стены'); return; }
     const floor = this.brush === 'floor';
     const requests = floor ? (['h'] as Axis[]) : BRUSH_REQUESTS[this.brush as Brush];
     const sn = floor ? { h: 0, line: null } : this.snapHeight(h);
@@ -1418,7 +1690,7 @@ export class App {
         ctx.strokeStyle = c.verticalGuide; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.moveTo(x, this.fScreen(0, Math.min(...hs)).y); ctx.lineTo(x, this.fScreen(0, Math.max(...hs)).y); ctx.stroke();
       }
-      if (m.id === this.selected) {
+      if (m.id === this.selected || this.extra.has(`m:${m.id}`)) {
         ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 3;
         const top = this.fScreen(0, Math.max(...hs)).y - r - 6, bot = this.fScreen(0, Math.min(...hs)).y + r + 6;
         ctx.beginPath(); ctx.roundRect(x - r - 6, top, (r + 6) * 2, bot - top, r + 6); ctx.stroke();
@@ -1436,7 +1708,7 @@ export class App {
 
   private renderHeightPanel(): void {
     const el = this.hpanel;
-    if (this.view !== 'front') { el.hidden = true; return; }
+    // панель высот видна всегда, в обоих видах (v3 §4): ничто не появляется и не пропадает само
     el.hidden = false;
     const slot = (i: number) => {
       const v = this.doc.slots[i];

@@ -268,6 +268,36 @@ export class Doc {
     return true;
   }
 
+  /**
+   * Удалить отрезки стены. Остальные отрезки остаются стенами (непрерывные куски — отдельными стенами).
+   * Точки на удалённых отрезках не трогаем: они остаются «в воздухе» (решение 002, point.md).
+   */
+  removeWallSegments(wallId: string, segs: number[]): void {
+    const w = this.walls.find(x => x.id === wallId);
+    if (!w) return;
+    const drop = new Set(segs);
+    const pieces: P2[][] = [];
+    let cur: P2[] = [];
+    for (let i = 0; i + 1 < w.pts.length; i++) {
+      if (drop.has(i)) { if (cur.length >= 2) pieces.push(cur); cur = []; continue; }
+      if (!cur.length) cur.push({ ...w.pts[i]! });
+      cur.push({ ...w.pts[i + 1]! });
+    }
+    if (cur.length >= 2) pieces.push(cur);
+    const idx = this.walls.indexOf(w);
+    const repl = pieces.map((pts, k) => (k === 0 ? { id: w.id, pts } : { id: this.newId('W'), pts }));
+    this.walls.splice(idx, 1, ...repl);
+  }
+
+  removeWall(wallId: string): void {
+    this.walls = this.walls.filter(w => w.id !== wallId);
+  }
+
+  /** Лазер убран: точки остаются, их оси без чисел автора держит поле. */
+  removeLaser(): void {
+    this.laser = null;
+  }
+
   /** Удалить значок вместе с его точками и векторами, подходящими к ним. */
   removeMarker(markerId: string): void {
     const m = this.marker(markerId);
