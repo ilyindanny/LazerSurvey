@@ -227,12 +227,12 @@
         "docs/decisions.md"
       ],
       "done_when": "Тесты ядра на удаление стены и лазера; ручная проверка в браузере по всем строкам interaction.md с отметкой в progress.md; app.ts разобран, typecheck и тесты зелёные. Автор на Mac и iPad подтверждает: выделяет рамкой, удаляет, отменяет, сцена не теряется.",
-      "notes": "Сделано ведущим 2026-12-12, разбор и проверки — research/004-ui-order (78 тестов ядра, 48 проверок мышью, 6 касаниями). Ждёт проверки автором на Mac и iPad. Разбор app.ts на модули НЕ делался — отдельное задание T017 после приёмки поведения."
+      "notes": "Сделано ведущим 2026-12-12, разбор и проверки — research/004-ui-order (78 тестов ядра, 48 проверок мышью, 6 касаниями). Ждёт проверки автором на Mac и iPad. Разбор app.ts на модули НЕ делался — отдельное задание T017 после приёмки поведения. Автор подтвердил 2026-12-12: работает."
     },
     {
       "id": "T017",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Разобрать src/ui/app.ts на модули без изменения поведения",
       "do": "Только после того, как автор примет T016. Разбить app.ts на ui/plan-view.ts, ui/front-view.ts, ui/menu.ts, ui/input.ts, ui/selection.ts. Поведение не менять. Страховка — research/004-ui-order/e2e.py и e2e_touch.py (установить playwright: pip install playwright && python3 -m playwright install chromium).",
       "read": [
@@ -240,7 +240,7 @@
         "docs/ui/interaction.md"
       ],
       "done_when": "npm test, typecheck, e2e.py и e2e_touch.py проходят до и после; app.ts меньше 400 строк.",
-      "notes": ""
+      "notes": "app.ts 235 строк; модули ui/plan-view, front-view, menu, input, selection, zones, types. e2e.py + e2e_touch.py: 54 из 54 до и после; 78 тестов, typecheck, build."
     }
   ]
 }
