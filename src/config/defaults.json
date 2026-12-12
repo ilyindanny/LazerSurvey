@@ -60,5 +60,9 @@
       ]
     }
   ],
-  "frontHitPaddingPx": 3
+  "frontHitPaddingPx": 3,
+  "vectorOffsetPx": 14,
+  "vectorHitPx": 10,
+  "phoneMaxShortSidePx": 600,
+  "phoneViewportWidth": 1180
 }

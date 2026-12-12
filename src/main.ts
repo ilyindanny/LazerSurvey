@@ -1,5 +1,8 @@
 import './ui/style.css';
 import { App } from './ui/app.ts';
+import { applyViewport } from './ui/viewport.ts';
+
+applyViewport();
 
 const root = document.getElementById('app');
 if (root) {

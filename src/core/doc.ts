@@ -3,7 +3,7 @@ import { Model } from './model.ts';
 import type { Point, Vec, Line, HMode } from './model.ts';
 import { AXES } from './types.ts';
 import type { Axis } from './types.ts';
-import { fromLaser, toLaser } from './plan.ts';
+import { fromLaser, toLaser, vectorAxis } from './plan.ts';
 import type { Laser, P2, Wall } from './plan.ts';
 
 /** Значок на виде сверху: одна точка или вертикаль из нескольких (снизу вверх). */
@@ -28,6 +28,11 @@ export interface DocOptions {
 
 /** Ячейка ввода: ось точки или (если задан vector) длина вектора, заполняющего эту ось. */
 export interface Cell { point: string; axis: Axis; vector?: string }
+
+/** Куда смотрит курсор калькулятора, когда речь о векторе: общая длина колонки, длина одного вектора или ячейка точки. */
+export type VFocus = { kind: 'vgroup'; group: string } | { kind: 'vlen'; vector: string } | { kind: 'cell'; cell: Cell } | null;
+
+export const groupOf = (v: Vec): string => v.group ?? v.id;
 
 export type Brush = 'blue' | 'green' | 'both' | 'height';
 export const BRUSH_REQUESTS: Record<Brush, Axis[]> = { blue: ['b'], green: ['g'], both: ['b', 'g'], height: ['h'] };
@@ -106,8 +111,12 @@ export class Doc {
     else pairs.push([src.pointIds[Math.floor(src.pointIds.length / 2)]!, tgt.pointIds[Math.floor(tgt.pointIds.length / 2)]!]);
     const group = pairs.length > 1 ? this.newId('G') : undefined;
     const vectors = pairs.map(([from, to]) => {
+      const had = this.model.points.get(to)!.axes[axis].request;
       this.model.setRequest(to, axis, true);
-      return this.model.addVector({ id: this.newId('V'), from, to, axis, sign, group });
+      const v = this.model.addVector({ id: this.newId('V'), from, to, axis, sign, group });
+      // новый значок создан ради вектора: его запрос тоже «от вектора»
+      v.asked = !had || !('marker' in target);
+      return v;
     });
     return { target: tgt, vectors };
   }
@@ -115,6 +124,71 @@ export class Doc {
   /** Векторы, входящие в точки значка. */
   incoming(m: Marker): Vec[] {
     return [...this.model.vectors.values()].filter(v => m.pointIds.includes(v.to));
+  }
+
+  // ---------- вектор как объект ----------
+
+  /** Векторы одной стрелки (колонки) снизу вверх по точкам цели. */
+  groupVectors(group: string): Vec[] {
+    const list = [...this.model.vectors.values()].filter(v => groupOf(v) === group);
+    const order = (v: Vec) => this.markerOfPoint(v.to)?.pointIds.indexOf(v.to) ?? 0;
+    return list.sort((a, b) => order(a) - order(b));
+  }
+
+  /** Сразу после постановки или выделения: курсор в длине вектора. */
+  vectorFocus(group: string): VFocus {
+    const vs = this.groupVectors(group);
+    if (vs.length === 0) return null;
+    return vs.length > 1 ? { kind: 'vgroup', group } : { kind: 'vlen', vector: vs[0]!.id };
+  }
+
+  /** Ячейка из общего порядка заполнения: пустая длина вектора ведёт в меню вектора, а не в точку. */
+  focusOf(cell: Cell | null): VFocus {
+    if (!cell) return null;
+    return cell.vector ? { kind: 'vlen', vector: cell.vector } : { kind: 'cell', cell };
+  }
+
+  /**
+   * Enter в меню вектора: по пустым длинам колонки снизу вверх, потом — следующий пустой запрос сцены.
+   * `from` — вектор, длину которого только что ввели (null — общая длина колонки).
+   */
+  afterVector(group: string, from: string | null): VFocus {
+    const vs = this.groupVectors(group);
+    const at = vs.findIndex(v => v.id === from);
+    const ring = [...vs.slice(at + 1), ...vs.slice(0, at + 1)];
+    const next = ring.find(v => v.length === null && v.id !== from);
+    if (next) return { kind: 'vlen', vector: next.id };
+    const own = this.cells().filter(c => vs.some(v => v.to === c.point));
+    const rest = this.nextEmpty(own[own.length - 1] ?? null);
+    return this.focusOf(rest);
+  }
+
+  setGroupAxis(group: string, axis: 'b' | 'g'): void {
+    const l = this.laser;
+    if (!l) return;
+    for (const v of this.groupVectors(group)) {
+      const a = this.markerOfPoint(v.from)!, b = this.markerOfPoint(v.to)!;
+      // знак — по взаимному положению значков вдоль выбранной оси (решение 013)
+      this.model.setVectorAxis(v.id, axis, vectorAxis(l, a, b, axis === 'g' ? 90 : 0).sign);
+    }
+  }
+
+  setGroupSetter(group: string, on: boolean): void {
+    for (const v of this.groupVectors(group)) if (on) this.model.setSetter(v.id); else this.model.unsetSetter(v.id);
+  }
+
+  /** null — галочки нет: любой из векторов стрелки замкнул бы кольцо. */
+  groupSetter(group: string): boolean | null {
+    const able = this.groupVectors(group).filter(v => this.model.canBeSetter(v.id));
+    return able.length ? able.every(v => this.model.isSetter(v.id)) : null;
+  }
+
+  setGroupDirect(group: string, on: boolean): void {
+    for (const v of this.groupVectors(group)) this.model.setDirect(v.id, on);
+  }
+
+  removeGroup(group: string): void {
+    for (const v of this.groupVectors(group)) this.model.removeVector(v.id);
   }
 
   /** Замер пола: точка на полу, число «от горизонта вниз до пола». Треугольник остриём вниз. */

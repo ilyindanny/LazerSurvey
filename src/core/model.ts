@@ -57,6 +57,10 @@ export interface Vec {
   direct: boolean;
   /** Векторы одной колонки (от вертикали в вертикаль) делят группу: общая шапка длины. */
   group?: string;
+  /** Галочка «задающий», тронутая автором: true — задаёт, false — только проверка; нет — решает порядок ввода (019). */
+  setter?: boolean;
+  /** Запрос на ось у цели включил сам вектор: при смене цвета запрос переезжает вместе с ним. */
+  asked?: boolean;
 }
 
 /** Шапка линии: одно число на вертикаль или горизонталь. Источник тот же, что у собственных чисел точки (019, З1). */
@@ -170,15 +174,58 @@ export class Model {
       if (st.source?.kind === 'vector' && st.source.vector === id) st.source = this.ownValue(v.to, v.axis) !== null ? { kind: 'own' } : null;
       return;
     }
-    if (!st.source && this.canBeSetter(id)) st.source = { kind: 'vector', vector: id };
+    if ((v.setter === true || (!st.source && v.setter !== false)) && this.canBeSetter(id)) st.source = { kind: 'vector', vector: id };
   }
 
   /** Галочка «задающий»: исключающая по оси. Возвращает false, если замкнула бы кольцо. */
   setSetter(vectorId: string): boolean {
     const v = this.vec(vectorId);
-    if (v.length === null || !this.canBeSetter(vectorId)) return false;
-    this.pt(v.to).axes[v.axis].source = { kind: 'vector', vector: vectorId };
+    if (!this.canBeSetter(vectorId)) return false;
+    v.setter = true;
+    // пока длины нет, галочка только запоминается: задавать нечем
+    if (v.length !== null) this.pt(v.to).axes[v.axis].source = { kind: 'vector', vector: vectorId };
     return true;
+  }
+
+  /** Снять галочку «задающий»: вектор остаётся проверкой, ось падает на свои числа или на поле. */
+  unsetSetter(vectorId: string): void {
+    const v = this.vec(vectorId);
+    v.setter = false;
+    this.release(v);
+  }
+
+  /** Как показывать галочку: задаёт сейчас или (без длины) будет задавать, когда длину введут. */
+  isSetter(vectorId: string): boolean {
+    const v = this.vec(vectorId);
+    const src = this.pt(v.to).axes[v.axis].source;
+    if (v.length !== null) return src?.kind === 'vector' && src.vector === vectorId;
+    return v.setter === true || (v.setter !== false && !src && this.canBeSetter(vectorId));
+  }
+
+  /** Прямой прострел (параллельно лучу): передавать ли цели поперечную ось источника. */
+  setDirect(vectorId: string, on: boolean): void {
+    this.vec(vectorId).direct = on;
+  }
+
+  /** Смена цвета: вектор уходит с прежней оси цели и встаёт на новую. Источник не меняется. */
+  setVectorAxis(vectorId: string, axis: Axis, sign: 1 | -1): void {
+    const v = this.vec(vectorId);
+    v.sign = sign;
+    if (v.axis === axis) return;
+    this.release(v);
+    const to = this.pt(v.to);
+    const old = v.axis;
+    const othersNeed = [...this.vectors.values()].some(x => x !== v && x.to === v.to && x.axis === old);
+    if (v.asked && !othersNeed && to.axes[old].own === null) to.axes[old].request = false;
+    v.axis = axis;
+    v.asked = !to.axes[axis].request;
+    to.axes[axis].request = true;
+    this.setVectorLength(vectorId, v.length);
+  }
+
+  private release(v: Vec): void {
+    const st = this.pt(v.to).axes[v.axis];
+    if (st.source?.kind === 'vector' && st.source.vector === v.id) st.source = this.ownValue(v.to, v.axis) !== null ? { kind: 'own' } : null;
   }
 
   /** Заранее по графу: не замкнёт ли этот вектор кольцо зависимостей. */

@@ -1,19 +1,20 @@
 import theme from '../config/theme.json';
 import defaults from '../config/defaults.json';
-import { Doc, BRUSH_REQUESTS, SLOT_COUNT } from '../core/doc.ts';
-import type { Brush, Cell, Marker } from '../core/doc.ts';
+import { Doc, BRUSH_REQUESTS, SLOT_COUNT, groupOf } from '../core/doc.ts';
+import type { Brush, Cell, Marker, VFocus } from '../core/doc.ts';
 import type { HMode } from '../core/model.ts';
 import { calcEval, calcPress } from '../core/calc.ts';
 import { defaultTheta, nearestOnWalls, nearestVertex, snapAngle, snapOrtho, toLaser, vectorAxis } from '../core/plan.ts';
 import { exportDxf } from '../core/dxf.ts';
 import { Library } from '../core/library.ts';
 import { IdbKv, requestPersistent } from './idb.ts';
+import { ipadView, phone, setIpadView } from './viewport.ts';
 import type { P2 } from '../core/plan.ts';
 import { AXES } from '../core/types.ts';
 import type { Axis } from '../core/types.ts';
 
 type Tool = 'select' | 'wall' | 'laser' | 'point' | 'vector';
-type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; axis: Axis } | { kind: 'vgroup'; group: string; marker: string }
+type Focus = { kind: 'cell'; cell: Cell } | { kind: 'header'; marker: string; axis: Axis } | { kind: 'vgroup'; group: string } | { kind: 'vlen'; vector: string }
   | { kind: 'slot'; index: number } | { kind: 'wallh' } | null;
 type BrushX = Brush | 'floor';
 type View = 'plan' | 'front';
@@ -58,6 +59,8 @@ export class App {
   history: string[] = [];
   wallDraft: P2[] = [];
   vecFrom: string | null = null;
+  /** Выделенный вектор (стрелка целиком: группа колонки или одиночный). */
+  selVec: string | null = null;
   vecAxis: 'b' | 'g' | null = null;
   hover: P2 | null = null;
   scale = defaults.initialScalePxPerMm;
@@ -151,6 +154,7 @@ export class App {
 
   private afterChange(): void {
     if (this.selected && !this.doc.markers.some(m => m.id === this.selected)) { this.selected = null; this.focus = null; }
+    if (this.selVec && this.doc.groupVectors(this.selVec).length === 0) { this.selVec = null; this.focus = null; }
     this.save();
     this.refresh();
   }
@@ -252,13 +256,14 @@ export class App {
     const f = this.focus;
     if (!f) return '';
     if (f.kind === 'header') return `Вся вертикаль · ${AXIS_NAME[f.axis]}`;
-    if (f.kind === 'vgroup') return 'Длина вектора · вся колонка';
+    if (f.kind === 'vgroup') return '↗ Длина вектора · вся колонка';
+    if (f.kind === 'vlen') {
+      const v = this.doc.model.vectors.get(f.vector);
+      const mk = v && this.doc.markerOfPoint(v.to);
+      return mk && mk.pointIds.length > 1 ? `↗ Длина вектора · ${this.doc.pointLabel(mk, v!.to)}` : '↗ Длина вектора';
+    }
     if (f.kind === 'slot') return `Панель высот · слот ${f.index + 1}`;
     if (f.kind === 'wallh') return 'Высота стены';
-    if (f.cell.vector) {
-      const mk = this.doc.markerOfPoint(f.cell.point);
-      return `${mk ? this.doc.pointLabel(mk, f.cell.point) : 'Точка'} · длина вектора`;
-    }
     const m = this.doc.markerOfPoint(f.cell.point);
     return `${m ? this.doc.pointLabel(m, f.cell.point) : 'Точка'} · ${AXIS_NAME[f.cell.axis]}`;
   }
@@ -268,9 +273,10 @@ export class App {
     const m = this.selMarker();
     const empty = d.cells().filter(c => d.isEmpty(c)).length;
     const hinfo = d.model.heightsInfo();
-    const l2 = this.view === 'front' ? `Горизонт лазера: ${this.fmt(hinfo.dRef)} над полом${hinfo.refPoint ? '' : ' (запас, замеров пола нет)'}` : !d.laser ? 'Лазера нет — поставьте его' : m ? (m.pointIds.length > 1 ? `Вертикаль · ${m.pointIds.length} точки` : 'Точка') : 'Ничего не выбрано';
+    const l2 = this.view === 'front' ? `Горизонт лазера: ${this.fmt(hinfo.dRef)} над полом${hinfo.refPoint ? '' : ' (запас, замеров пола нет)'}` : !d.laser ? 'Лазера нет — поставьте его' : this.selVec ? 'Вектор' : m ? (m.pointIds.length > 1 ? `Вертикаль · ${m.pointIds.length} точки` : 'Точка') : 'Ничего не выбрано';
     const l3 = d.cells().length === 0 ? 'Запросов пока нет' : empty ? `Пустых запросов: ${empty}` : 'Все запросы заполнены';
-    let html = `<div id="info"><div>${TOOL_HINT[this.tool]}</div><div class="m">${l2}</div><div class="m">${l3}</div></div>`;
+    // при выделенном векторе подсказки убраны: его меню должно помещаться целиком
+    let html = this.selVec ? '' : `<div id="info"><div>${TOOL_HINT[this.tool]}</div><div class="m">${l2}</div><div class="m">${l3}</div></div>`;
     if (this.tool === 'wall' && this.wallDraft.length) html += '<button class="finish" data-act="finish">Закончить — Стена</button>';
     if (this.view === 'front') {
       const wf = this.focus?.kind === 'wallh';
@@ -291,20 +297,6 @@ export class App {
       }
       const solved = d.model.solve();
       const cells = d.cells();
-      const incoming = d.incoming(m);
-      const groups = new Map<string, typeof incoming>();
-      for (const v of incoming) { const k = v.group ?? v.id; groups.set(k, [...(groups.get(k) ?? []), v]); }
-      for (const [gid, vs] of groups) {
-        if (vs.length < 2) continue;
-        const common = vs.every(v => v.length !== null && v.length === vs[0]!.length) ? this.fmt(vs[0]!.length!) : '—';
-        html += '<div class="prow hdr"><span class="lbl">Длина вектора</span>';
-        for (const a of AXES) {
-          if (a !== vs[0]!.axis) { html += '<div></div>'; continue; }
-          const foc = this.focus?.kind === 'vgroup' && this.focus.group === gid;
-          html += `<div class="pcell ${a} ${foc ? 'focus' : ''}"><button class="pv ${common === '—' ? 'ghost' : ''}" data-act="focus-g" data-g="${gid}" data-m="${m.id}">${common}</button></div>`;
-        }
-        html += '</div>';
-      }
       for (const pid of [...m.pointIds].reverse()) {
         const p = d.model.points.get(pid)!;
         html += `<div class="prow"><span class="lbl">${d.pointLabel(m, pid)}</span>`;
@@ -312,16 +304,25 @@ export class App {
           const auth = d.model.authored(pid, a);
           const foc = this.focus?.kind === 'cell' && this.focus.cell.point === pid && this.focus.cell.axis === a;
           const wv = cells.find(c => c.point === pid && c.axis === a)?.vector;
-          const val = auth !== null ? this.fmt(auth) : wv ? '—' : this.fmt(solved.get(pid)![a].value);
-          html += `<div class="pcell ${a} ${foc ? 'focus' : ''}">` +
+          const res = solved.get(pid)![a];
+          const val = auth !== null ? this.fmt(auth) : wv ? '—' : this.fmt(res.value);
+          // происхождение числа; пометка с вектором — кнопка, выделяющая этот вектор
+          const src = res.source?.kind === 'vector' ? d.model.vectors.get(res.source.vector) : undefined;
+          const via = wv ? d.model.vectors.get(wv) : src;
+          const tag = wv ? 'ждёт вектор' : src ? (auth === null ? 'ждёт источник' : src.axis === a ? 'по вектору' : 'поперёк,<br>прямой')
+            : res.source ? 'своё' : auth === null ? 'поле' : 'своё';
+          // пока вектор ждёт длину, ячейка ведёт в его меню: в точке длину не вводят
+          const act = wv ? `data-act="selvec" data-g="${groupOf(via!)}"` : `data-act="focus" data-p="${pid}" data-axis="${a}"`;
+          html += `<div class="pwrap"><div class="pcell ${a} ${foc ? 'focus' : ''}">` +
             `<button class="rq ${a} ${p.axes[a].request ? 'on' : ''}" data-act="req" data-p="${pid}" data-axis="${a}" title="запрос"><i></i></button>` +
-            `<button class="pv ${auth === null ? 'ghost' : ''}" data-act="focus" data-p="${pid}" data-axis="${a}" ${wv ? `data-v="${wv}"` : ''}>${val}</button></div>`;
+            `<button class="pv ${auth === null ? 'ghost' : ''}" ${act}>${val}</button></div>` +
+            (via ? `<button class="tag link" data-act="selvec" data-g="${groupOf(via)}">${tag} ›</button>` : `<span class="tag">${tag}</span>`) + '</div>';
         }
         html += '</div>';
       }
-      if (incoming.length) html += `<button class="mini" data-act="delvec" data-m="${m.id}">Убрать вектор</button>`;
       html += '</div>';
     }
+    if (this.selVec) html += this.vectorMenu(this.selVec);
 
     if (this.focus?.kind === 'cell' && this.focus.cell.axis === 'h' && !this.focus.cell.vector) {
       const fp = d.model.points.get(this.focus.cell.point);
@@ -345,8 +346,58 @@ export class App {
       }).join('') + '</div></div>';
     html += `<div id="bottom"><button data-act="undo" ${this.undo.length ? '' : 'disabled'}>Отменить</button>` +
       `<button data-act="redo" ${this.redo.length ? '' : 'disabled'}>Вернуть</button>` +
-      `<button data-act="delete" ${m ? '' : 'disabled'}>Удалить</button></div>`;
+      `<button data-act="delete" ${m || this.selVec ? '' : 'disabled'}>Удалить</button></div>`;
     this.menu.innerHTML = html;
+  }
+
+  /** Меню вектора: цвет, галочки, длины (только здесь) и «Убрать». */
+  private vectorMenu(gid: string): string {
+    const d = this.doc;
+    const vs = d.groupVectors(gid);
+    const first = vs[0];
+    if (!first) return '';
+    const axis = first.axis as 'b' | 'g';
+    const color = (a: 'b' | 'g', label: string) => `<button class="chip ${axis === a ? 'on ' + a : ''}" data-act="vcolor" data-g="${gid}" data-axis="${a}">${label}</button>`;
+    const check = (on: boolean, act: string, label: string) =>
+      `<button class="check ${on ? 'on' : ''}" data-act="${act}" data-g="${gid}"><i>${on ? '✓' : ''}</i>${label}</button>`;
+    const row = (label: string, value: number | null | undefined, foc: boolean, attrs: string) =>
+      `<div class="vrow"><span class="lbl">${label}</span><div class="pcell ${axis} ${foc ? 'focus' : ''}"><button class="pv ${value == null ? 'ghost' : ''}" ${attrs}>${value == null ? '—' : this.fmt(value)}</button></div></div>`;
+    const setter = d.groupSetter(gid);
+    let html = `<div id="props" class="vec"><div class="chips">${color('b', 'Синий')}${color('g', 'Зелёный')}</div>`;
+    html += '<div class="checks">';
+    if (setter !== null) html += check(setter, 'vsetter', 'задающий');
+    html += check(vs.every(v => v.direct), 'vdirect', 'прямой (параллельно лучу)') + '</div>';
+    html += `<div class="vhead">↗ Длина вектора<button class="mini" data-act="delvec" data-g="${gid}">Убрать вектор</button></div>`;
+    if (vs.length > 1) {
+      const common = vs.every(v => v.length !== null && v.length === first.length) ? first.length : null;
+      html += row('вся колонка', common, this.focus?.kind === 'vgroup' && this.focus.group === gid, `data-act="focus-g" data-g="${gid}"`);
+    }
+    for (const v of [...vs].reverse()) {
+      const mk = d.markerOfPoint(v.to)!;
+      html += row(vs.length > 1 ? d.pointLabel(mk, v.to) : 'длина', v.length, this.focus?.kind === 'vlen' && this.focus.vector === v.id, `data-act="focus-v" data-v="${v.id}"`);
+    }
+    return html + '</div>';
+  }
+
+  private selectVector(gid: string): void {
+    this.selVec = gid;
+    this.selected = null;
+    this.input = '';
+    this.applyFocus(this.doc.vectorFocus(gid));
+  }
+
+  /** Курсор из ядра: длина вектора открывает меню вектора, ячейка точки — меню точки. */
+  private applyFocus(f: VFocus): void {
+    if (!f) { this.focus = null; return; }
+    if (f.kind === 'cell') {
+      this.focus = f;
+      this.selVec = null;
+      this.selected = this.doc.markerOfPoint(f.cell.point)?.id ?? null;
+      return;
+    }
+    this.focus = f;
+    this.selected = null;
+    this.selVec = f.kind === 'vgroup' ? f.group : groupOf(this.doc.model.vectors.get(f.vector)!);
   }
 
   private bindMenu(): void {
@@ -369,7 +420,12 @@ export class App {
       case 'tool': this.setTool(ds.tool as Tool); break;
       case 'brush': this.brush = ds.brush as BrushX; this.setTool('point'); break;
       case 'view-plan': this.view = 'plan'; this.refresh(); break;
-      case 'view-front': this.enterFront(); break;
+      case 'view-front': this.selVec = null; this.enterFront(); break;
+      case 'selvec': this.selectVector(ds.g!); this.refresh(); break;
+      case 'vcolor': this.mutate(() => this.doc.setGroupAxis(ds.g!, ds.axis as 'b' | 'g')); break;
+      case 'vsetter': this.mutate(() => this.doc.setGroupSetter(ds.g!, !this.doc.groupSetter(ds.g!))); break;
+      case 'vdirect': { const on = this.doc.groupVectors(ds.g!).every(v => v.direct); this.mutate(() => this.doc.setGroupDirect(ds.g!, !on)); break; }
+      case 'focus-v': this.focus = { kind: 'vlen', vector: ds.v! }; this.input = ''; this.refresh(); break;
       case 'presets': this.presetsOpen = !this.presetsOpen; this.renderHeightPanel(); break;
       case 'preset': {
         const pr = defaults.heightPresets[Number(ds.i)];
@@ -381,6 +437,7 @@ export class App {
       case 'wallh': this.focus = { kind: 'wallh' }; this.input = ''; this.refresh(); break;
       case 'hmode': this.hmode = ds.mode as HMode; this.refresh(); break;
       case 'modal': void this.openModal(); break;
+      case 'ipad-view': setIpadView(!ipadView()); void this.openModal(); break;
       case 'modal-close': this.modal = false; this.modalEl.hidden = true; this.refresh(); break;
       case 'obj-open': void this.openZone(ds.o!, this.lib.object(ds.o!).zones[0]!.id); break;
       case 'zone-open': void this.openZone(this.objectId, ds.z!); break;
@@ -394,17 +451,16 @@ export class App {
       case 'finish': this.finishWall(); break;
       case 'undo': this.doUndo(); break;
       case 'redo': this.doRedo(); break;
-      case 'delete': if (this.selected) { const id = this.selected; this.mutate(() => this.doc.removeMarker(id)); } break;
+      case 'delete':
+        if (this.selVec) { const g = this.selVec; this.mutate(() => this.doc.removeGroup(g)); }
+        else if (this.selected) { const id = this.selected; this.mutate(() => this.doc.removeMarker(id)); }
+        break;
       case 'key': this.press(ds.key!); break;
-      case 'focus': this.focus = { kind: 'cell', cell: { point: ds.p!, axis: ds.axis as Axis, ...(ds.v ? { vector: ds.v } : {}) } }; this.input = ''; this.refresh(); break;
-      case 'focus-g': this.focus = { kind: 'vgroup', group: ds.g!, marker: ds.m! }; this.input = ''; this.refresh(); break;
+      case 'focus': this.focus = { kind: 'cell', cell: { point: ds.p!, axis: ds.axis as Axis } }; this.input = ''; this.refresh(); break;
+      case 'focus-g': this.focus = { kind: 'vgroup', group: ds.g! }; this.input = ''; this.refresh(); break;
       case 'vaxis': this.vecAxis = ds.axis === '' ? null : (ds.axis as Axis as 'b' | 'g'); this.refresh(); break;
       case 'dxf': this.downloadDxf(); break;
-      case 'delvec': {
-        const m = this.doc.markers.find(x => x.id === ds.m);
-        if (m) this.mutate(() => { for (const v of this.doc.incoming(m)) this.doc.model.removeVector(v.id); });
-        break;
-      }
+      case 'delvec': this.mutate(() => this.doc.removeGroup(ds.g!)); break;
       case 'focus-h': this.focus = { kind: 'header', marker: ds.m!, axis: ds.axis as Axis }; this.input = ''; this.refresh(); break;
       case 'req': {
         const p = ds.p!, ax = ds.axis as Axis;
@@ -457,6 +513,7 @@ export class App {
       this.mutate(() => {
         if (f.kind === 'header') this.doc.setHeader(f.marker, f.axis, val);
         else if (f.kind === 'vgroup') this.doc.setGroupLength(f.group, val);
+        else if (f.kind === 'vlen') this.doc.model.setVectorLength(f.vector, val);
         else if (f.kind === 'slot') this.doc.setSlot(f.index, val > 0 ? val : null);
         else if (f.kind === 'wallh') { if (val > 0) this.doc.wallHeight = val; }
         else this.doc.setCell(f.cell, val, f.cell.axis === 'h' ? this.hmode : undefined);
@@ -472,27 +529,28 @@ export class App {
 
   private advance(from: Focus): void {
     const d = this.doc;
+    if (from?.kind === 'vgroup') { this.applyFocus(d.afterVector(from.group, null)); return; }
+    if (from?.kind === 'vlen') {
+      const v = d.model.vectors.get(from.vector);
+      this.applyFocus(v ? d.afterVector(groupOf(v), v.id) : d.focusOf(d.nextEmpty(null)));
+      return;
+    }
     let next: Cell | null = null;
-    if (!from) next = d.nextEmpty(null);
-    else if (from.kind === 'slot' || from.kind === 'wallh') next = d.nextEmpty(null);
+    if (!from || from.kind === 'slot' || from.kind === 'wallh') next = d.nextEmpty(null);
     else if (from.kind === 'cell') next = d.nextEmpty(from.cell);
-    else if (from.kind === 'vgroup') {
-      const m = d.marker(from.marker);
-      const own = d.cells().filter(c => m.pointIds.includes(c.point));
-      next = d.nextEmpty(own[own.length - 1] ?? null);
-    } else {
+    else {
       const m = d.marker(from.marker);
       next = d.cells().find(c => m.pointIds.includes(c.point) && d.isEmpty(c)) ?? d.nextEmpty({ point: m.pointIds[m.pointIds.length - 1]!, axis: 'h' });
     }
-    this.focus = next ? { kind: 'cell', cell: next } : null;
-    if (next) { const mk = d.markerOfPoint(next.point); if (mk) this.selected = mk.id; }
+    this.applyFocus(d.focusOf(next));
   }
 
   private selectMarker(id: string | null): void {
     this.selected = id;
+    this.selVec = null;
     this.input = '';
     const m = this.selMarker();
-    const c = m ? this.doc.cells().find(x => m.pointIds.includes(x.point) && this.doc.isEmpty(x)) : null;
+    const c = m ? this.doc.cells().find(x => !x.vector && m.pointIds.includes(x.point) && this.doc.isEmpty(x)) : null;
     this.focus = c ? { kind: 'cell', cell: c } : null;
   }
 
@@ -521,6 +579,7 @@ export class App {
       `<h3>Снимки этой зоны</h3>` +
       (this.snaps.length ? this.snaps.map((s, i) => `<div class="mrow"><span class="snap ${s.valid ? '' : 'bad'}">${i === 0 ? 'сейчас · ' : ''}${when(s.savedAt)}</span>` +
         (s.valid && i > 0 ? `<button class="mini" data-act="snap-restore" data-seq="${s.seq}">Вернуть</button>` : '') + '</div>').join('') : '<div class="snap">Пока нет</div>') +
+      (phone() ? `<h3>Настройки</h3><div class="mrow"><button class="mbtn ${ipadView() ? 'on' : ''}" data-act="ipad-view">Вид iPad на телефоне: ${ipadView() ? 'включён' : 'выключен'}</button></div>` : '') +
       `<div class="mrow"><button class="mbtn" data-act="modal-close">Закрыть</button></div></div>`;
   }
 
@@ -533,7 +592,7 @@ export class App {
     try { const j = await this.lib.loadZone(zoneId); doc = j ? Doc.fromJSON(j, docOpts) : null; } catch { doc = null; }
     this.objectId = objectId; this.zoneId = zoneId;
     this.doc = doc ?? new Doc(docOpts);
-    this.undo = []; this.redo = []; this.selected = null; this.focus = null; this.input = ''; this.history = []; this.wallDraft = []; this.vecFrom = null;
+    this.undo = []; this.redo = []; this.selected = null; this.selVec = null; this.focus = null; this.input = ''; this.history = []; this.wallDraft = []; this.vecFrom = null;
     this.refresh();
     await this.openModal();
   }
@@ -555,7 +614,7 @@ export class App {
     if (!snap) return;
     this.pushUndo();
     this.doc = Doc.fromJSON(snap.data, docOpts);
-    this.selected = null; this.focus = null;
+    this.selected = null; this.selVec = null; this.focus = null;
     this.afterChange();
     await this.flush();
     await this.openModal();
@@ -631,7 +690,7 @@ export class App {
     const sign: 1 | -1 = axis === auto.axis ? auto.sign : vectorAxis(d.laser, src, to, axis === 'g' ? 90 : 0).sign;
     this.mutate(() => {
       const res = d.addVectorFrom(src.id, target!, axis, sign);
-      this.selectMarker(res.target.id);
+      this.selectVector(groupOf(res.vectors[0]!));
     });
   }
 
@@ -839,11 +898,15 @@ export class App {
       return;
     }
     if (this.tool === 'vector') {
-      if (this.vecFrom) this.dropVector(this.vecFrom, p);
+      if (this.vecFrom) { this.dropVector(this.vecFrom, p); return; }
+      const g = this.vectorAt(p);
+      if (g) { this.selectVector(g); this.refresh(); }
       return;
     }
     if (this.tool === 'select') {
       if (!onMarker) {
+        const g = this.vectorAt(p);
+        if (g) { this.selectVector(g); this.refresh(); return; }
         this.selectMarker(null);
         const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
         this.selWall = hit ? { wall: hit.wall.id, seg: hit.seg } : null;
@@ -904,21 +967,65 @@ export class App {
     for (const m of this.doc.markers) this.drawMarker(m, m.id === this.selected);
   }
 
-  private drawVectors(): void {
-    const ctx = this.ctx, c = this.colors;
-    const drawn = new Set<string>();
+  /** Где на экране лежат стрелки: по одной на вектор или колонку. Вдоль стены и друг рядом с другом — со сдвигом. */
+  private arrows(): { group: string; x1: number; y1: number; x2: number; y2: number }[] {
+    const out: { group: string; x1: number; y1: number; x2: number; y2: number }[] = [];
+    const seen = new Set<string>();
+    const pairs = new Map<string, number>();
     for (const v of this.doc.model.vectors.values()) {
+      const group = groupOf(v);
+      if (seen.has(group)) continue;
+      seen.add(group);
       const sm = this.doc.markerOfPoint(v.from), tm = this.doc.markerOfPoint(v.to);
       if (!sm || !tm) continue;
-      const k = `${sm.id}>${tm.id}`;
-      if (drawn.has(k)) continue;
-      drawn.add(k);
       const a = this.toScreen(sm), b = this.toScreen(tm);
       const len = Math.hypot(b.x - a.x, b.y - a.y);
-      if (len < 40) continue;
+      if (len < 12) continue;
       const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
-      const pad = defaults.pointRadiusPx + 10;
-      const x1 = a.x + ux * pad, y1 = a.y + uy * pad, x2 = b.x - ux * pad, y2 = b.y - uy * pad;
+      let nx = -uy, ny = ux;
+      const pad = Math.min(defaults.pointRadiusPx + 10, len / 3);
+      const key = [sm.id, tm.id].sort().join('>');
+      const k = pairs.get(key) ?? 0;
+      pairs.set(key, k + 1);
+      // лежит на стене — сдвигаем внутрь (к лазеру), чтобы и стену, и стрелку можно было выбрать
+      const onWall = this.alongWall(sm, tm);
+      if (onWall && this.doc.laser) {
+        const l = this.toScreen(this.doc.laser);
+        if ((l.x - a.x) * nx + (l.y - a.y) * ny < 0) { nx = -nx; ny = -ny; }
+      }
+      const off = (onWall ? defaults.vectorOffsetPx : 0) + k * defaults.vectorOffsetPx;
+      out.push({ group, x1: a.x + ux * pad + nx * off, y1: a.y + uy * pad + ny * off, x2: b.x - ux * pad + nx * off, y2: b.y - uy * pad + ny * off });
+    }
+    return out;
+  }
+
+  private alongWall(a: P2, b: P2): boolean {
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    return [a, mid, b].every(p => nearestOnWalls(this.doc.walls, p, defaults.wallMatchMm) !== null);
+  }
+
+  private vectorAt(p: P2): string | null {
+    let best: string | null = null;
+    let bd = defaults.vectorHitPx;
+    for (const a of this.arrows()) {
+      const dx = a.x2 - a.x1, dy = a.y2 - a.y1;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x1) * dx + (p.y - a.y1) * dy) / (dx * dx + dy * dy || 1)));
+      const dist = Math.hypot(p.x - a.x1 - dx * t, p.y - a.y1 - dy * t);
+      if (dist <= bd) { bd = dist; best = a.group; }
+    }
+    return best;
+  }
+
+  private drawVectors(): void {
+    const ctx = this.ctx, c = this.colors;
+    for (const { group, x1, y1, x2, y2 } of this.arrows()) {
+      const vs = this.doc.groupVectors(group);
+      const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+      const ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+      if (group === this.selVec) {
+        ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      }
       ctx.strokeStyle = c.vectorArrow; ctx.fillStyle = c.vectorArrow; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       ctx.beginPath();
@@ -926,14 +1033,13 @@ export class App {
       ctx.lineTo(x2 - ux * 10 - uy * 5, y2 - uy * 10 + ux * 5);
       ctx.lineTo(x2 - ux * 10 + uy * 5, y2 - uy * 10 - ux * 5);
       ctx.closePath(); ctx.fill();
-      const lens = [...this.doc.model.vectors.values()].filter(x => this.doc.markerOfPoint(x.from) === sm && this.doc.markerOfPoint(x.to) === tm && x.length !== null).map(x => x.length!);
-      if (lens.length) {
-        ctx.fillStyle = c.vectorArrow;
-        ctx.font = '12px -apple-system, system-ui, sans-serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-        ctx.fillText(lens.every(x => x === lens[0]) ? this.fmt(lens[0]!) : `${this.fmt(Math.min(...lens))}…${this.fmt(Math.max(...lens))}`, (x1 + x2) / 2, (y1 + y2) / 2 - 4);
-        ctx.textAlign = 'start';
-      }
+      const lens = vs.filter(v => v.length !== null).map(v => v.length!);
+      const lo = Math.min(...lens), hi = Math.max(...lens);
+      const text = lens.length === 0 ? '?' : (lo === hi ? this.fmt(lo) : `${this.fmt(lo)}…${this.fmt(hi)}`) + (lens.length < vs.length ? ' …?' : '');
+      ctx.font = `${lens.length ? 12 : 15}px -apple-system, system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText(text, (x1 + x2) / 2 - (Math.abs(uy) > 0.7 ? 16 : 0), (y1 + y2) / 2 - 4);
+      ctx.textAlign = 'start';
     }
   }
 
