@@ -78,7 +78,7 @@ export class App {
   private colors: Colors = theme.light;
   private dark = matchMedia('(prefers-color-scheme: dark)');
   private ptrs = new Map<number, { x: number; y: number }>();
-  private drag: null | { kind: DragKind; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number } } = null;
+  private drag: null | { kind: DragKind; moved: boolean; sx: number; sy: number; id?: string; pinch?: { d: number; scale: number; cx: number; cy: number; wx: number; wy: number } } = null;
   private lastTap = { t: 0, x: 0, y: 0 };
 
   /** Запуск: открыть хранилище, перенести старое, найти последнюю зону и загрузить её документ. */
@@ -231,7 +231,7 @@ export class App {
       brush('blue', 'Синяя', sw(c.blueAxis)) + brush('green', 'Зелёная', sw(c.greenAxis)) + brush('both', 'Обе', half) +
       brush('height', 'Высота', tri(c.heightTriangle, false)) + brush('floor', 'Пол', tri(c.heightTriangle, true)) +
       '<span class="sep"></span>' +
-      (this.view === 'front' ? tb('Сверху', 'on', 'view-plan') : tb('Вид спереди', this.selWall ? '' : 'dim', 'view-front')) +
+      tb('Сверху', this.view === 'plan' ? 'on' : '', 'view-plan') + tb('Вид спереди', this.view === 'front' ? 'on' : this.doc.walls.length ? '' : 'dim', 'view-front') +
       tb('Вектор', this.tool === 'vector' ? 'on' : '', 'tool', 'data-tool="vector"') +
       (this.tool === 'vector'
         ? tb('Авто', this.vecAxis === null ? 'on' : '', 'vaxis', 'data-axis=""') +
@@ -419,8 +419,9 @@ export class App {
     switch (a) {
       case 'tool': this.setTool(ds.tool as Tool); break;
       case 'brush': this.brush = ds.brush as BrushX; this.setTool('point'); break;
-      case 'view-plan': this.view = 'plan'; this.refresh(); break;
-      case 'view-front': this.selVec = null; this.enterFront(); break;
+      // кнопки видов — ещё и кадрирование: повторное нажатие вписывает всё в экран
+      case 'view-plan': if (this.view === 'plan') this.fitPlan(); else { this.view = 'plan'; this.refresh(); } break;
+      case 'view-front': this.selVec = null; if (!this.frontSeg()) this.selWall = this.defaultFrontWall(); this.enterFront(); break;
       case 'selvec': this.selectVector(ds.g!); this.refresh(); break;
       case 'vcolor': this.mutate(() => this.doc.setGroupAxis(ds.g!, ds.axis as 'b' | 'g')); break;
       case 'vsetter': this.mutate(() => this.doc.setGroupSetter(ds.g!, !this.doc.groupSetter(ds.g!))); break;
@@ -767,7 +768,7 @@ export class App {
     this.ptrs.set(e.pointerId, p);
     if (this.ptrs.size === 2) {
       const [a, b] = [...this.ptrs.values()] as [P2, P2];
-      this.drag = { kind: 'pinch', moved: true, sx: 0, sy: 0, pinch: { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.scale, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 } };
+      this.drag = { kind: 'pinch', moved: true, sx: 0, sy: 0, pinch: { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.scale, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, ...(() => { const w = this.toWorld((a.x + b.x) / 2, (a.y + b.y) / 2); return { wx: w.x, wy: w.y }; })() } };
       return;
     }
     const world = this.toWorld(p.x, p.y);
@@ -810,10 +811,10 @@ export class App {
       const [a, b] = [...this.ptrs.values()] as [P2, P2];
       const k = Math.hypot(a.x - b.x, a.y - b.y) / d.pinch.d;
       const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-      const w = this.toWorld(d.pinch.cx, d.pinch.cy);
+      // точка сцены под пальцами запомнена в начале щипка и остаётся под их серединой
       this.scale = Math.max(0.02, Math.min(2, d.pinch.scale * k));
-      this.ox = cx - w.x * this.scale;
-      this.oy = cy - w.y * this.scale;
+      this.ox = cx - d.pinch.wx * this.scale;
+      this.oy = cy - d.pinch.wy * this.scale;
       this.render();
       return;
     }
@@ -1145,6 +1146,39 @@ export class App {
     }
   }
 
+  /** Вписать всю сцену (стены, значки, лазер) в свободную часть экрана. Пустая сцена — исходный масштаб. */
+  private fitPlan(): void {
+    const pts: P2[] = [];
+    for (const w of this.doc.walls) pts.push(...w.pts);
+    for (const m of this.doc.markers) pts.push({ x: m.x, y: m.y });
+    if (this.doc.laser) pts.push(this.doc.laser);
+    const r = this.canvas.getBoundingClientRect();
+    const availW = Math.max(200, r.width - defaults.rightMenuWidthPx - 120);
+    const availH = Math.max(200, r.height - 160);
+    if (!pts.length) { this.scale = defaults.initialScalePxPerMm; this.ox = 60; this.oy = 100; this.refresh(); return; }
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const w = Math.max(x1 - x0, 500), h = Math.max(y1 - y0, 500);
+    this.scale = Math.max(0.02, Math.min(2, Math.min(availW / w, availH / h)));
+    this.ox = 60 + availW / 2 - ((x0 + x1) / 2) * this.scale;
+    this.oy = 80 + availH / 2 - ((y0 + y1) / 2) * this.scale;
+    this.refresh();
+  }
+
+  /** Стена для вида спереди, если ничего не выбрано: самый длинный отрезок вдоль фронта лазера (зелёной оси), иначе самый длинный. */
+  private defaultFrontWall(): { wall: string; seg: number } | null {
+    let best: { wall: string; seg: number } | null = null, bestLen = 0, bestFront = false;
+    const l = this.doc.laser;
+    for (const w of this.doc.walls) for (let i = 0; i + 1 < w.pts.length; i++) {
+      const a = w.pts[i]!, b = w.pts[i + 1]!;
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 1) continue;
+      const front = l ? Math.abs(((b.x - a.x) * Math.cos(l.theta) + (b.y - a.y) * Math.sin(l.theta)) / len) >= Math.SQRT1_2 : false;
+      if ((front && !bestFront) || (front === bestFront && len > bestLen)) { best = { wall: w.id, seg: i }; bestLen = len; bestFront = front; }
+    }
+    return best;
+  }
+
   // ---------- вид спереди ----------
 
   private frontSeg(): { a: P2; b: P2; len: number } | null {
@@ -1231,7 +1265,7 @@ export class App {
     this.ptrs.set(e.pointerId, p);
     if (this.ptrs.size === 2) {
       const [a, b] = [...this.ptrs.values()] as [P2, P2];
-      this.drag = { kind: 'pinch', moved: true, sx: 0, sy: 0, pinch: { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.fs, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 } };
+      this.drag = { kind: 'pinch', moved: true, sx: 0, sy: 0, pinch: { d: Math.hypot(a.x - b.x, a.y - b.y), scale: this.fs, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, wx: ((a.x + b.x) / 2 - this.fox) / this.fs, wy: (this.foy - (a.y + b.y) / 2) / this.fs } };
       return;
     }
     const base = { moved: false, sx: p.x, sy: p.y };
@@ -1253,9 +1287,8 @@ export class App {
       const [a, b] = [...this.ptrs.values()] as [P2, P2];
       const k = Math.hypot(a.x - b.x, a.y - b.y) / d.pinch.d;
       const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-      const u = (d.pinch.cx - this.fox) / this.fs, h = (this.foy - d.pinch.cy) / this.fs;
       this.fs = Math.max(0.02, Math.min(2, d.pinch.scale * k));
-      this.fox = cx - u * this.fs; this.foy = cy + h * this.fs;
+      this.fox = cx - d.pinch.wx * this.fs; this.foy = cy + d.pinch.wy * this.fs;
       this.render();
       return;
     }
