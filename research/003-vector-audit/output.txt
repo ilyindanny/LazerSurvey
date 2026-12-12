@@ -1,0 +1,42 @@
+
+== TL задан от лучей
+TL b=700 [own] req=true checks=0 | g=2000 [own] req=true checks=0
+TR b=700 [поле] req=true checks=0 | g=3000 [поле] req=true checks=0
+BL b=1700 [поле] req=true checks=0 | g=2000 [поле] req=true checks=0
+BR b=1700 [поле] req=false checks=0 | g=3250 [поле] req=true checks=0
+
+== вектор TL→TR 1000 (зелёный)
+TL b=700 [own] req=true checks=0 | g=2000 [own] req=true checks=0
+TR b=700 [vec TL→TR] req=true checks=0 | g=3000 [vec TL→TR] req=true checks=0
+BL b=1700 [поле] req=true checks=0 | g=2000 [поле] req=true checks=0
+BR b=1700 [поле] req=false checks=0 | g=3250 [поле] req=true checks=0
+
+== у TR свои числа 100 · 1050
+TL b=700 [own] req=true checks=0 | g=2000 [own] req=true checks=0
+TR b=100 [own] req=true checks=0 | g=3000 [vec TL→TR] req=true checks=1
+BL b=1400 [поле] req=true checks=0 | g=2000 [поле] req=true checks=0
+BR b=1400 [поле] req=false checks=0 | g=3250 [поле] req=true checks=0
+
+== вектор TL→BL 600 вдоль левой стены
+TL b=700 [own] req=true checks=0 | g=2000 [own] req=true checks=0
+TR b=100 [own] req=true checks=0 | g=3000 [vec TL→TR] req=true checks=1
+BL b=100 [vec TL→BL] req=true checks=0 | g=2000 [vec TL→BL] req=true checks=0
+BR b=967 [поле] req=false checks=0 | g=3250 [поле] req=true checks=0
+
+== у BL свои числа 700 · 50
+TL b=700 [own] req=true checks=0 | g=2000 [own] req=true checks=0
+TR b=100 [own] req=true checks=0 | g=3000 [vec TL→TR] req=true checks=1
+BL b=100 [vec TL→BL] req=true checks=1 | g=50 [own] req=true checks=0
+BR b=967 [поле] req=false checks=0 | g=2600 [поле] req=true checks=0
+
+== вектор BL→BR 1200
+TL b=700 [own] req=true checks=0 | g=2000 [own] req=true checks=0
+TR b=100 [own] req=true checks=0 | g=3000 [vec TL→TR] req=true checks=1
+BL b=100 [vec TL→BL] req=true checks=1 | g=50 [own] req=true checks=0
+BR b=100 [vec BL→BR] req=false checks=0 | g=1250 [vec BL→BR] req=true checks=0
+
+== у BR своё 1250
+TL b=700 [own] req=true checks=0 | g=2000 [own] req=true checks=0
+TR b=100 [own] req=true checks=0 | g=3000 [vec TL→TR] req=true checks=1
+BL b=100 [vec TL→BL] req=true checks=1 | g=50 [own] req=true checks=0
+BR b=100 [vec BL→BR] req=false checks=0 | g=1250 [vec BL→BR] req=true checks=1
