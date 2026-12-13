@@ -146,3 +146,11 @@ export function deleteNode(sc: Scene, id: string): { ok: boolean; reason?: strin
   sc.nodes.delete(id);
   return { ok: true };
 }
+
+/** Удалить грань: её линии остаются, приклеенные к ней объекты становятся свободными. */
+export function deleteFace(sc: Scene, id: string): boolean {
+  const f = sc.faces.get(id); if (!f || f.obj) return false;
+  sc.faces.delete(id);
+  for (const o of sc.objs.values()) if (o.attach && 'face' in o.attach.parent && o.attach.parent.face === id) { o.attach = undefined; o.turn = 'yaw'; }
+  return true;
+}

@@ -1,0 +1,90 @@
+"""Этап 2: стена змейкой, высота стены, грань — выбор, вид по грани, затянуть, удалить. Сервер разработки на 5173."""
+import sys, json
+from playwright.sync_api import sync_playwright
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+ok = []
+def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
+INSTALL = """() => { window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
+  const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; };
+  window.__v = (id) => { const a = window.__app, f = a.frame(), p = a.sc.p(id), r = [0,1,2].map(k => p[k] - f.origin[k]);
+    const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)]; }; }"""
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1366, 'height': 900})
+    errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+    pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
+    pg.evaluate("indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(INSTALL)
+    S = lambda js: pg.evaluate(js)
+    def click(q): x, y = pg.evaluate(f"window.__scr({json.dumps(q)})"); pg.mouse.click(x, y)
+    # стена змейкой: П-ниша с замыканием — комната 2000 × 1500 (вид сверху: вглубь = −y)
+    pg.click('button[data-tool="wall"]')
+    check('Высота стены' in pg.inner_text('#menu'), 'у инструмента «Стена» — высота')
+    for q in [[0, 0, 0], [2000, 0, 0], [2000, 1500, 0], [0, 1500, 0], [0, 0, 0]]: click(q)
+    check(S("window.__app.chain") is None, 'касание первого угла замыкает змейку')
+    check(S("window.__app.sc.faces.size") == 4 and S("window.__app.z.walls.length") == 1, 'четыре грани стены, одна змейка')
+    tops = S("[...window.__app.sc.nodes.values()].filter(n => Math.round(n.p[2]) === 2900).length")
+    check(tops == 4, f'верх на 2900: {tops} узла')
+    pg.screenshot(path=f'{OUT}/s2_top.png')
+    pg.keyboard.press('Escape')
+    # 3D: выбрать грань фронтальной стены
+    pg.click('button[data-view="3d"]'); pg.click('button[data-view="3d"]')
+    click([1000, 0, 1450])
+    check(S("[...window.__app.sel][0]?.startsWith('f:')"), 'касание стены в 3D выбирает грань')
+    check('Стена · высота 2900' in pg.inner_text('#menu'), 'в меню — стена и её высота')
+    pg.screenshot(path=f'{OUT}/s2_3d.png')
+    pg.click('button.chip[data-h="3000"]')
+    tops = S("[...window.__app.sc.nodes.values()].filter(n => Math.round(n.p[2]) === 3000).length")
+    check(tops == 4, 'вся змейка поднялась до 3000')
+    pg.keyboard.press('Meta+z'); check(S("[...window.__app.sc.nodes.values()].filter(n => Math.round(n.p[2]) === 2900).length") == 4, 'отмена возвращает высоту')
+    # вид по грани
+    check('По грани' in pg.inner_text('#top'), 'кнопка вида называется «По грани»')
+    pg.click('button[data-view="line"]'); check(S("window.__app.view") == 'line' and S("!!window.__app.cams.line.face"), 'вид по выбранной грани')
+    pg.screenshot(path=f'{OUT}/s2_face.png')
+    # в 3D ближе к зрителю задняя стена, её и выбрали; смотреть на неё надо изнутри комнаты (центр комнаты — за спиной)
+    look = S("""(() => { const a = window.__app, B = a.B(), fc = a.sc.faces.get(a.cams.line.face), p = window.__v(fc.loop[0]);
+      return (1000 - p[0]) * B.f[0] + (750 - p[1]) * B.f[1]; })()""")
+    check(look < 0, f'на выбранную стену смотрим изнутри комнаты ({look:.0f})')
+    # стена через сам ноль (лазер ещё не поставлен — он в нуле): смотреть всё равно изнутри
+    fid = S("""[...window.__app.sc.faces.values()].find(f => f.loop.every(id => Math.abs(window.__v(id)[1]) < 1)).id""")
+    S(f"window.__app.sel = new Set(['f:{fid}']); window.__app.render()"); pg.click('button[data-view="line"]')
+    B = S("window.__app.B()"); check(abs(B['f'][1] + 1) < 1e-6, f'стена через ноль — тоже изнутри: f={B["f"]}')
+    pg.screenshot(path=f'{OUT}/s2_face0.png')
+    # затянуть пол: линиями по углам на полу
+    pg.click('button[data-view="top"]'); pg.keyboard.press('Escape'); pg.click('button[data-tool="line"]')
+    # пол нарисовать сверху нельзя по рёбрам стен — они уже есть; выделяем нижние рёбра стен рамкой… выбираем по одному с Shift
+    pg.click('button[data-tool="line"]')
+    pg.click('button[data-view="3d"]')
+    pg.keyboard.down('Shift')
+    for q in [[1000, 0, 0], [2000, 750, 0], [1000, 1500, 0], [0, 750, 0]]:
+        x, y = pg.evaluate(f"window.__scr({json.dumps(q)})"); pg.mouse.click(x, y)
+    pg.keyboard.up('Shift')
+    sel = S("[...window.__app.sel]"); check(len(sel) == 4 and all(k.startswith('l:') for k in sel), f'выбраны четыре нижние линии: {sel}')
+    check('Затянуть в грань' in pg.inner_text('#menu'), 'предлагает затянуть в грань')
+    pg.click('button[data-act="fill"]')
+    check(S("window.__app.sc.faces.size") == 5, 'пол затянут гранью')
+    pg.screenshot(path=f'{OUT}/s2_floor.png')
+    # удалить грань пола: линии остаются
+    n_lines = S("window.__app.sc.lines.size"); pg.keyboard.press('Delete')
+    check(S("window.__app.sc.faces.size") == 4 and S("window.__app.sc.lines.size") == n_lines, 'удалили грань — линии остались')
+    # дёрнули узел верха — змейка уже не стена
+    pg.click('button[data-view="front"]'); pg.keyboard.press('Escape')
+    x0, y0 = pg.evaluate("window.__scr([2000, 0, 2900])"); x1, y1 = pg.evaluate("window.__scr([2000, 0, 2700])")
+    pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, (y0 + y1) / 2, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
+    check(S("window.__app.z.walls.length") == 0, 'дёрнули узел стены — запись стены пропала, остались линии и грани')
+    check(S("window.__app.sc.faces.size") == 4, 'грани на месте')
+    # замкнутая цепочка линий сразу выделена и затягивается
+    pg.click('button[data-view="front"]'); pg.click('button[data-tool="line"]')
+    for q in [[300, 0, 500], [800, 0, 500], [800, 0, 1200], [300, 0, 1200], [300, 0, 500]]: click(q)
+    check('Затянуть в грань' in pg.inner_text('#menu'), 'замкнули линию — сразу можно затянуть')
+    pg.click('button[data-act="fill"]'); check(S("window.__app.sc.faces.size") == 5, 'затянуто')
+    # змейку из одного отрезка назад не замкнуть
+    pg.keyboard.press('Escape'); pg.click('button[data-view="top"]'); pg.click('button[data-tool="wall"]')
+    nf = S("window.__app.sc.faces.size")
+    for q in [[3000, 0, 0], [4000, 0, 0], [3000, 0, 0]]: click(q)
+    check('хотя бы три' in pg.inner_text('#menu') and S("window.__app.sc.faces.size") == nf + 1, 'назад по тому же отрезку — не замыкает, подсказка')
+    pg.keyboard.press('Escape'); pg.keyboard.press('Meta+z')
+    # перезагрузка
+    pg.wait_for_timeout(400); pg.reload(); pg.wait_for_function('window.__app')
+    check(S("window.__app.sc.faces.size") == 5, 'после перезагрузки грани на месте')
+    check(not errors, f'ошибок нет {errors}')
+    b.close()
+print(f"\n{sum(ok)} из {len(ok)}"); sys.exit(0 if all(ok) else 1)

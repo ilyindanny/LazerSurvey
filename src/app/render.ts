@@ -28,9 +28,10 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // грани: от дальних к ближним
   const faces = [...sc.faces.values()].map(f => ({ f, pts: f.loop.map(id => P(q.get(id)!)) }))
     .map(x => ({ ...x, d: x.pts.reduce((s, p) => s + p.d, 0) / x.pts.length })).sort((a, b) => b.d - a.d);
-  for (const { pts } of faces) {
+  for (const { f, pts } of faces) {
     ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath();
-    ctx.fillStyle = c.archPlane!; ctx.fill();
+    ctx.fillStyle = st.sel.has(`f:${f.id}`) ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
+    if (st.sel.has(`f:${f.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
   }
   // линии: сначала подсветка выделенных, потом сами
   for (const l of sc.lines.values()) {

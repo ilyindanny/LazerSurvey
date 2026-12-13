@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Library } from '../src/shell/library.ts';
 import type { Kv, Op } from '../src/shell/store.ts';
-import { newScene, zoneFromText, zoneToText } from '../src/app/doc.ts';
+import { newZone, zoneFromText, zoneToText } from '../src/app/doc.ts';
 
 class MemKv implements Kv {
   m = new Map<string, string>();
@@ -13,9 +13,9 @@ class MemKv implements Kv {
 
 /** Документ зоны: чертёж с одной линией. */
 function sampleDoc(extra = false): string {
-  const sc = newScene(); const a = sc.node([1000, -500, 0]), b = sc.node([1000, 500, 0]); sc.line(a, b);
+  const z = newZone(); const sc = z.sc; const a = sc.node([1000, -500, 0]), b = sc.node([1000, 500, 0]); sc.line(a, b);
   if (extra) sc.node([700, 0, 900]);
-  return zoneToText(sc);
+  return zoneToText(z);
 }
 
 test('объект со списком зон: создать, переименовать, открыть заново после перезапуска', async () => {
@@ -35,7 +35,7 @@ test('объект со списком зон: создать, переимен�
   assert.deepEqual(again.object(o.id).zones.map(z => z.name), ['Зона 1', 'Кухня-гостиная']);
   assert.deepEqual(again.index.active, { object: o.id, zone: z2.id });
   const json = await again.loadZone(o.zones[0]!.id);
-  const sc = zoneFromText(json)!;
+  const sc = zoneFromText(json)!.sc;
   assert.equal(sc.lines.size, 1); assert.deepEqual([...sc.nodes.values()].map(n => n.p[1]).sort((x, y) => x - y), [-500, 0, 500]);
 });
 

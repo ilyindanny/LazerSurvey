@@ -45,3 +45,26 @@ export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y:
   }
   return best ? { kind: best.kind, id: best.id } : null;
 }
+
+/**
+ * Грань под курсором: внутри её проекции (вырожденные — ребром к зрителю — не берутся), ближайшая к зрителю.
+ * eyeDepth — глубина лазера в плоских видах: там смотрим глазами лазера, и грани за его спиной (стена позади, потолок
+ * на виде сверху) уступают тем, что перед ним; если под курсором только они — берутся они.
+ */
+export function pickFace(cam: Cam, B: Basis, faces: { id: string; pts: V3[] }[], x: number, y: number, eyeDepth?: number): string | null {
+  let best: { id: string; d: number; back: boolean } | null = null;
+  for (const f of faces) {
+    const P = f.pts.map(q => project(cam, B, q));
+    let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
+    if (Math.abs(area) / 2 < 20) continue;
+    let inside = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const a = P[i]!, b = P[j]!;
+      if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    if (!inside) continue;
+    const d = P.reduce((s, p) => s + p.d, 0) / P.length; const back = eyeDepth !== undefined && d < eyeDepth - 1;
+    if (!best || (best.back && !back) || (best.back === back && d < best.d)) best = { id: f.id, d, back };
+  }
+  return best?.id ?? null;
+}

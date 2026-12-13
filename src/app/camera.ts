@@ -6,23 +6,45 @@ import { fromView, toView, type ViewFrame } from '../engine/view.ts';
 
 export type ViewKind = 'top' | 'front' | 'line' | '3d';
 
-/** Состояние вида: масштаб (пикселей на мм), где на экране начало вида, поворот 3D, линия для вида «по линии». */
-export interface Cam { kind: ViewKind; s: number; cx: number; cy: number; yaw: number; pitch: number; line?: string }
+/** Состояние вида: масштаб (пикселей на мм), где на экране начало вида, поворот 3D, линия или грань для вида «по выбранному». */
+export interface Cam { kind: ViewKind; s: number; cx: number; cy: number; yaw: number; pitch: number; line?: string; face?: string }
 
 /** Оси экрана в координатах вида: r — вправо, u — вверх, f — в глубину экрана (от зрителя). */
 export interface Basis { r: V3; u: V3; f: V3 }
 
 const rotZ = (v: V3, t: number): V3 => [v[0] * Math.cos(t) - v[1] * Math.sin(t), v[0] * Math.sin(t) + v[1] * Math.cos(t), v[2]];
 
+/**
+ * С какой стороны плоскости смотреть: со стороны лазера; если лазер почти в самой плоскости (пока лазер не поставлен,
+ * он в нуле, а ноль часто в углу комнаты) — со стороны, где больше чертежа (изнутри комнаты).
+ */
+function viewerSide(sc: Scene, frame: ViewFrame, p0: V3, f: V3): V3 {
+  const laser = toView(frame, [0, 0, 0]);
+  if (Math.abs(dot(sub(laser, p0), f)) > 1) return laser;
+  const qs = [...sc.nodes.values()].map(n => toView(frame, n.p)); const c: V3 = [0, 0, 0];
+  for (const q of qs) for (let k = 0; k < 3; k++) c[k] += q[k]! / qs.length;
+  return c;
+}
+
 export function basis(cam: Cam, sc: Scene, frame: ViewFrame): Basis {
   if (cam.kind === 'top') return { r: [1, 0, 0], u: [0, -1, 0], f: [0, 0, -1] };
+  if (cam.kind === 'line' && cam.face && sc.faces.has(cam.face)) {
+    // смотрим прямо на грань с той стороны, где лазер; горизонтальная грань — как сверху
+    const P = sc.faces.get(cam.face)!.loop.map(id => toView(frame, sc.p(id)));
+    const n: V3 = [0, 0, 0];
+    for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); }
+    if (norm(n) < 1e-9 || Math.abs(unit(n)[2]) > 0.9) return { r: [1, 0, 0], u: [0, -1, 0], f: [0, 0, -1] };
+    let f = unit(n); const eye = viewerSide(sc, frame, P[0]!, f);
+    if (dot(sub(eye, P[0]!), f) > 0) f = scale(f, -1);
+    const u = unit(sub([0, 0, 1], scale(f, f[2]))); return { r: cross(u, f), u, f };
+  }
   if (cam.kind === 'line' && cam.line && sc.lines.has(cam.line)) {
     // вертикальная плоскость вдоль линии; смотрим с той стороны, где лазер
     const l = sc.lines.get(cam.line)!; const a = toView(frame, sc.p(l.a)), b = toView(frame, sc.p(l.b));
     const d0: V3 = [b[0] - a[0], b[1] - a[1], 0];
     let r: V3 = norm(d0) > 1e-6 ? unit(d0) : [1, 0, 0]; const u: V3 = [0, 0, 1]; let f = cross(r, u);
-    const laser = toView(frame, [0, 0, 0]);
-    if (dot(sub(laser, a), f) > 1e-6) { r = scale(r, -1); f = scale(f, -1); }
+    const eye = viewerSide(sc, frame, a, f);
+    if (dot(sub(eye, a), f) > 1e-6) { r = scale(r, -1); f = scale(f, -1); }
     return { r, u, f };
   }
   if (cam.kind === '3d') {
