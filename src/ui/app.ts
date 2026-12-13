@@ -244,8 +244,9 @@ export class App {
     return this.selected ? this.doc.markers.find(m => m.id === this.selected) ?? null : null;
   }
 
+  /** Число для показа: без минуса — сторону автор видит по лучу лазера (знак хранит ядро, решение 013). */
   fmt(v: number): string {
-    const r = Math.round(v * 10) / 10 + 0; // +0 убирает «−0»
+    const r = Math.round(Math.abs(v) * 10) / 10 + 0; // +0 убирает «−0»
     return Number.isInteger(r) ? String(r) : r.toFixed(1);
   }
 

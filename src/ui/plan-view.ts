@@ -11,6 +11,17 @@ import { AXES } from '../core/types.ts';
 import { boxRect } from './selection.ts';
 import type { App } from './app.ts';
 
+/** Луч из o по единичному u пересекает отрезок ab: расстояние вдоль луча или null. */
+function rayHit(o: P2, u: P2, a: P2, b: P2): number | null {
+  const ex = b.x - a.x, ey = b.y - a.y;
+  const den = u.x * ey - u.y * ex;
+  if (Math.abs(den) < 1e-9) return null;
+  const wx = a.x - o.x, wy = a.y - o.y;
+  const t = (wx * ey - wy * ex) / den;
+  const s = (wx * u.y - wy * u.x) / den;
+  return s >= -1e-9 && s <= 1 + 1e-9 ? t : null;
+}
+
 export const planView = {
   render(this: App): void {
     const ctx = this.ctx;
@@ -54,14 +65,24 @@ export const planView = {
     if (l) this.drawLaser(l);
 
     this.drawVectors();
-    if (this.tool === 'vector' && this.vecFrom && this.hover) {
-      const src = this.doc.markers.find(m => m.id === this.vecFrom);
+    // источник: выбран касанием (vecFrom) или его сейчас тянут пальцем (drag 'vec')
+    const vsrc = this.vecFrom ?? (this.drag?.kind === 'vec' && this.drag.moved ? this.drag.id ?? null : null);
+    if (this.tool === 'vector' && vsrc && this.hover) {
+      const src = this.doc.markers.find(m => m.id === vsrc);
       if (src) {
-        const a = this.toScreen(src), b = this.toScreen(this.hover);
-        ctx.strokeStyle = c.vectorArrow; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+        // стрелка идёт туда, где встанет: по ортогонали, в стену или в стоящую точку
+        const hs = this.toScreen(this.hover);
+        const vt = this.vectorTarget(src, hs);
+        const a = this.toScreen(src), b = vt ? this.toScreen(vt.to) : hs;
+        ctx.strokeStyle = c.vectorArrow; ctx.lineWidth = 2; ctx.setLineDash(vt ? [] : [6, 5]);
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
         ctx.setLineDash([]);
+        if (vt) this.drawSnapRing(b, vt.ortho);
       }
+    }
+    if (this.tool === 'point' && this.hover && !this.drag) {
+      const sw = this.snapOnWall(this.hover);
+      if (sw) this.drawSnapRing(this.toScreen(sw.p), sw.corner);
     }
 
     // значки точек
@@ -342,6 +363,13 @@ export const planView = {
     return prev ? snapOrtho(prev, g, defaults.orthoSnapDeg) : g;
   },
 
+  /** Кружок «сюда прилипнет»; strong — угол или ортогональ (жирнее). */
+  drawSnapRing(this: App, s: P2, strong: boolean): void {
+    const ctx = this.ctx;
+    ctx.strokeStyle = this.colors.snapGuide; ctx.lineWidth = strong ? 3 : 2;
+    ctx.beginPath(); ctx.arc(s.x, s.y, strong ? 9 : 7, 0, Math.PI * 2); ctx.stroke();
+  },
+
   /** Ближайшая точка прилипания сетки: шаг snapStepMm от нуля мира. */
   snapGrid(this: App, p: P2): P2 {
     const s = scene.snapStepMm;
@@ -382,27 +410,79 @@ export const planView = {
   },
 
   /** Вектор от значка к стене или к другому значку. Ось — по направлению, если не выбрана вручную. */
+  /** Куда встанет точка на стене: сначала угол (узел стены), потом линия стены. */
+  snapOnWall(this: App, world: P2): { p: P2; corner: boolean } | null {
+    const v = nearestVertex(this.doc.walls, world, defaults.cornerSnapPx / this.scale);
+    if (v) return { p: v, corner: true };
+    const h = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
+    return h ? { p: h.point, corner: false } : null;
+  },
+
+  /** Стоящий значок рядом с местом на экране — умеренное прилипание (markerSnapPx). */
+  markerNear(this: App, at: P2, except: string): Marker | null {
+    const s = this.toScreen(at);
+    let best: Marker | null = null, bd = defaults.markerSnapPx;
+    for (const m of this.shownMarkers()) {
+      if (m.id === except) continue;
+      const q = this.toScreen(m), dd = Math.hypot(q.x - s.x, q.y - s.y);
+      if (dd <= bd) { bd = dd; best = m; }
+    }
+    return best;
+  },
+
+  /**
+   * Куда придёт вектор от значка src, если отпустить в точке экрана p. По порядку:
+   * значок под пальцем; почти вдоль луча лазера — ровно по ортогонали до стены на этой линии (и к значку рядом с местом удара);
+   * иначе ближайшее место стены (сначала угол) или значок рядом с ним.
+   */
+  vectorTarget(this: App, src: Marker, p: P2): { marker: Marker | null; to: P2; ortho: boolean } | null {
+    const d = this.doc;
+    const tm = this.markerAt(p.x, p.y);
+    if (tm && tm.id !== src.id) return { marker: tm, to: tm, ortho: false };
+    const world = this.toWorld(p.x, p.y);
+    const l = d.laser;
+    const dx = world.x - src.x, dy = world.y - src.y, len = Math.hypot(dx, dy);
+    if (l && len > 1) {
+      const c = Math.cos(l.theta), s = Math.sin(l.theta);
+      let u = { x: c, y: s }, best = -2;
+      for (const a of [{ x: c, y: s }, { x: -c, y: -s }, { x: -s, y: c }, { x: s, y: -c }]) {
+        const cos = (a.x * dx + a.y * dy) / len;
+        if (cos > best) { best = cos; u = a; }
+      }
+      if (Math.acos(Math.min(1, best)) * 180 / Math.PI <= defaults.vectorOrthoSnapDeg) {
+        const tw = u.x * dx + u.y * dy;
+        let hit: P2 | null = null, hd = defaults.vectorOrthoReachPx / this.scale;
+        for (const w of d.walls) for (let i = 0; i + 1 < w.pts.length; i++) {
+          const t = rayHit(src, u, w.pts[i]!, w.pts[i + 1]!);
+          if (t !== null && t > 20 && Math.abs(t - tw) <= hd) { hd = Math.abs(t - tw); hit = { x: src.x + u.x * t, y: src.y + u.y * t }; }
+        }
+        if (hit) {
+          const near = this.markerNear(hit, src.id);
+          return near ? { marker: near, to: near, ortho: true } : { marker: null, to: hit, ortho: true };
+        }
+      }
+    }
+    const sw = this.snapOnWall(world);
+    if (!sw) return null;
+    const near = this.markerNear(sw.p, src.id);
+    return near ? { marker: near, to: near, ortho: false } : { marker: null, to: sw.p, ortho: false };
+  },
+
   dropVector(this: App, srcId: string, p: P2): void {
     const d = this.doc;
     const src = d.markers.find(m => m.id === srcId);
     this.vecFrom = null;
     if (!src) { this.refresh(); return; }
     if (!d.laser) { this.say('Вектору нужен лазер: поставьте его'); return; }
-    const world = this.toWorld(p.x, p.y);
-    const tm = this.markerAt(p.x, p.y);
-    let target: { marker: string } | { at: P2 } | null = null;
-    let to: P2 | null = null;
-    if (tm && tm.id !== src.id) { target = { marker: tm.id }; to = tm; }
-    else {
-      const hit = nearestOnWalls(d.walls, world, defaults.wallSnapPx / this.scale);
-      if (hit) { target = { at: hit.point }; to = hit.point; }
-    }
-    if (!target || !to) { this.say('Вектор ведут к стене или к точке: отпустите на линии стены'); return; }
+    const vt = this.vectorTarget(src, p);
+    if (!vt) { this.say('Вектор ведут к стене или к точке: отпустите на линии стены'); return; }
+    const target: { marker: string } | { at: P2 } = vt.marker ? { marker: vt.marker.id } : { at: vt.to };
+    const to = vt.to;
     const auto = vectorAxis(d.laser, src, to, defaults.vectorDirectionThresholdDeg);
     const axis = this.vecAxis ?? auto.axis;
     const sign: 1 | -1 = axis === auto.axis ? auto.sign : vectorAxis(d.laser, src, to, axis === 'g' ? 90 : 0).sign;
     this.mutate(() => {
-      const res = d.addVectorFrom(src.id, target!, axis, sign);
+      const res = d.addVectorFrom(src.id, target, axis, sign);
       this.selectVector(groupOf(res.vectors[0]!));
     });
   },

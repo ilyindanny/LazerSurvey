@@ -41,7 +41,7 @@ export const menuMethods = {
           tb('Лазер', this.tool === 'laser' ? 'on' : '', 'tool', 'data-tool="laser"') +
           '<span class="sep"></span>' + views
         : brush('blue', 'Синяя', sw(c.blueAxis)) + brush('green', 'Зелёная', sw(c.greenAxis)) + brush('both', 'Обе', half) +
-          brush('height', 'Высота', tri(c.heightTriangle, false)) + brush('floor', 'Пол', tri(c.heightTriangle, true)) +
+          brush('height', 'Высота', tri(c.heightTriangle, false)) +
           '<span class="sep"></span>' + views +
           tb('Вектор', this.tool === 'vector' ? 'on' : '', 'tool', 'data-tool="vector"')) +
       (!this.arch && this.tool === 'vector'

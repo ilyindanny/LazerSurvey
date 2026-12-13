@@ -3,7 +3,7 @@ import { Model } from './model.ts';
 import type { Point, Vec, Line, HMode } from './model.ts';
 import { AXES } from './types.ts';
 import type { Axis } from './types.ts';
-import { fromLaser, toLaser, vectorAxis } from './plan.ts';
+import { fromLaser, toLaser, vectorAxis, nearestOnWalls } from './plan.ts';
 import type { Laser, P2, Wall } from './plan.ts';
 
 /** Значок на виде сверху: одна точка или вертикаль из нескольких (снизу вверх). */
@@ -73,8 +73,32 @@ export class Doc {
   }
 
   /** Одиночная точка на виде сверху. Лазера нет — точку ставить некуда. */
-  addPointMarker(at: P2, brush: Brush): Marker {
-    return this.addMarker(at, BRUSH_REQUESTS[brush]);
+  addPointMarker(at: P2, brush: Brush, height?: number): Marker {
+    return this.addMarker(at, BRUSH_REQUESTS[brush], height);
+  }
+
+  /**
+   * Знак плановой оси по эскизу (решение 013): автор вводит величину, знак — по стороне от лазера,
+   * где точка нарисована. На самом луче (эскиз 0) — плюс.
+   */
+  signBySketch(pointId: string, axis: Axis, value: number): number {
+    if (axis === 'h') return value;
+    const p = this.model.points.get(pointId);
+    const s = p ? p.sketch[axis === 'b' ? 0 : 1] : 0;
+    return s < 0 ? -Math.abs(value) : Math.abs(value);
+  }
+
+  /**
+   * Двойное касание кистью «Высота» по стоящей точке высоты: следующая точка вверх — на ближайшем пересечении форм выше
+   * самой верхней точки значка. Сейчас из форм есть только стены, поэтому это верх стены. Возвращает id точки или null.
+   */
+  addHeightUp(markerId: string): string | null {
+    const m = this.marker(markerId);
+    const top = Math.max(...m.pointIds.map(pid => this.model.points.get(pid)!.sketch[2]));
+    const onWall = nearestOnWalls(this.walls, { x: m.x, y: m.y }, 1) !== null;
+    const forms = onWall ? [this.wallHeight] : [];
+    const next = forms.filter(h => h > top + 1).sort((a, b) => a - b)[0];
+    return next === undefined ? null : this.addPointToMarker(markerId, next, ['h']);
   }
 
   addMarker(at: P2, requests: Axis[], height = this.opts.singleHeight): Marker {
@@ -370,8 +394,8 @@ export class Doc {
   }
 
   setCell(c: Cell, value: number, hmode?: HMode): void {
-    if (c.vector) this.model.setVectorLength(c.vector, value);
-    else this.model.setOwn(c.point, c.axis, value, c.axis === 'h' ? hmode : undefined);
+    if (c.vector) this.model.setVectorLength(c.vector, Math.abs(value));
+    else this.model.setOwn(c.point, c.axis, this.signBySketch(c.point, c.axis, value), c.axis === 'h' ? hmode : undefined);
   }
 
   /** Длина для всей колонки векторов сразу (шапка вектора от вертикали). */
@@ -383,7 +407,7 @@ export class Doc {
   setHeader(markerId: string, axis: Axis, value: number): boolean {
     const m = this.marker(markerId);
     if (!m.lineId) return false;
-    this.model.setHeader(m.lineId, axis, value);
+    this.model.setHeader(m.lineId, axis, this.signBySketch(m.pointIds[0]!, axis, value));
     return true;
   }
 

@@ -64,5 +64,9 @@
   "vectorOffsetPx": 14,
   "vectorHitPx": 10,
   "phoneMaxShortSidePx": 600,
-  "phoneViewportWidth": 1180
+  "phoneViewportWidth": 1180,
+  "cornerSnapPx": 20,
+  "markerSnapPx": 16,
+  "vectorOrthoSnapDeg": 10,
+  "vectorOrthoReachPx": 90
 }

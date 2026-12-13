@@ -34,7 +34,7 @@ with sync_playwright() as p:
     check('отжата — образмеривание: кисти и Вектор есть, Стены и Лазера нет', any('Синяя' in t for t in tops()) and 'Вектор' in tops() and 'Стена' not in tops() and 'Лазер' not in tops(), tops())
     # пустая сцена: подсказки вместо тишины
     T('Синяя'); pg.mouse.click(500, 400); pg.wait_for_timeout(200)
-    check('точка без стен — объяснение', 'стены' in notice(), notice())
+    check('точка без лазера (и без стен) — объяснение', 'лазер' in notice(), notice())
     A()
     check('из кисти в архитектуру — инструмент сбрасывается на Выбор', S('a.tool') == 'select')
     T('Стена')
@@ -57,9 +57,11 @@ with sync_playwright() as p:
     A(); T('Синяя'); pg.mouse.click(500, 250); pg.wait_for_timeout(400)
     check('точка на стене ставится', S('a.doc.markers.length') == 1)
     pg.mouse.click(520, 400); pg.wait_for_timeout(400)
-    check('промах мимо стены — объяснение, точки нет', S('a.doc.markers.length') == 1 and 'стен' in notice(), notice())
+    check('касание мимо стены — точка на полу', S('a.doc.markers.length') == 2 and S('a.doc.model.points.get(a.doc.markers[1].pointIds[0]).sketch[2]') == 0)
+    pg.keyboard.press('Meta+z'); pg.wait_for_timeout(150)
+    a_notice = S('a.notice = "проверка"; a.renderMenu(); a.notice')
     pg.mouse.click(600, 250); pg.wait_for_timeout(400)
-    check('сообщение гаснет после удачного действия', notice() == '' and S('a.doc.markers.length') == 2)
+    check('сообщение гаснет после удачного действия', notice() == '' and S('a.doc.markers.length') == 2, [notice(), S('a.doc.markers.length')])
     T('Зелёная'); pg.mouse.click(300, 420); pg.wait_for_timeout(400)
     check('точка на левой стене', S('a.doc.markers.length') == 3)
 

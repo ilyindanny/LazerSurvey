@@ -82,6 +82,7 @@ export const inputMethods = {
     if (!d) {
       if (this.tool === 'wall' && this.wallDraft.length) { this.hover = this.wallPoint(world); this.render(); }
       else if (this.tool === 'vector' && this.vecFrom) { this.hover = world; this.render(); }
+      else if (this.tool === 'point' && this.view === 'plan') { this.hover = world; this.render(); }
       return;
     }
     if (d.kind === 'pinch' && d.pinch && this.ptrs.size >= 2) {
@@ -112,10 +113,10 @@ export const inputMethods = {
       d.sx = p.x; d.sy = p.y; d.moved = true;
       this.render();
     } else if (d.kind === 'marker' && d.id) {
-      const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
+      const hit = this.snapOnWall(world);
       if (!d.moved) this.pushUndo();
       d.moved = true;
-      if (hit) { this.doc.moveMarker(d.id, hit.point); this.render(); this.renderMenu(); }
+      if (hit) { this.doc.moveMarker(d.id, hit.p); this.render(); this.renderMenu(); }
     } else if (d.kind === 'laser' && this.doc.laser) {
       if (!d.moved) this.pushUndo();
       d.moved = true;
@@ -176,16 +177,23 @@ export const inputMethods = {
     if (this.tool === 'point') {
       const mk = this.markerAt(p.x, p.y);
       if (mk) {
-        // касание по стоящей точке выделяет её (это сделал down), двойное — делает вертикаль
-        if (dbl && mk.pointIds.length === 1) this.mutate(() => { this.doc.makeVertical(mk.id); this.selectMarker(mk.id); });
+        // касание по стоящей точке выделяет её (это сделал down). Двойное: кисть «Высота» — следующая точка вверх
+        // на ближайшем пересечении форм; остальные кисти — вертикаль из одиночной точки
+        if (dbl && this.brush === 'height') {
+          let added: string | null = null;
+          this.mutate(() => { added = this.doc.addHeightUp(mk.id); this.selectMarker(mk.id); });
+          if (!added) this.say('Выше этой точки форм нет');
+        } else if (dbl && mk.pointIds.length === 1) this.mutate(() => { this.doc.makeVertical(mk.id); this.selectMarker(mk.id); });
         return;
       }
-      if (!this.doc.walls.length) { this.say('Точку ставят на стену: сначала нарисуйте стены (инструмент «Стена»)'); return; }
       if (!this.doc.laser) { this.say('Сначала поставьте лазер: от него считаются числа точек'); return; }
-      const hit = nearestOnWalls(this.doc.walls, world, defaults.wallSnapPx / this.scale);
-      if (!hit) { this.say('Точка ставится на стену: коснитесь ближе к линии стены'); return; }
+      // сначала угол, потом линия стены; мимо стены — точка на полу
+      const hit = this.snapOnWall(world);
+      const at = hit ? hit.p : world;
       this.mutate(() => {
-        const m = this.brush === 'floor' ? this.doc.addFloorMarker(hit.point) : this.doc.addPointMarker(hit.point, this.brush);
+        // «Высота» ставит запрос высоты на нижнее, что видно сверху, — на пол (это и есть замер пола)
+        const m = this.brush === 'height' || this.brush === 'floor' ? this.doc.addFloorMarker(at)
+          : this.doc.addPointMarker(at, this.brush, hit ? undefined : 0);
         this.selectMarker(m.id);
       });
       return;

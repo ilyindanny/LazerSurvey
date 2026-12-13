@@ -35,7 +35,7 @@ test('удаление лазера оставляет точки и числа 
   d.setCell({ point: m.pointIds[0]!, axis: 'b' }, 480);
   d.removeLaser();
   assert.equal(d.laser, null);
-  assert.equal(d.model.authored(m.pointIds[0]!, 'b'), 480);
+  assert.equal(Math.abs(d.model.authored(m.pointIds[0]!, 'b')!), 480);
   const back = Doc.fromJSON(d.toJSON(), opts);
   assert.equal(back.laser, null);
   assert.equal(back.markers.length, 1);
