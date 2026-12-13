@@ -46,6 +46,12 @@ export type Meas =
 /** Ноль автора: узел нуля и узел, задающий первую полосу (фронт). Нужен только для вида. */
 export interface Zero { node: string; dir: string; view?: { origin: V3; angle: number } }
 
+/** Чертёж в виде данных — для хранения и отмены. */
+export interface SceneData {
+  format: 'laser-survey-scene'; version: 1; seq: number;
+  nodes: [string, V3][]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero;
+}
+
 export class Scene {
   nodes = new Map<string, Node>();
   lines = new Map<string, Line>();
@@ -69,6 +75,24 @@ export class Scene {
     s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
     if (this.zero) s.zero = { ...this.zero, view: this.zero.view ? { origin: [...this.zero.view.origin] as V3, angle: this.zero.view.angle } : undefined };
     s.seq = this.seq; s.snapTol = this.snapTol;
+    return s;
+  }
+
+  toJSON(): SceneData {
+    const c = this.clone();
+    return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => [n.id, n.p]), lines: [...c.lines.values()],
+      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero };
+  }
+
+  static fromJSON(d: SceneData): Scene {
+    if (d?.format !== 'laser-survey-scene' || d.version !== 1) throw new Error('это не чертёж Laser Survey');
+    const s = new Scene();
+    for (const [id, p] of d.nodes) s.nodes.set(id, { id, p: [p[0], p[1], p[2]] });
+    for (const l of d.lines) s.lines.set(l.id, { ...l });
+    for (const f of d.faces) s.faces.set(f.id, { ...f, loop: [...f.loop], inner: [...f.inner] });
+    for (const o of d.objs) s.objs.set(o.id, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
+    s.rels = d.rels.map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
+    if (d.zero) s.zero = { ...d.zero };
     return s;
   }
 

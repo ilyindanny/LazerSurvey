@@ -1,8 +1,9 @@
-import './ui/style.css';
-import { App } from './ui/app.ts';
-import { applyViewport } from './ui/viewport.ts';
+import './app/style.css';
+import appCfg from './config/app.json';
+import { App } from './app/app.ts';
+import { applyViewport } from './shell/phone.ts';
 
-applyViewport();
+applyViewport(appCfg.phoneMaxShortSidePx, appCfg.phoneViewportWidth);
 
 const root = document.getElementById('app');
 if (root) {

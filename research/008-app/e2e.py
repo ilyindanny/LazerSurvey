@@ -1,0 +1,91 @@
+"""Этап 1 нового приложения: проверка в браузере (Chromium). Запуск: сервер разработки на 5173, затем python3 e2e.py [папка для снимков]."""
+import sys, json
+from playwright.sync_api import sync_playwright
+
+URL = 'http://localhost:5173/'
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+ok = []
+def check(cond, what):
+    ok.append((bool(cond), what)); print(('ok   ' if cond else 'FAIL ') + what)
+
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    pg = b.new_page(viewport={'width': 1366, 'height': 900})
+    errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+    pg.goto(URL); pg.wait_for_function('window.__app')
+    # чистая база
+    pg.evaluate("indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app')
+    S = lambda js: pg.evaluate(js)
+    # точка экрана для координат вида — через камеру приложения
+    install = """() => { window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
+      const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; }; }"""
+    pg.evaluate(install)
+    at = lambda q: pg.evaluate(f"window.__scr({json.dumps(q)})")
+    def click(q, dbl=False):
+        x, y = at(q); pg.mouse.click(x, y, click_count=2 if dbl else 1)
+    check(S("window.__app.view") == 'top', 'открывается вид сверху')
+    pg.click('button[data-tool="line"]')
+    # П: (0,0) → (2000,0) → (2000,-1500) в виде сверху; вглубь = −y
+    for q in [[0, 0, 0], [2000, 0, 0], [2000, -1500, 0]]: click(q)
+    pg.keyboard.press('Escape')
+    check(S("window.__app.sc.lines.size") == 2, 'сверху нарисованы две линии')
+    check(S("[...window.__app.sc.lines.values()].some(l => l.a === 'zero' || l.b === 'zero')"), 'первая линия начата в нуле')
+    pts = S("[...window.__app.sc.nodes.values()].map(n => n.p.map(Math.round))")
+    check([0, 2000, 0] in pts or [0, 2000, 0] in [list(x) for x in pts], f'узел встал на сетку: {pts}')
+    pg.screenshot(path=f'{OUT}/app_top.png')
+    # спереди: вертикаль от узла (2000,0,0) вверх на 2000
+    pg.click('button[data-view="front"]')
+    check(S("window.__app.view") == 'front', 'вид спереди')
+    click([2000, 0, 0]); click([2000, 0, 2000]); pg.keyboard.press('Escape')
+    check(S("window.__app.sc.lines.size") == 3, 'спереди дорисована вертикаль')
+    hi = S("[...window.__app.sc.nodes.values()].map(n => n.p).find(p => Math.round(p[2]) === 2000)")
+    check(hi is not None and round(hi[1]) == 2000 and round(hi[0]) == 0, f'верхний узел над нижним (b 0, g 2000, h 2000): {hi}')
+    pg.screenshot(path=f'{OUT}/app_front.png')
+    # 3D: поворот перетаскиванием по пустому месту
+    pg.click('button[data-view="3d"]')
+    yaw0 = S("window.__app.cam.yaw"); pg.mouse.move(300, 700); pg.mouse.down(); pg.mouse.move(380, 690); pg.mouse.up()
+    check(S("window.__app.cam.yaw") != yaw0, '3D поворачивается')
+    pg.screenshot(path=f'{OUT}/app_3d.png')
+    # в 3D линия — между узлами (инструмент «Линия» всё ещё нажат)
+    check(S("window.__app.tool") == 'line', 'инструмент остаётся нажатым при смене вида')
+    click([2000, 0, 2000]); click([0, 0, 0]); pg.keyboard.press('Escape')
+    check(S("window.__app.sc.lines.size") == 4, 'в 3D линия между двумя узлами')
+    x, y = 600, 820; pg.mouse.click(x, y)
+    check(S("window.__app.sc.lines.size") == 4, 'в 3D касание мимо узлов линии не ставит')
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    # отмена и возврат
+    pg.keyboard.press('Meta+z'); check(S("window.__app.sc.lines.size") == 3, 'Cmd+Z отменяет')
+    pg.keyboard.press('Meta+Shift+z'); check(S("window.__app.sc.lines.size") == 4, 'Cmd+Shift+Z возвращает')
+    # вид по линии: выбрать линию сверху и открыть вид вдоль неё
+    pg.click('button[data-view="top"]')
+    click([1000, 0, 0])
+    check(S("[...window.__app.sel][0]?.startsWith('l:')"), 'касание линии выделяет её')
+    pg.click('button[data-view="line"]'); check(S("window.__app.view") == 'line', 'вид по выбранной линии')
+    pg.screenshot(path=f'{OUT}/app_line.png')
+    # тащить узел сверху: (2000,-1500) → (2500,-1500)
+    pg.click('button[data-view="top"]'); pg.keyboard.press('Escape')
+    x0, y0 = at([2000, -1500, 0]); x1, y1 = at([2500, -1500, 0])
+    pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, y0, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
+    moved = S("[...window.__app.sc.nodes.values()].map(n => n.p.map(Math.round)).find(p => p[0] === -1500 || p[0] === 1500)")
+    check(moved == [1500, 2500, 0], f'узел перетащен в (b 1500, g 2500): {moved}')
+    pg.keyboard.press('Meta+z'); back = S("[...window.__app.sc.nodes.values()].some(n => Math.round(n.p[1]) === 2000 && Math.round(n.p[0]) === 1500)")
+    check(back, 'перетаскивание — один шаг отмены')
+    # удаление: выделить линию и Delete — висячий узел уходит вместе с ней
+    n0 = S("window.__app.sc.nodes.size"); click([2000, -750, 0]); pg.keyboard.press('Delete')
+    check(S("window.__app.sc.lines.size") == 3 and S("window.__app.sc.nodes.size") == n0 - 1, 'удалена линия и её висячий узел')
+    # ноль не удаляется
+    click([0, 0, 0]); pg.keyboard.press('Delete')
+    check(S("window.__app.sc.nodes.has('zero')"), 'ноль не удаляется')
+    check('Ноль' in pg.inner_text('#info'), 'сообщение про ноль')
+    # перезагрузка: всё на месте
+    pg.wait_for_timeout(500); n_lines = S("window.__app.sc.lines.size"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(install)
+    check(S("window.__app.sc.lines.size") == n_lines, 'после перезагрузки чертёж на месте')
+    # DXF
+    with pg.expect_download() as d: pg.click('button[data-act="dxf"]')
+    txt = open(d.value.path()).read()
+    check(txt.count('\nLINE\n') == n_lines and txt.rstrip().endswith('EOF'), 'DXF: все линии, файл цел')
+    check(not errors, f'ошибок на странице нет {errors}')
+    # телефон: касания — два пальца двигают сцену
+    b.close()
+print(f"\n{sum(1 for c, _ in ok if c)} из {len(ok)}")
+sys.exit(0 if all(c for c, _ in ok) else 1)

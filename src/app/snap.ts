@@ -1,0 +1,47 @@
+// Прилипание и выбор под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
+import { dot, type V3 } from '../engine/vec.ts';
+import { project, unproject, type Basis, type Cam } from './camera.ts';
+
+export interface Pt { id: string; q: V3 }
+export interface Seg { id: string; a: V3; b: V3 }
+
+export interface Snap { q: V3; node?: string; kind: 'node' | 'ortho' | 'grid' | 'free' }
+
+/**
+ * Куда встанет новый узел. Сначала — к стоящему узлу (если узлы на экране совпали — к тому, что ближе к рабочей
+ * плоскости); потом — к ортогонали от предыдущего узла; потом — к шагу сетки. В 3D — только к узлам.
+ * workD — глубина рабочей плоскости вдоль f.
+ */
+export function snapPoint(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, workD: number, opts: { prev?: V3; step: number; nodePx: number; orthoPx: number; grid: boolean }): Snap | null {
+  let best: { p: Pt; d: number; z: number } | null = null;
+  for (const p of nodes) {
+    const s = project(cam, B, p.q); const d = Math.hypot(s.x - x, s.y - y); if (d > opts.nodePx) continue;
+    const z = Math.abs(s.d - workD);
+    if (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && z < best.z)) best = { p, d, z };
+  }
+  if (best) return { q: best.p.q, node: best.p.id, kind: 'node' };
+  if (!opts.grid) return null;
+  const raw = unproject(cam, B, x, y, workD);
+  let a = dot(raw, B.r), b = dot(raw, B.u); let kind: Snap['kind'] = 'free';
+  if (opts.step > 0) { a = Math.round(a / opts.step) * opts.step; b = Math.round(b / opts.step) * opts.step; kind = 'grid'; }
+  if (opts.prev) {
+    const pa = dot(opts.prev, B.r), pb = dot(opts.prev, B.u);
+    if (Math.abs(dot(raw, B.r) - pa) * cam.s <= opts.orthoPx) { a = pa; kind = 'ortho'; }
+    if (Math.abs(dot(raw, B.u) - pb) * cam.s <= opts.orthoPx) { b = pb; kind = 'ortho'; }
+  }
+  return { q: [0, 1, 2].map(k => B.r[k]! * a + B.u[k]! * b + B.f[k]! * workD) as V3, kind };
+}
+
+/** Что под курсором: узел (ближе nodePx) или линия (ближе linePx), ближайшее на экране. */
+export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y: number, nodePx = 10, linePx = 6): { kind: 'node' | 'line'; id: string } | null {
+  let best: { kind: 'node' | 'line'; id: string; d: number } | null = null;
+  for (const p of nodes) { const s = project(cam, B, p.q); const d = Math.hypot(s.x - x, s.y - y); if (d <= nodePx && (!best || d < best.d)) best = { kind: 'node', id: p.id, d }; }
+  if (best) return { kind: best.kind, id: best.id };
+  for (const l of segs) {
+    const a = project(cam, B, l.a), b = project(cam, B, l.b); const ex = b.x - a.x, ey = b.y - a.y; const L2 = ex * ex + ey * ey;
+    const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / L2)) : 0;
+    const d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y);
+    if (d <= linePx && (!best || d < best.d)) best = { kind: 'line', id: l.id, d };
+  }
+  return best ? { kind: best.kind, id: best.id } : null;
+}

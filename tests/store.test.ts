@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SnapshotStore, checksum } from '../src/core/store.ts';
-import type { Kv, Op } from '../src/core/store.ts';
+import { SnapshotStore, checksum } from '../src/shell/store.ts';
+import type { Kv, Op } from '../src/shell/store.ts';
 
 /** Хранилище в памяти. Умеет рвать запись: применить часть операций и упасть, или записать обрубок. */
 class MemKv implements Kv {

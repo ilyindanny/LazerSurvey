@@ -1,13 +1,8 @@
 {
-  "_about": "Настройки сцены. Сейчас — значения по умолчанию; потом они станут настройками сцены в интерфейсе. Миллиметры.",
+  "_about": "Настройки сцены, миллиметры и пиксели экрана. Правятся без кода.",
   "gridMajorMm": 1000,
   "gridMinorMm": 500,
   "snapStepMm": 100,
   "gridDotsMinPx": 7,
-  "gridLinesMinPx": 6,
-  "_fieldsAbout": "Порядок полей меню (внутренний, решение 033). fieldOrder: topDown — Enter идёт по колонке сверху вниз, bottomUp — снизу вверх. enterIntoHeader: заходит ли Enter в шапку («Вся вертикаль», «вся колонка» вектора). startInHeader: ставить ли курсор в шапку, когда выбрал вертикаль или колонку векторов. enterFromHeader: уводит ли Enter из шапки, которую выбрал сам, в отдельные ячейки (false — остаётся в шапке).",
-  "fieldOrder": "topDown",
-  "enterIntoHeader": false,
-  "startInHeader": false,
-  "enterFromHeader": false
+  "gridLinesMinPx": 6
 }

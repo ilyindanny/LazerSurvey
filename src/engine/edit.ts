@@ -126,3 +126,23 @@ export function deleteLine(sc: Scene, id: string): { ok: boolean; facesRemoved: 
   sc.lines.delete(id);
   return { ok: true, facesRemoved: removed };
 }
+
+/**
+ * Удалить узел вместе с его линиями (грани с этими рёбрами перестают быть гранями), связями и замерами.
+ * Из точек внутри граней узел просто убирается. Узел ровного объекта отдельно не удалить; узел нуля — тоже.
+ */
+export function deleteNode(sc: Scene, id: string): { ok: boolean; reason?: string } {
+  if (!sc.nodes.has(id)) return { ok: false, reason: 'нет узла' };
+  for (const o of sc.objs.values()) if (o.nodes.includes(id)) return { ok: false, reason: `узел объекта ${o.id}` };
+  if (sc.zero?.node === id) return { ok: false, reason: 'узел нуля' };
+  for (const l of [...sc.lines.values()]) if (l.a === id || l.b === id) deleteLine(sc, l.id);
+  for (const f of [...sc.faces.values()]) {
+    if (f.loop.includes(id)) { sc.faces.delete(f.id); for (const o of sc.objs.values()) if (o.attach && 'face' in o.attach.parent && o.attach.parent.face === f.id) { o.attach = undefined; o.turn = 'yaw'; } }
+    else f.inner = f.inner.filter(n => n !== id);
+  }
+  sc.rels = sc.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
+  sc.meas = sc.meas.filter(m => (m.kind === 'coord' ? m.node !== id : m.from !== id && m.to !== id));
+  if (sc.zero?.dir === id) sc.zero.dir = sc.zero.node;
+  sc.nodes.delete(id);
+  return { ok: true };
+}

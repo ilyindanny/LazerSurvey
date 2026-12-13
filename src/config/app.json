@@ -1,0 +1,12 @@
+{
+  "_about": "Настройки приложения: размеры на экране (пиксели), телефон, начальный 3D-вид (градусы). Правятся без кода.",
+  "rightMenuWidthPx": 300,
+  "phoneMaxShortSidePx": 600,
+  "phoneViewportWidth": 1180,
+  "snapNodePx": 12,
+  "snapOrthoPx": 8,
+  "pickNodePx": 10,
+  "pickLinePx": 6,
+  "view3dYawDeg": -30,
+  "view3dPitchDeg": 28
+}

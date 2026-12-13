@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isNarrowPhone, viewportContent } from '../src/core/viewport.ts';
+import { isNarrowPhone, viewportContent } from '../src/shell/phone.ts';
 
 test('телефон узнаётся по короткой стороне, iPad и Mac не меняются', () => {
   assert.equal(isNarrowPhone(390, 844, 5, 600), true, 'iPhone');

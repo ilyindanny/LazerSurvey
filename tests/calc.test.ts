@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calcEval, calcPress } from '../src/core/calc.ts';
+import { calcEval, calcPress } from '../src/shell/calc.ts';
 
 test('ввод цифр, точки и стирание', () => {
   let s = '';

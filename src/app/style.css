@@ -1,0 +1,38 @@
+/* Вид: минимализм Freeform — без обводок и теней, парящие кнопки сверху, правое меню всегда открыто. Цвета — theme.json. */
+:root { color-scheme: light dark; --font: -apple-system, system-ui, "SF Pro Text", sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--canvasBg); color: var(--textPrimary);
+  font: 14px var(--font); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#app { position: fixed; inset: 0; }
+canvas#plan { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+
+#top { position: absolute; left: 14px; top: 12px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; max-width: calc(100% - var(--menuW) - 40px); }
+.tb { border: 0; border-radius: 14px; padding: 10px 16px; min-height: 40px; font: 600 14px var(--font);
+  color: var(--textPrimary); background: transparent; cursor: pointer; touch-action: manipulation; }
+.tb:hover { background: var(--hover); }
+.tb.on { background: var(--rightMenuBg); }
+.tb.dim { opacity: .45; }
+.sep { width: 1px; height: 22px; background: var(--textMuted); opacity: .3; margin: 0 4px; }
+
+#menu { z-index: 1; position: absolute; right: 10px; top: 10px; bottom: 10px; width: var(--menuW); border-radius: 22px;
+  background: var(--rightMenuBg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+#info { height: 66px; line-height: 22px; font-size: 13px; overflow: hidden; flex: none; }
+#info div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#info .m { color: var(--textMuted); }
+#info .notice { color: var(--textPrimary); font-weight: 600; white-space: normal; line-height: 18px; }
+.finish { flex: none; border: 0; border-radius: 12px; padding: 10px; font: 600 14px var(--font); background: var(--snapGuide); color: var(--textPrimary); cursor: pointer; }
+#props { flex: 0 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+#props .m { font-size: 13px; color: var(--textMuted); }
+.hdr .lbl { color: var(--textPrimary); font-weight: 600; }
+.vrow { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 4px; align-items: center; }
+.vrow .lbl { font-size: 12px; color: var(--textMuted); }
+.pv { border-radius: 10px; background: var(--cellBg); min-height: 30px; line-height: 30px; text-align: right; padding: 0 10px; font: 600 13px/30px var(--font); }
+#bottom { flex: none; display: flex; gap: 6px; margin-top: auto; }
+#bottom button { flex: 1; border: 0; border-radius: 12px; padding: 10px 4px; font: 500 13px var(--font); background: var(--keyBg); color: var(--textPrimary); cursor: pointer; touch-action: manipulation; }
+#bottom button:disabled { opacity: .35; cursor: default; }
+
+@media (max-width: 760px) {
+  #top { max-width: calc(100% - 28px); top: 8px; }
+  #menu { top: auto; left: 8px; right: 8px; width: auto; height: 55%; bottom: 8px; }
+}
