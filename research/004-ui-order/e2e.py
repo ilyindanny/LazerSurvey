@@ -36,7 +36,7 @@ with sync_playwright() as p:
     T('Синяя'); pg.mouse.click(500, 400); pg.wait_for_timeout(200)
     check('точка без лазера (и без стен) — объяснение', 'лазер' in notice(), notice())
     A()
-    check('из кисти в архитектуру — инструмент сбрасывается на Выбор', S('a.tool') == 'select')
+    check('из кисти в архитектуру — инструмент отжимается (обычный выбор)', S('a.tool') == 'select')
     T('Стена')
     for (x, y) in [(300, 600), (300, 250), (700, 250), (700, 600)]:
         pg.mouse.click(x, y); pg.wait_for_timeout(400)
@@ -93,8 +93,8 @@ with sync_playwright() as p:
     T('Сверху'); pg.wait_for_timeout(200)
     check('«Сверху» всегда возвращает сцену в кадр', S('[a.scale, a.ox, a.oy]') == sc, f'{sc} vs {S("[a.scale,a.ox,a.oy]")}')
 
-    # выделение
-    T('Выбор')
+    # выделение: инструмент отжат кнопкой «Закончить» (решение 032)
+    if S('a.tool') != 'select': pg.locator('#menu .finish').click(); pg.wait_for_timeout(120)
     # пустое место — середина ниши (далеко от стен)
     E = S('(() => { const w = a.doc.walls[0].pts; const p = a.toScreen({x:(w[0].x+w[2].x)/2, y:(w[0].y+w[2].y)/2 + 0.15*(w[0].y-w[2].y)}); return [Math.round(p.x), Math.round(p.y)] })()')
     pg.mouse.click(E[0], E[1]); pg.wait_for_timeout(150)
@@ -114,7 +114,7 @@ with sync_playwright() as p:
     check('рамка слева направо: только целиком внутри (две точки, без стены)', sorted(x for x in k if x.startswith('m:')) == sorted([f'm:{pos[0][0]}', f'm:{pos[1][0]}']) and not any(x.startswith('w:') for x in k), k)
     pg.mouse.move(xs[1] + 25, pos[0][2] + 25); pg.mouse.down(); pg.mouse.move(xs[0] - 25, pos[0][2] - 25, steps=6); pg.mouse.up(); pg.wait_for_timeout(150)
     k = keys()
-    check('рамка справа налево: всё, чего коснулась (и отрезок стены)', any(x.startswith('w:') for x in k) and sum(x.startswith('m:') for x in k) == 2, k)
+    check('рамка справа налево: все задетые точки, но не стена (в образмерке архитектура не выделяется)', not any(x.startswith('w:') for x in k) and sum(x.startswith('m:') for x in k) == 2, k)
     check('в меню видно число выделенных', 'Выделено' in pg.inner_text('#info'), pg.inner_text('#info'))
     pg.keyboard.press('Escape'); pg.wait_for_timeout(150)
     check('Esc снимает выделение', keys() == [])
@@ -130,7 +130,11 @@ with sync_playwright() as p:
     check('⌘⇧Z удаляет снова', S('a.doc.markers.length') == 2)
     M('Отменить')
     check('кнопка «Отменить»', S('a.doc.markers.length') == 3)
-    # стена: касание по отрезку и удаление
+    # стена: в образмерке касание её не выделяет; в архитектуре — выделяет и удаляет
+    seg0 = S('(() => { const w = a.doc.walls[0]; const p = a.toScreen({x:(w.pts[1].x+w.pts[2].x)/2, y:(w.pts[1].y+w.pts[2].y)/2}); return [Math.round(p.x), Math.round(p.y)] })()')
+    pg.mouse.click(seg0[0] + 40, seg0[1]); pg.wait_for_timeout(150)
+    check('образмерка: касание по стене её не выделяет', not any(x.startswith('w:') for x in keys()), keys())
+    A()
     seg = S('(() => { const w = a.doc.walls[0]; const p = a.toScreen({x:(w.pts[1].x+w.pts[2].x)/2, y:(w.pts[1].y+w.pts[2].y)/2}); return [Math.round(p.x), Math.round(p.y)] })()')
     pg.mouse.click(seg[0] + 40, seg[1]); pg.wait_for_timeout(150)
     check('касание по стене выделяет отрезок', any(x.startswith('w:') for x in keys()), keys())
@@ -147,11 +151,17 @@ with sync_playwright() as p:
     check('лазер удаляется, точки остаются', S('!a.doc.laser') and S('a.doc.markers.length') == 3)
     pg.keyboard.press('Meta+z'); pg.wait_for_timeout(150)
     check('отмена возвращает лазер', S('!!a.doc.laser'))
-    # рамка на всё и удаление одним шагом
+    # рамка на всё в архитектуре: стены и лазер одним шагом; точки не трогает
+    pg.mouse.move(1060, 885); pg.mouse.down(); pg.mouse.move(5, 5, steps=8); pg.mouse.up(); pg.wait_for_timeout(150)
+    M('Удалить')
+    check('архитектура: рамка на всё удаляет стены и лазер, точки остаются', S('a.doc.walls.length') == 0 and S('!a.doc.laser') and S('a.doc.markers.length') == 3)
+    M('Отменить')
+    A()
+    # рамка на всё в образмерке: только точки и векторы, архитектура цела
     pg.mouse.move(1060, 885); pg.mouse.down(); pg.mouse.move(5, 5, steps=8); pg.mouse.up(); pg.wait_for_timeout(150)
     n = len(keys())
     M('Удалить')
-    check('рамка на всё и удаление одним шагом', S('a.doc.markers.length') == 0 and S('a.doc.walls.length') == 0, f'выделено {n}')
+    check('образмерка: рамка на всё удаляет точки, стены и лазер целы', S('a.doc.markers.length') == 0 and S('a.doc.walls.length') == 1 and S('!!a.doc.laser'), f'выделено {n}')
     M('Отменить')
     check('одна отмена возвращает всё', S('a.doc.markers.length') == 3 and S('a.doc.walls.length') == 1 and S('!!a.doc.laser'))
 

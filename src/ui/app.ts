@@ -2,6 +2,7 @@
 // plan-view (вид сверху), front-view (вид спереди), menu, input, selection, zones.
 import defaults from '../config/defaults.json';
 import theme from '../config/theme.json';
+import scene from '../config/scene.json';
 import type { Marker } from '../core/doc.ts';
 import { Doc } from '../core/doc.ts';
 import { Library } from '../core/library.ts';
@@ -46,7 +47,22 @@ export class App {
   presetsOpen = false;
   selected: string | null = null;
   focus: Focus = null;
+  /** Набранное для поля в фокусе: видно прямо в поле, записывается по Enter или при переходе к другому полю. */
   input = '';
+  /** Калькулятор как калькулятор: табло нажато — набор идёт в табло, Enter считает; поля не трогает. */
+  calcMode = false;
+  /** Порядок полей для Enter и первого курсора (scene.json, решение 033). Копия — можно пробовать иначе, не трогая код. */
+  fields = {
+    order: scene.fieldOrder as 'topDown' | 'bottomUp',
+    enterIntoHeader: scene.enterIntoHeader,
+    startInHeader: scene.startInHeader,
+    enterFromHeader: scene.enterFromHeader,
+  };
+  calcInput = '';
+  /** Правка поля как в обычном поле ввода: для какого поля начата (ключ фокуса), что было, выделено ли целиком. */
+  editKey: string | null = null;
+  inputOrig = '';
+  inputSel = false;
   history: string[] = [];
   wallDraft: P2[] = [];
   vecFrom: string | null = null;
@@ -77,7 +93,7 @@ export class App {
   colors: Colors = theme.light;
   dark = matchMedia('(prefers-color-scheme: dark)');
   ptrs = new Map<number, { x: number; y: number }>();
-  drag: null | { kind: DragKind; moved: boolean; sx: number; sy: number; id?: string; shift?: boolean; pinch?: { d: number; scale: number; cx: number; cy: number; wx: number; wy: number } } = null;
+  drag: null | { kind: DragKind; moved: boolean; sx: number; sy: number; id?: string; shift?: boolean; wasSel?: boolean; pinch?: { d: number; scale: number; cx: number; cy: number; wx: number; wy: number } } = null;
   lastTap = { t: 0, x: 0, y: 0 };
 
   /** Запуск: открыть хранилище, перенести старое, найти последнюю зону и загрузить её документ. */

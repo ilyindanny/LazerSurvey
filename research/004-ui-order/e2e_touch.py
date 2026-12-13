@@ -17,12 +17,12 @@ with sync_playwright() as p:
     T = lambda l: (pg.locator('#top button', has_text=l).first.click(), pg.wait_for_timeout(150))  # кнопки — щелчком (CDP-касания глотают следующее нажатие кнопки); холст — касаниями
     T('Стена')
     for (x, y) in [(250, 600), (250, 250), (650, 250), (650, 600)]: tap(x, y)
-    T('Выбор')
+    pg.locator('#menu .finish').click(); pg.wait_for_timeout(150)  # «Закончить» — отжать инструмент
     T('Лазер'); touch('touchStart', [(250, 250)]); touch('touchMove', [(330, 250)]); touch('touchEnd', []); pg.wait_for_timeout(300)
     T('Архитектура'); T('Синяя'); tap(450, 250)
     check('касание ставит точку', S('a.doc.markers.length') == 1, S('a.doc.markers.length'))
     T('Сверху'); pg.wait_for_timeout(200)
-    T('Выбор')
+    pg.locator('#menu .finish').click(); pg.wait_for_timeout(150)  # «Закончить» — отжать инструмент
     m = S('(() => { const s = a.toScreen(a.doc.markers[0]); return [Math.round(s.x), Math.round(s.y)] })()')
     touch('touchStart', [(m[0] - 30, m[1] - 30)]); touch('touchMove', [(m[0] + 30, m[1] + 30)]); touch('touchEnd', []); pg.wait_for_timeout(200)
     check('один палец по пустому — рамка выделяет', S('[...a.selKeys()]') == [f"m:{S('a.doc.markers[0].id')}"], S('[...a.selKeys()]'))

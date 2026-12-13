@@ -17,4 +17,5 @@ export const docOpts = {
   singleHeight: defaults.singleHeightMm,
   fallbackHorizon: defaults.fallbackHorizonMm,
   wallHeight: defaults.wallHeightMm,
+  vectorSetsRequest: defaults.vectorSetsRequest,
 };

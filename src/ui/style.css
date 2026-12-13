@@ -38,8 +38,9 @@ button.mini { border: 0; border-radius: 10px; padding: 6px 10px; margin-top: 2px
 .rq { width: 26px; height: 34px; border: 0; background: transparent; cursor: pointer; padding: 0; touch-action: manipulation; }
 .rq i { display: block; margin: auto; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--textMuted); }
 .rq.b i { border-color: var(--blueAxis); } .rq.g i { border-color: var(--greenAxis); } .rq.h i { border-color: var(--heightTriangle); }
-.rq.on.b i { background: var(--blueAxis); } .rq.on.g i { background: var(--greenAxis); } .rq.on.h i { background: var(--heightTriangle); }
-.rq:not(.on) i { opacity: .45; }
+/* кружок ячейки (решение 034): введено — залит ярко; ждёт ввода — пустой яркий; поле — залит серым, как его цифры */
+.rq.fill.b i { background: var(--blueAxis); } .rq.fill.g i { background: var(--greenAxis); } .rq.fill.h i { background: var(--heightTriangle); }
+.rq.field i { background: var(--textMuted); border-color: var(--textMuted); }
 .pv { flex: 1; border: 0; background: transparent; text-align: right; padding: 0 8px 0 0; height: 34px; font: 600 13px var(--font); color: var(--textPrimary); cursor: pointer; min-width: 0; }
 .pv.ghost { color: var(--textMuted); font-weight: 400; font-style: italic; }
 .hdr .lbl { color: var(--textPrimary); font-weight: 600; }
@@ -50,6 +51,13 @@ button.mini { border: 0; border-radius: 10px; padding: 6px 10px; margin-top: 2px
 #calc { flex: none; margin-top: auto; }
 #hist { height: 54px; font-size: 12px; line-height: 18px; color: var(--textMuted); text-align: right; overflow: hidden; }
 #disp { height: 52px; border-radius: 12px; background: var(--cellBg); text-align: right; padding: 4px 12px; font: 600 26px/44px var(--font); overflow: hidden; white-space: nowrap; }
+button#disp { display: block; width: 100%; border: 0; color: var(--textPrimary); cursor: pointer; }
+#disp .hint { font: 400 13px/44px var(--font); color: var(--textMuted); }
+#disp.on { box-shadow: inset 0 0 0 2px var(--snapGuide); }
+/* набор прямо в поле: видно, что число ещё не записано */
+/* поле в фокусе: записанное число выделено целиком, как в обычном поле ввода */
+.sel { background: var(--snapGuide); border-radius: 4px; padding: 0 3px; color: var(--textPrimary); font-style: normal; font-weight: 600; }
+.typing { color: var(--textPrimary); font-style: normal; font-weight: 600; border-bottom: 2px solid var(--snapGuide); }
 #disp small { display: block; font: 400 11px/12px var(--font); color: var(--textMuted); height: 12px; text-align: left; margin-top: -2px; }
 #keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
 #keys button { border: 0; border-radius: 14px; min-height: 46px; font: 500 20px var(--font); background: var(--keyBg); color: var(--textPrimary); cursor: pointer; touch-action: manipulation; }

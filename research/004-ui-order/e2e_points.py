@@ -44,6 +44,23 @@ with sync_playwright() as p:
     T('Высота'); gx, gy = scr(300, 1000); pg.mouse.click(gx, gy); pg.wait_for_timeout(400)
     last = S('a.doc.markers[a.doc.markers.length-1]')
     check('«Высота» мимо стены — замер пола', S(f'a.doc.model.points.get("{last["pointIds"][0]}").floor') is True)
+    # угол: синяя, потом зелёная туда же — одна точка с обеими осями; повтор ничего не меняет
+    T('Синяя'); kx, ky = scr(1000, 0); pg.mouse.click(kx - 6, ky + 6); pg.wait_for_timeout(400)
+    n = S('a.doc.markers.length'); cid = S('a.doc.markers[a.doc.markers.length-1].id')
+    T('Зелёная'); pg.mouse.click(kx - 6, ky + 6); pg.wait_for_timeout(400)
+    req = S(f'a.doc.markers.find(x => x.id === "{cid}").pointIds.map(id => {{ const p = a.doc.model.points.get(id).axes; return [p.b.request, p.g.request] }})')
+    check('синяя, потом зелёная в угол — та же точка, обе оси', S('a.doc.markers.length') == n and all(r == [True, True] for r in req), req)
+    u = S('a.undo.length'); pg.mouse.click(kx - 6, ky + 6); pg.wait_for_timeout(400)
+    check('повтор той же кистью ничего не меняет', S('a.undo.length') == u and S('a.doc.markers.length') == n)
+    # двойное касание на виде сверху ничего не делает
+    pts = S(f'a.doc.markers.find(x => x.id === "{cid}").pointIds.length')
+    pg.mouse.dblclick(kx, ky); pg.wait_for_timeout(400)
+    check('двойное касание на виде сверху ничего не меняет', S(f'a.doc.markers.find(x => x.id === "{cid}").pointIds.length') == pts and S('a.doc.markers.length') == n)
+    # панель высот: 130 и 900 (с пропуском) — касание по стене ставит вертикаль из двух точек на этих высотах
+    pg.evaluate('() => { const a = window.__app; a.mutate(() => { a.doc.setSlot(0, 130); a.doc.setSlot(3, 900); }); }')
+    T('Синяя'); wx, wy = scr(400, 0); pg.mouse.click(wx, wy + 5); pg.wait_for_timeout(400)
+    hs = S('a.doc.markers[a.doc.markers.length-1].pointIds.map(id => a.doc.model.points.get(id).sketch[2])')
+    check('касание по стене — вертикаль по панели высот (130, 900)', hs == [130, 900], hs)
     check('ошибок нет', not errs, errs)
     b.close()
 print('\nИТОГ:', 'всё прошло' if ok else 'есть сбои')

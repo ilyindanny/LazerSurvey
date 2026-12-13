@@ -68,5 +68,6 @@
   "cornerSnapPx": 20,
   "markerSnapPx": 16,
   "vectorOrthoSnapDeg": 10,
-  "vectorOrthoReachPx": 90
+  "vectorOrthoReachPx": 90,
+  "vectorSetsRequest": false
 }

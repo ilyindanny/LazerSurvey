@@ -11,10 +11,10 @@ import type { App } from './app.ts';
 
 const AXIS_NAME: Record<Axis, string> = { b: 'синяя', g: 'зелёная', h: 'высота' };
 const TOOL_HINT: Record<Tool, string> = {
-  select: 'Выбор: касание — выделить, по пустому месту — рамка',
+  select: 'Касание — выделить, по пустому месту — рамка, значок можно тянуть',
   wall: 'Стена: касания ставят углы, двойное касание — конец',
   laser: 'Лазер: нажмите и тяните, поворот прилипает к стенам',
-  point: 'Точка: касание по стене ставит, двойное по точке — вертикаль',
+  point: 'Точка: касание по стене — вертикаль по панели высот; по стоящей точке — добавить запрос',
   vector: 'Вектор: коснитесь источника, затем стены или точки',
 };
 
@@ -35,7 +35,6 @@ export const menuMethods = {
     this.top.innerHTML =
       tb('Архитектура', this.arch ? 'on' : '', 'arch') + '<span class="sep"></span>' +
       tb(`${this.esc(o?.name ?? '')} · ${this.esc(z?.name ?? '')}`, '', 'modal') + '<span class="sep"></span>' +
-      tb('Выбор', this.tool === 'select' ? 'on' : '', 'tool', 'data-tool="select"') +
       (this.arch
         ? tb('Стена', this.tool === 'wall' ? 'on' : '', 'tool', 'data-tool="wall"') +
           tb('Лазер', this.tool === 'laser' ? 'on' : '', 'tool', 'data-tool="laser"') +
@@ -50,6 +49,21 @@ export const menuMethods = {
           tb(`${sw(c.greenAxis)}Зелёный`, this.vecAxis === 'g' ? 'on' : '', 'vaxis', 'data-axis="g"')
         : '') +
       '<span class="sep"></span>' + tb('Выгрузить DXF', '', 'dxf');
+  },
+
+  /** Значение поля в фокусе — как в обычном поле ввода: своё число выделено целиком; правка видна сразу, подчёркнута. */
+  live(this: App, focused: boolean, shown: string): string {
+    if (!focused || this.calcMode) return shown;
+    this.syncEdit();
+    if (this.inputSel && this.input !== '') return `<span class="sel">${this.esc(this.input)}</span>`;
+    if (this.input !== this.inputOrig) return `<span class="typing">${this.input === '' ? '&nbsp;&nbsp;' : this.esc(this.input)}</span>`;
+    return shown;
+  },
+
+  /** Имя нажатого инструмента для кнопки «Закончить». */
+  toolName(this: App): string {
+    const brushes: Record<BrushX, string> = { blue: 'Синяя', green: 'Зелёная', both: 'Обе', height: 'Высота', floor: 'Высота' };
+    return this.tool === 'point' ? brushes[this.brush] : this.tool === 'wall' ? 'Стена' : this.tool === 'laser' ? 'Лазер' : this.tool === 'vector' ? 'Вектор' : '';
   },
 
   focusLabel(this: App): string {
@@ -80,11 +94,12 @@ export const menuMethods = {
     const line2 = this.view === 'plan' && d.laser && selLine ? selLine : l2;
     const first = this.notice ? `<div class="notice">${this.esc(this.notice)}</div>` : `<div>${TOOL_HINT[this.tool]}</div>`;
     // при выделенном векторе подсказки убраны: его меню должно помещаться целиком (сообщение «почему не вышло» остаётся)
-    let html = this.selVec ? (this.notice ? `<div id="info">${first}</div>` : '') : `<div id="info">${first}<div class="m">${line2}</div><div class="m">${l3}</div></div>`;
-    if (this.tool === 'wall' && this.wallDraft.length) html += '<button class="finish" data-act="finish">Закончить — Стена</button>';
+    // инструмент нажат — наверху меню всегда «Закончить»: это то же, что отжать его кнопку (решение 032)
+    let html = this.tool !== 'select' ? `<button class="finish" data-act="finish">Закончить — ${this.toolName()}</button>` : '';
+    html += this.selVec ? (this.notice ? `<div id="info">${first}</div>` : '') : `<div id="info">${first}<div class="m">${line2}</div><div class="m">${l3}</div></div>`;
     if (this.view === 'front') {
       const wf = this.focus?.kind === 'wallh';
-      html += `<div class="prow hdr"><span class="lbl">Высота стены</span><div class="pcell h ${wf ? 'focus' : ''}"><button class="pv" data-act="wallh">${this.fmt(d.wallHeight)}</button></div></div>`;
+      html += `<div class="prow hdr"><span class="lbl">Высота стены</span><div class="pcell h ${wf ? 'focus' : ''}"><button class="pv" data-act="wallh">${this.live(wf, this.fmt(d.wallHeight))}</button></div></div>`;
     }
 
     if (m) {
@@ -95,7 +110,7 @@ export const menuMethods = {
         for (const a of AXES) {
           const foc = this.focus?.kind === 'header' && this.focus.marker === m.id && this.focus.axis === a;
           const v = line.axis === a && line.value !== null ? this.fmt(line.value) : '—';
-          html += `<div class="pcell ${a} ${foc ? 'focus' : ''}"><button class="pv ${v === '—' ? 'ghost' : ''}" data-act="focus-h" data-m="${m.id}" data-axis="${a}">${v}</button></div>`;
+          html += `<div class="pcell ${a} ${foc ? 'focus' : ''}"><button class="pv ${v === '—' ? 'ghost' : ''}" data-act="focus-h" data-m="${m.id}" data-axis="${a}">${this.live(foc, v)}</button></div>`;
         }
         html += '</div>';
       }
@@ -107,20 +122,25 @@ export const menuMethods = {
         for (const a of AXES) {
           const auth = d.model.authored(pid, a);
           const foc = this.focus?.kind === 'cell' && this.focus.cell.point === pid && this.focus.cell.axis === a;
-          const wv = cells.find(c => c.point === pid && c.axis === a)?.vector;
+          // ось, в которую пришёл вектор без длины, ведёт в меню вектора — даже без пометки-ожидания
+          const wv = cells.find(c => c.point === pid && c.axis === a)?.vector
+            ?? [...d.model.vectors.values()].find(v => v.to === pid && v.axis === a && v.length === null)?.id;
           const res = solved.get(pid)![a];
           const val = auth !== null ? this.fmt(auth) : wv ? '—' : this.fmt(res.value);
-          // происхождение числа; пометка с вектором — кнопка, выделяющая этот вектор
+          // откуда число (решение 034): вектор (ждёт длину или задаёт), координата (запрос или своё число), иначе поле
           const src = res.source?.kind === 'vector' ? d.model.vectors.get(res.source.vector) : undefined;
           const via = wv ? d.model.vectors.get(wv) : src;
-          const tag = wv ? 'ждёт вектор' : src ? (auth === null ? 'ждёт источник' : src.axis === a ? 'по вектору' : 'поперёк,<br>прямой')
-            : res.source ? 'своё' : auth === null ? 'поле' : 'своё';
+          const kind = via ? 'vector' : p.axes[a].request || res.source?.kind === 'own' ? 'coord' : 'field';
+          // кружок: поле — залит и приглушён серым, как его цифры; ждёт ввода — пустой яркий; введено — залит ярко
+          const dot = kind === 'field' ? 'field' : !wv && auth !== null ? 'fill' : 'wait';
+          // подпись одним словом: «вектор» (ведёт в меню вектора), «поле»; у координаты подписи нет
+          const tag = kind === 'vector' ? `<button class="tag link" data-act="selvec" data-g="${groupOf(via!)}">вектор</button>`
+            : kind === 'field' ? '<span class="tag">поле</span>' : '<span class="tag"></span>';
           // пока вектор ждёт длину, ячейка ведёт в его меню: в точке длину не вводят
           const act = wv ? `data-act="selvec" data-g="${groupOf(via!)}"` : `data-act="focus" data-p="${pid}" data-axis="${a}"`;
           html += `<div class="pwrap"><div class="pcell ${a} ${foc ? 'focus' : ''}">` +
-            `<button class="rq ${a} ${p.axes[a].request ? 'on' : ''}" data-act="req" data-p="${pid}" data-axis="${a}" title="запрос"><i></i></button>` +
-            `<button class="pv ${auth === null ? 'ghost' : ''}" ${act}>${val}</button></div>` +
-            (via ? `<button class="tag link" data-act="selvec" data-g="${groupOf(via)}">${tag} ›</button>` : `<span class="tag">${tag}</span>`) + '</div>';
+            `<button class="rq ${a} ${dot} ${p.axes[a].request ? 'on' : ''}" data-act="req" data-p="${pid}" data-axis="${a}" title="запрос"><i></i></button>` +
+            `<button class="pv ${auth === null ? 'ghost' : ''}" ${act}>${this.live(foc, val)}</button></div>` + tag + '</div>';
         }
         html += '</div>';
       }
@@ -136,9 +156,11 @@ export const menuMethods = {
         html += `<div class="chips">${chip('horizon', 'от горизонта')}${chip('ref', 'от пола')}${chip('under', 'от пола под точкой')}</div>`;
       }
     }
-    const disp = this.input === '' ? '' : this.input;
-    html += `<div id="calc"><div id="hist">${this.history.slice(0, 3).map(h => `<div>${h}</div>`).join('')}</div>` +
-      `<div id="disp"><small>${this.focusLabel() || 'выберите ячейку'}</small>${disp || '&nbsp;'}</div>` +
+    // табло: набор для полей виден в самих полях; нажал на табло — здесь обычный калькулятор
+    const disp = this.calcMode
+      ? `<button id="disp" class="on" data-act="calc"><small>Калькулятор · Enter — равно, Esc — выйти</small>${this.esc(this.calcInput) || '0'}</button>`
+      : `<button id="disp" data-act="calc"><small>${this.focusLabel() || 'выберите ячейку'}</small><span class="hint">калькулятор</span></button>`;
+    html += `<div id="calc"><div id="hist">${this.history.slice(0, 3).map(h => `<div>${h}</div>`).join('')}</div>` + disp +
       '<div id="keys">' +
       ['clear:C:op', 'back:⌫:op', '÷:÷:op', '×:×:op',
         '7:7', '8:8', '9:9', '−:−:op',
@@ -166,7 +188,7 @@ export const menuMethods = {
     const check = (on: boolean, act: string, label: string) =>
       `<button class="check ${on ? 'on' : ''}" data-act="${act}" data-g="${gid}"><i>${on ? '✓' : ''}</i>${label}</button>`;
     const row = (label: string, value: number | null | undefined, foc: boolean, attrs: string) =>
-      `<div class="vrow"><span class="lbl">${label}</span><div class="pcell ${axis} ${foc ? 'focus' : ''}"><button class="pv ${value == null ? 'ghost' : ''}" ${attrs}>${value == null ? '—' : this.fmt(value)}</button></div></div>`;
+      `<div class="vrow"><span class="lbl">${label}</span><div class="pcell ${axis} ${foc ? 'focus' : ''}"><button class="pv ${value == null ? 'ghost' : ''}" ${attrs}>${this.live(foc, value == null ? '—' : this.fmt(value))}</button></div></div>`;
     const setter = d.groupSetter(gid);
     let html = `<div id="props" class="vec"><div class="chips">${color('b', 'Синий')}${color('g', 'Зелёный')}</div>`;
     html += '<div class="checks">';
@@ -191,7 +213,7 @@ export const menuMethods = {
     const slot = (i: number) => {
       const v = this.doc.slots[i];
       const foc = this.focus?.kind === 'slot' && this.focus.index === i;
-      return `<button class="slot ${foc ? 'focus' : ''} ${v === null ? 'empty' : ''}" data-act="slot" data-i="${i}">${v === null ? '—' : this.fmt(v!)}</button>`;
+      return `<button class="slot ${foc ? 'focus' : ''} ${v === null ? 'empty' : ''}" data-act="slot" data-i="${i}">${this.live(foc, v === null ? '—' : this.fmt(v!))}</button>`;
     };
     el.innerHTML = '<div class="hp-title">Высоты</div>' +
       Array.from({ length: SLOT_COUNT }, (_, i) => slot(i)).join('') +
@@ -218,8 +240,12 @@ export const menuMethods = {
   act(this: App, a: string, ds: DOMStringMap): void {
     switch (a) {
       case 'arch': this.setArch(!this.arch); break;
-      case 'tool': this.setTool(ds.tool as Tool); break;
-      case 'brush': this.brush = ds.brush as BrushX; this.setTool('point'); break;
+      // кнопка инструмента — нажал / отжал, как «Архитектура»; отжатая — обычный выбор и перемещение (решение 032)
+      case 'tool': this.setTool(this.tool === ds.tool ? 'select' : ds.tool as Tool); break;
+      case 'brush':
+        if (this.tool === 'point' && this.brush === ds.brush) this.setTool('select');
+        else { this.brush = ds.brush as BrushX; this.setTool('point'); }
+        break;
       // кнопки видов — ещё и кадрирование: повторное нажатие вписывает всё в экран
       // кнопки видов всегда вписывают всё в экран: потерять сцену нельзя
       case 'view-plan': this.view = 'plan'; this.fitPlan(); break;
@@ -230,11 +256,12 @@ export const menuMethods = {
         this.enterFront();
         break;
       case 'deselect': this.escape(); break;
+      case 'calc': this.commitPending(); this.calcMode = !this.calcMode; this.refresh(); break;
       case 'selvec': this.selectVector(ds.g!); this.refresh(); break;
       case 'vcolor': this.mutate(() => this.doc.setGroupAxis(ds.g!, ds.axis as 'b' | 'g')); break;
       case 'vsetter': this.mutate(() => this.doc.setGroupSetter(ds.g!, !this.doc.groupSetter(ds.g!))); break;
       case 'vdirect': { const on = this.doc.groupVectors(ds.g!).every(v => v.direct); this.mutate(() => this.doc.setGroupDirect(ds.g!, !on)); break; }
-      case 'focus-v': this.focus = { kind: 'vlen', vector: ds.v! }; this.input = ''; this.refresh(); break;
+      case 'focus-v': this.commitPending(); this.calcMode = false; this.focus = { kind: 'vlen', vector: ds.v! }; this.resetEdit(); this.refresh(); break;
       case 'presets': this.presetsOpen = !this.presetsOpen; this.renderHeightPanel(); break;
       case 'preset': {
         const pr = defaults.heightPresets[Number(ds.i)];
@@ -242,8 +269,8 @@ export const menuMethods = {
         this.presetsOpen = false;
         break;
       }
-      case 'slot': this.focus = { kind: 'slot', index: Number(ds.i) }; this.input = ''; this.refresh(); break;
-      case 'wallh': this.focus = { kind: 'wallh' }; this.input = ''; this.refresh(); break;
+      case 'slot': this.commitPending(); this.calcMode = false; this.focus = { kind: 'slot', index: Number(ds.i) }; this.resetEdit(); this.refresh(); break;
+      case 'wallh': this.commitPending(); this.calcMode = false; this.focus = { kind: 'wallh' }; this.resetEdit(); this.refresh(); break;
       case 'hmode': this.hmode = ds.mode as HMode; this.refresh(); break;
       case 'modal': void this.openModal(); break;
       case 'ipad-view': setIpadView(!ipadView()); void this.openModal(); break;
@@ -257,17 +284,17 @@ export const menuMethods = {
       case 'backup': void this.downloadBackup(); break;
       case 'restore-file': this.pickBackup(); break;
       case 'snap-restore': void this.restoreSnapshot(Number(ds.seq)); break;
-      case 'finish': this.finishWall(); break;
+      case 'finish': this.setTool('select'); break;
       case 'undo': this.doUndo(); break;
       case 'redo': this.doRedo(); break;
       case 'delete': this.deleteSelection(); break;
       case 'key': this.press(ds.key!); break;
-      case 'focus': this.focus = { kind: 'cell', cell: { point: ds.p!, axis: ds.axis as Axis } }; this.input = ''; this.refresh(); break;
-      case 'focus-g': this.focus = { kind: 'vgroup', group: ds.g! }; this.input = ''; this.refresh(); break;
+      case 'focus': this.commitPending(); this.calcMode = false; this.focus = { kind: 'cell', cell: { point: ds.p!, axis: ds.axis as Axis } }; this.resetEdit(); this.refresh(); break;
+      case 'focus-g': this.commitPending(); this.calcMode = false; this.focus = { kind: 'vgroup', group: ds.g! }; this.resetEdit(); this.refresh(); break;
       case 'vaxis': this.vecAxis = ds.axis === '' ? null : (ds.axis as Axis as 'b' | 'g'); this.refresh(); break;
       case 'dxf': this.downloadDxf(); break;
       case 'delvec': this.mutate(() => this.doc.removeGroup(ds.g!)); break;
-      case 'focus-h': this.focus = { kind: 'header', marker: ds.m!, axis: ds.axis as Axis }; this.input = ''; this.refresh(); break;
+      case 'focus-h': this.commitPending(); this.calcMode = false; this.focus = { kind: 'header', marker: ds.m!, axis: ds.axis as Axis }; this.resetEdit(); this.refresh(); break;
       case 'req': {
         const p = ds.p!, ax = ds.axis as Axis;
         const cur = this.doc.model.points.get(p)!.axes[ax].request;

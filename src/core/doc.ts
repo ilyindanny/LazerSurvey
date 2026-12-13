@@ -24,6 +24,11 @@ export interface DocOptions {
   fallbackHorizon?: number;
   /** Заготовленная высота стены от пола для отсчёта (мм). */
   wallHeight?: number;
+  /**
+   * Ставит ли вектор ожидание (запрос) оси цели. Способность ядра сохранена; программа пока её выключает
+   * (defaults.json, решение 028): синяя/зелёная/высота — это ожидание координаты, а не длины вектора.
+   */
+  vectorSetsRequest?: boolean;
 }
 
 /** Ячейка ввода: ось точки или (если задан vector) длина вектора, заполняющего эту ось. */
@@ -54,6 +59,7 @@ export class Doc {
     this.opts = opts;
     this.wallHeight = opts.wallHeight ?? 2900;
     if (opts.fallbackHorizon !== undefined) this.model.cfg.fallbackHorizon = opts.fallbackHorizon;
+    this.model.cfg.vectorSetsRequest = opts.vectorSetsRequest ?? true;
   }
 
   newId(prefix: string): string {
@@ -120,7 +126,7 @@ export class Doc {
     let tgt: Marker;
     if ('marker' in target) tgt = this.marker(target.marker);
     else {
-      tgt = this.addMarker(target.at, [axis], this.model.points.get(src.pointIds[0]!)!.sketch[2]);
+      tgt = this.addMarker(target.at, this.model.cfg.vectorSetsRequest ? [axis] : [], this.model.points.get(src.pointIds[0]!)!.sketch[2]);
       if (src.pointIds.length > 1) {
         this.makeVertical(tgt.id);
         // высоты цели — как у источника: прострел горизонтальный
@@ -135,11 +141,13 @@ export class Doc {
     else pairs.push([src.pointIds[Math.floor(src.pointIds.length / 2)]!, tgt.pointIds[Math.floor(tgt.pointIds.length / 2)]!]);
     const group = pairs.length > 1 ? this.newId('G') : undefined;
     const vectors = pairs.map(([from, to]) => {
-      const had = this.model.points.get(to)!.axes[axis].request;
-      this.model.setRequest(to, axis, true);
       const v = this.model.addVector({ id: this.newId('V'), from, to, axis, sign, group });
-      // новый значок создан ради вектора: его запрос тоже «от вектора»
-      v.asked = !had || !('marker' in target);
+      if (this.model.cfg.vectorSetsRequest) {
+        const had = this.model.points.get(to)!.axes[axis].request;
+        this.model.setRequest(to, axis, true);
+        // новый значок создан ради вектора: его запрос тоже «от вектора»
+        v.asked = !had || !('marker' in target);
+      }
       return v;
     });
     return { target: tgt, vectors };
@@ -271,6 +279,34 @@ export class Doc {
     this.setSketchHeight(pointId, value);
   }
 
+  /**
+   * Касание кистью на виде сверху: вертикаль по панели высот — по точке на каждой заполненной высоте,
+   * каждая на своей горизонтали (высота от неё — число автора). Панель пуста — null (тогда ставят одну точку).
+   */
+  addPanelVertical(at: P2, brush: Brush): Marker | null {
+    if (!this.laser) throw new Error('нет лазера');
+    const hs = [...new Set(this.slots.filter((v): v is number => v !== null && v > 0))].sort((a, b) => a - b);
+    if (!hs.length) return null;
+    const req = BRUSH_REQUESTS[brush];
+    const { g, b } = toLaser(this.laser, at);
+    const ids = hs.map(h => { const id = this.newId('P'); this.model.addPoint(id, [b, g, h], req); return id; });
+    const m: Marker = { id: this.newId('M'), x: at.x, y: at.y, pointIds: ids, lineId: null };
+    this.markers.push(m);
+    if (ids.length > 1) m.lineId = this.model.addLine(this.newId('L'), 'vertical', ids).id;
+    ids.forEach((id, i) => this.placeOnHeightLine(id, hs[i]!));
+    return m;
+  }
+
+  /** Добавить запросы кисти всем точкам значка (синяя, потом зелёная в тот же угол — обе оси). Изменилось ли что-то. */
+  addRequests(markerId: string, axes: Axis[]): boolean {
+    let changed = false;
+    for (const pid of this.marker(markerId).pointIds) {
+      const p = this.model.points.get(pid)!;
+      for (const a of axes) if (!p.axes[a].request) { this.model.setRequest(pid, a, true); changed = true; }
+    }
+    return changed;
+  }
+
   /** Двойной клик: из точки вертикаль из трёх точек, низ / середина / верх. Высоты — из эскиза, потом их даёт поле. */
   makeVertical(markerId: string): boolean {
     const m = this.marker(markerId);
@@ -396,6 +432,17 @@ export class Doc {
   setCell(c: Cell, value: number, hmode?: HMode): void {
     if (c.vector) this.model.setVectorLength(c.vector, Math.abs(value));
     else this.model.setOwn(c.point, c.axis, this.signBySketch(c.point, c.axis, value), c.axis === 'h' ? hmode : undefined);
+  }
+
+  /** Стереть число в поле (пустое поле + Enter): своё число точки, шапку, длину вектора или слот панели. */
+  clearCell(c: Cell): void {
+    if (c.vector) this.model.setVectorLength(c.vector, null);
+    else this.model.setOwn(c.point, c.axis, null);
+  }
+
+  clearHeader(markerId: string): void {
+    const m = this.marker(markerId);
+    if (m.lineId) this.model.clearHeader(m.lineId);
   }
 
   /** Длина для всей колонки векторов сразу (шапка вектора от вертикали). */

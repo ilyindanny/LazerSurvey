@@ -92,7 +92,7 @@ const key = (p: string, a: Axis): Key => `${p}:${a}`;
 
 export class Model {
   /** Настройки высот: запасная высота горизонта над полом, пока нет ни одного замера пола. */
-  cfg = { fallbackHorizon: 1100 };
+  cfg = { fallbackHorizon: 1100, vectorSetsRequest: true };
   points = new Map<string, Point>();
   vectors = new Map<string, Vec>();
   lines = new Map<string, Line>();
@@ -136,6 +136,18 @@ export class Model {
     for (const pid of line.points) {
       const st = this.pt(pid).axes[axis];
       if (!st.source) st.source = { kind: 'own' };
+    }
+  }
+
+  /** Стереть число линии: точки, у которых оно было единственным своим числом, переходят на поле. */
+  clearHeader(lineId: string): void {
+    const line = this.lines.get(lineId);
+    if (!line || !line.axis) return;
+    const axis = line.axis;
+    line.value = null;
+    for (const pid of line.points) {
+      const st = this.pt(pid).axes[axis];
+      if (st.source?.kind === 'own' && st.own === null) st.source = null;
     }
   }
 
@@ -218,8 +230,11 @@ export class Model {
     const othersNeed = [...this.vectors.values()].some(x => x !== v && x.to === v.to && x.axis === old);
     if (v.asked && !othersNeed && to.axes[old].own === null) to.axes[old].request = false;
     v.axis = axis;
-    v.asked = !to.axes[axis].request;
-    to.axes[axis].request = true;
+    // ожидание ставит вектор, только если это включено (решение 028); чужие пометки автора не трогаем
+    if (this.cfg.vectorSetsRequest) {
+      v.asked = !to.axes[axis].request;
+      to.axes[axis].request = true;
+    } else v.asked = false;
     this.setVectorLength(vectorId, v.length);
   }
 

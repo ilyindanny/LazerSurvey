@@ -198,13 +198,36 @@ export const planView = {
     ctx.restore();
   },
 
+  /** Вертикаль раскрыта стопкой только выбранная; остальные видны одним значком (решение 031). */
+  expanded(this: App, m: Marker): boolean {
+    return m.pointIds.length > 1 && this.selected === m.id;
+  },
+
+  /** Где на экране значки точек значка (снизу вверх). Свёрнутая вертикаль — один значок в месте значка. */
+  stackYs(this: App, m: Marker): number[] {
+    const s = this.toScreen(m);
+    const step = defaults.pointRadiusPx * 2 + 3;
+    if (!this.expanded(m)) return [s.y];
+    return m.pointIds.map((_, i) => s.y + (1 - i) * step);
+  },
+
   drawMarker(this: App, m: Marker, selected: boolean): void {
     const ctx = this.ctx, c = this.colors;
     const s = this.toScreen(m);
     const r = defaults.pointRadiusPx;
-    const step = r * 2 + 3;
-    const n = m.pointIds.length;
-    const ys = m.pointIds.map((_, i) => s.y + (n === 1 ? 0 : (1 - i) * step));
+    const ys = this.stackYs(m);
+    if (m.pointIds.length > 1 && !this.expanded(m)) {
+      // свёрнутая вертикаль: один значок со всеми её запросами и второй обводкой — видно, что это не одна точка
+      if (selected) { ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(s.x, s.y, r + 9, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.strokeStyle = c.textMuted; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(s.x, s.y, r + 4.5, 0, Math.PI * 2); ctx.stroke();
+      const pts = m.pointIds.map(pid => this.doc.model.points.get(pid)!).filter(Boolean);
+      const reqs = AXES.filter(a => pts.some(p => p.axes[a].request));
+      const filled = (a: Axis) => m.pointIds.every(pid => !this.doc.model.points.get(pid)?.axes[a].request || this.doc.model.authored(pid, a) !== null);
+      this.drawShape(s.x, s.y, reqs, filled, this.heightUp(m.pointIds[m.pointIds.length - 1]!));
+      return;
+    }
+    const n = ys.length;
     if (n > 1) {
       ctx.strokeStyle = c.verticalGuide;
       ctx.lineWidth = 3;
@@ -218,6 +241,21 @@ export const planView = {
       ctx.beginPath(); ctx.roundRect(x, top, w, bot - top, r + 5); ctx.stroke();
     }
     m.pointIds.forEach((pid, i) => this.drawBadge(s.x, ys[i]!, pid, this.heightUp(pid)));
+    // в раскрытой стопке видно, какая точка сейчас в поле ввода
+    const f = this.focus;
+    if (n > 1 && f?.kind === 'cell') {
+      const i = m.pointIds.indexOf(f.cell.point);
+      if (i >= 0) { ctx.strokeStyle = c.selectHalo; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, ys[i]!, r + 3.5, 0, Math.PI * 2); ctx.stroke(); }
+    }
+  },
+
+  /** Точка раскрытой стопки под пальцем (по высоте значка). */
+  pointAt(this: App, m: Marker, y: number): string | null {
+    if (!this.expanded(m)) return null;
+    const ys = this.stackYs(m);
+    let best = -1, bd = Infinity;
+    ys.forEach((yy, i) => { const dd = Math.abs(yy - y); if (dd < bd) { bd = dd; best = i; } });
+    return best >= 0 ? m.pointIds[best]! : null;
   },
 
   /** Выше горизонта лазера (по числу автора, иначе по эскизу) — пирамидкой; на горизонте и ниже — остриём вниз. */
@@ -234,8 +272,21 @@ export const planView = {
     if (!p) return;
     const r = defaults.pointRadiusPx;
     const reqs = AXES.filter(a => p.axes[a].request);
+    this.drawShape(x, y, reqs, a => this.doc.model.authored(pid, a) !== null, up);
+    const nums = reqs.map(a => this.doc.model.authored(pid, a)).filter((v): v is number => v !== null);
+    if (nums.length) {
+      ctx.fillStyle = c.textMuted;
+      ctx.font = '11px -apple-system, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(nums.map(v => this.fmt(v)).join(' · '), x + r + 8, y);
+    }
+  },
+
+  /** Форма значка по запросам: кружок оси (половинками для двух осей), треугольник высоты; пустой — белый, заполненный — залит. */
+  drawShape(this: App, x: number, y: number, reqs: Axis[], filled: (a: Axis) => boolean, up: boolean): void {
+    const ctx = this.ctx, c = this.colors;
+    const r = defaults.pointRadiusPx;
     const col = (a: Axis) => (a === 'b' ? c.blueAxis : a === 'g' ? c.greenAxis : c.heightTriangle);
-    const filled = (a: Axis) => this.doc.model.authored(pid, a) !== null;
     ctx.lineWidth = 2.5;
     if (reqs.length === 1 && reqs[0] === 'h') {
       const k = r * 1.15;
@@ -259,13 +310,6 @@ export const planView = {
         ctx.strokeStyle = col(a);
         ctx.beginPath(); ctx.arc(x, y, r, from, to); ctx.closePath(); ctx.fill(); ctx.stroke();
       }
-    }
-    const nums = reqs.map(a => this.doc.model.authored(pid, a)).filter((v): v is number => v !== null);
-    if (nums.length) {
-      ctx.fillStyle = c.textMuted;
-      ctx.font = '11px -apple-system, system-ui, sans-serif';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(nums.map(v => this.fmt(v)).join(' · '), x + r + 8, y);
     }
   },
 
@@ -340,9 +384,9 @@ export const planView = {
     const r = defaults.pointRadiusPx;
     for (const m of [...this.shownMarkers()].reverse()) {
       const s = this.toScreen(m);
-      const n = m.pointIds.length;
-      const halfH = n > 1 ? (r * 2 + 3) + r : r;
-      if (Math.abs(x - s.x) <= r + pad && Math.abs(y - s.y) <= halfH + pad) return m;
+      const ys = this.stackYs(m);
+      const top = Math.min(...ys) - r - pad, bot = Math.max(...ys) + r + pad;
+      if (Math.abs(x - s.x) <= r + pad && y >= top && y <= bot) return m;
     }
     return null;
   },

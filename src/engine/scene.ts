@@ -1,0 +1,254 @@
+/**
+ * Чертёж (трёхмерный DXF) — единственная истина. Всё в системе лазера, мм.
+ * Узел — точка чертежа. Линия — отрезок между узлами. Грань — плоский многоугольник по узлам (стена, пол, потолок,
+ * затянутая полилиния). Ровный объект — группа узлов, линий и граней, которая живёт как одно тело (кубик, окно, розетка).
+ * Заготовки (стена, комната, кубик) — только способ создать много узлов и линий за раз.
+ */
+import { add, cols, cross, dist, dot, norm, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
+
+export type Axis = 0 | 1 | 2;
+
+export interface Node { id: string; p: V3 }
+export interface Line { id: string; a: string; b: string }
+/** Грань: обход границы (узлы по порядку, включая точки на рёбрах) и точки внутри. */
+export interface Face { id: string; loop: string[]; inner: string[]; obj?: string }
+
+/** Как ровный объект держится за основу (направленная приклейка). */
+export interface Attach {
+  parent: { face: string } | { obj: string };
+  /** Какой гранью объект касается основы: задней (к стене), верхней (к потолку), нижней (на полу или на кубике). */
+  contact: 'back' | 'top' | 'bottom';
+}
+export interface Obj {
+  id: string;
+  nodes: string[]; lines: string[]; faces: string[];
+  /** Оси объекта (столбцы): вдоль, наружу (от основы), вверх. */
+  axes: M3;
+  attach?: Attach;
+  /** Поворот: вместе с основой; только вокруг вертикали; любой; никакого. */
+  turn: 'parent' | 'yaw' | 'free' | 'none';
+}
+
+/**
+ * Связь, записанная при рисовании прилипанием. Сдвиг узла рукой её снимает.
+ * vertical — на одной вертикали (держится разница по b и g); level — на одном уровне (держится разница по h);
+ * on — узел поставлен на линию: остаётся на прямой от from к to, на прежнем расстоянии d от from (ближнего конца).
+ */
+export type Relation =
+  | { kind: 'vertical' | 'level'; a: string; b: string }
+  | { kind: 'on'; a: string; from: string; to: string; d: number };
+
+/** Замеры автора. */
+export type Meas =
+  | { kind: 'coord'; id: string; node: string; axis: Axis; value: number }
+  | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean };
+
+/** Ноль автора: узел нуля и узел, задающий первую полосу (фронт). Нужен только для вида. */
+export interface Zero { node: string; dir: string; view?: { origin: V3; angle: number } }
+
+export class Scene {
+  nodes = new Map<string, Node>();
+  lines = new Map<string, Line>();
+  faces = new Map<string, Face>();
+  objs = new Map<string, Obj>();
+  rels: Relation[] = [];
+  meas: Meas[] = [];
+  zero?: Zero;
+  private seq = 0;
+  /** Совпадающие при рисовании узлы сливаются (прилипание к узлу). */
+  snapTol = 0.5;
+
+  newId(p: string): string { return `${p}${++this.seq}`; }
+
+  clone(): Scene {
+    const s = new Scene();
+    for (const [k, n] of this.nodes) s.nodes.set(k, { id: n.id, p: [...n.p] as V3 });
+    for (const [k, l] of this.lines) s.lines.set(k, { ...l });
+    for (const [k, f] of this.faces) s.faces.set(k, { ...f, loop: [...f.loop], inner: [...f.inner] });
+    for (const [k, o] of this.objs) s.objs.set(k, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
+    s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
+    if (this.zero) s.zero = { ...this.zero, view: this.zero.view ? { origin: [...this.zero.view.origin] as V3, angle: this.zero.view.angle } : undefined };
+    s.seq = this.seq; s.snapTol = this.snapTol;
+    return s;
+  }
+
+  p(id: string): V3 { const n = this.nodes.get(id); if (!n) throw new Error(`нет узла ${id}`); return n.p; }
+
+  /** Узел в точке; если там уже есть узел — тот же (прилипание). */
+  node(p: V3, id?: string): string {
+    for (const n of this.nodes.values()) if (dist(n.p, p) <= this.snapTol) return n.id;
+    const nid = id ?? this.newId('n');
+    this.nodes.set(nid, { id: nid, p: [...p] as V3 });
+    return nid;
+  }
+
+  line(a: string, b: string, id?: string): string {
+    for (const l of this.lines.values()) if ((l.a === a && l.b === b) || (l.a === b && l.b === a)) return l.id;
+    const lid = id ?? this.newId('l');
+    this.lines.set(lid, { id: lid, a, b });
+    return lid;
+  }
+
+  face(loop: string[], id?: string, obj?: string): string {
+    const fid = id ?? this.newId('f');
+    this.faces.set(fid, { id: fid, loop: [...loop], inner: [], obj });
+    for (let i = 0; i < loop.length; i++) this.line(loop[i]!, loop[(i + 1) % loop.length]!);
+    return fid;
+  }
+
+  // ---------- заготовки ----------
+
+  /** Стена: отрезок плана (b, g) от a до b, от низа z0 высотой h. Углы, совпавшие с соседними, общие. */
+  wall(a: [number, number], b: [number, number], h: number, z0 = 0, id?: string): string {
+    const n = [this.node([a[0], a[1], z0]), this.node([b[0], b[1], z0]), this.node([b[0], b[1], z0 + h]), this.node([a[0], a[1], z0 + h])];
+    return this.face(n, id);
+  }
+
+  /** Комната: стены по замкнутому контуру плана, пол и потолок. Возвращает id граней. */
+  room(plan: [number, number][], h: number, opts: { floor?: boolean; ceiling?: boolean; closed?: boolean } = {}): { walls: string[]; floor?: string; ceiling?: string } {
+    const closed = opts.closed ?? true;
+    const walls: string[] = [];
+    const m = closed ? plan.length : plan.length - 1;
+    for (let i = 0; i < m; i++) walls.push(this.wall(plan[i]!, plan[(i + 1) % plan.length]!, h));
+    const out: { walls: string[]; floor?: string; ceiling?: string } = { walls };
+    if (closed && opts.floor) out.floor = this.face(plan.map(q => this.node([q[0], q[1], 0])));
+    if (closed && opts.ceiling) out.ceiling = this.face(plan.map(q => this.node([q[0], q[1], h])));
+    return out;
+  }
+
+  /**
+   * Ровный объект-кубик. Задаётся опорной точкой (левый нижний угол грани касания), осями «вдоль, наружу, вверх»
+   * и размерами. Создаёт 8 узлов, 12 линий, 6 граней, принадлежащих объекту.
+   */
+  box(origin: V3, along: V3, out: V3, size: [number, number, number], opts: { id?: string; attach?: Attach; turn?: Obj['turn'] } = {}): string {
+    const oid = opts.id ?? this.newId('o');
+    const u = unit(along), o = unit(out);
+    const w0 = unit(cross(u, o)); const w = dot(w0, UP) < -1e-9 ? scale(w0, -1) : w0; // третья ось — вверх, если возможно
+    const [L, D, Hh] = size;
+    const corner = (i: number, j: number, k: number): V3 => add(add(add(origin, scale(u, i * L)), scale(o, j * D)), scale(w, k * Hh));
+    const ids: string[] = [];
+    for (let k = 0; k < 2; k++) for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+      const id = `${oid}.${i}${j}${k}`; this.nodes.set(id, { id, p: corner(i, j, k) }); ids.push(id);
+    }
+    const c = (i: number, j: number, k: number): string => ids[4 * k + 2 * j + i]!;
+    const faces = [
+      [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)], // задняя (касание)
+      [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)], // лицевая
+      [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)], // левая
+      [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)], // правая
+      [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)], // нижняя
+      [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)], // верхняя
+    ];
+    const fids = faces.map((f, i) => this.face(f, `${oid}.f${i}`, oid));
+    const lines = new Set<string>();
+    for (const f of faces) for (let i = 0; i < 4; i++) lines.add(this.line(f[i]!, f[(i + 1) % 4]!));
+    this.objs.set(oid, { id: oid, nodes: ids, lines: [...lines], faces: fids, axes: cols(u, o, w), attach: opts.attach, turn: opts.turn ?? (opts.attach ? 'parent' : 'yaw') });
+    return oid;
+  }
+
+  /**
+   * Ровный объект на грани стены: «along» мм вдоль стены от её первого угла, «height» мм от низа стены.
+   * Объект встаёт задней гранью на плоскость стены (наружу — в комнату) и приклеивается к ней.
+   */
+  boxOnFace(face: string, along: number, height: number, size: [number, number, number], opts: { id?: string; contact?: Attach['contact']; turn?: Obj['turn'] } = {}): string {
+    const f = this.faces.get(face)!; const P = f.loop.map(id => this.p(id));
+    const fr = faceFrame(P);
+    // «наружу» — в комнату, к лазеру (лазер — начало координат)
+    const out = dot(fr.n, sub([0, 0, P[0]![2]], P[0]!)) >= 0 ? fr.n : scale(fr.n, -1);
+    const origin = add(add(P[0]!, scale(fr.t1, along)), scale(fr.t2, height));
+    return this.box(origin, fr.t1, out, size, { id: opts.id, attach: { parent: { face }, contact: opts.contact ?? 'back' }, turn: opts.turn });
+  }
+
+  /** Точка на грани (касание по грани): узел лежит в плоскости грани. Координаты в мм вдоль/вверх от первого угла. */
+  pointOnFace(face: string, along: number, height: number, id?: string): string {
+    const f = this.faces.get(face)!; const P = f.loop.map(q => this.p(q)); const fr = faceFrame(P);
+    return this.pointOnFaceAt(face, add(add(P[0]!, scale(fr.t1, along)), scale(fr.t2, height)), id);
+  }
+
+  /** Точка на грани в заданном месте пространства (проецируется на плоскость грани). Если попала на ребро — на ребро. */
+  pointOnFaceAt(face: string, q: V3, id?: string): string {
+    const f = this.faces.get(face)!; const P = f.loop.map(x => this.p(x)); const fr = faceFrame(P);
+    const onPlane = sub(q, scale(fr.n, dot(sub(q, P[0]!), fr.n)));
+    for (let i = 0; i < f.loop.length; i++) {
+      const a = P[i]!, b = P[(i + 1) % P.length]!; const ab = sub(b, a); const t = dot(sub(onPlane, a), ab) / dot(ab, ab);
+      if (t > 1e-6 && t < 1 - 1e-6 && norm(sub(onPlane, add(a, scale(ab, t)))) <= this.snapTol) return this.splitEdge(f.loop[i]!, f.loop[(i + 1) % P.length]!, t, id);
+    }
+    const nid = this.node(onPlane, id);
+    if (!f.loop.includes(nid) && !f.inner.includes(nid)) f.inner.push(nid);
+    return nid;
+  }
+
+  /** Точка на линии: линия делится, точка входит во все грани с этим ребром и остаётся на этой прямой (связь on). */
+  splitEdge(a: string, b: string, t: number, id?: string): string {
+    const pa = this.p(a), pb = this.p(b); const nid = this.node(add(pa, scale(sub(pb, pa), t)), id);
+    if (nid === a || nid === b) return nid;
+    const L = dist(pa, pb);
+    this.rels.push(t <= 0.5 ? { kind: 'on', a: nid, from: a, to: b, d: t * L } : { kind: 'on', a: nid, from: b, to: a, d: (1 - t) * L });
+    for (const [k, l] of this.lines) if ((l.a === a && l.b === b) || (l.a === b && l.b === a)) { this.lines.delete(k); this.line(a, nid); this.line(nid, b); }
+    for (const f of this.faces.values()) {
+      for (let i = 0; i < f.loop.length; i++) {
+        const x = f.loop[i]!, y = f.loop[(i + 1) % f.loop.length]!;
+        if ((x === a && y === b) || (x === b && y === a)) { f.loop.splice(i + 1, 0, nid); break; }
+      }
+    }
+    for (const o of this.objs.values()) if (o.nodes.includes(a) && o.nodes.includes(b)) o.nodes.push(nid);
+    return nid;
+  }
+
+  /** Свободная линия между двумя узлами (в том числе в 3D-виде: щелчок, щелчок). */
+  lineBetween(a: string, b: string): string { return this.line(a, b); }
+
+  deleteLine(id: string): void { this.lines.delete(id); }
+
+  /** Связь прилипания, записанная при рисовании. */
+  relate(kind: 'vertical' | 'level', a: string, b: string): void { this.rels.push({ kind, a, b }); }
+
+  /** Сдвиг узла рукой: узел встаёт в новое место, его связи прилипания снимаются. */
+  moveNode(id: string, p: V3): void {
+    this.p(id).splice(0, 3, ...p);
+    this.rels = this.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
+  }
+
+  // ---------- замеры ----------
+  coord(node: string, axis: Axis, value: number, id?: string): string {
+    this.meas = this.meas.filter(m => !(m.kind === 'coord' && m.node === node && m.axis === axis));
+    const mid = id ?? this.newId('m'); this.meas.push({ kind: 'coord', id: mid, node, axis, value }); return mid;
+  }
+  vector(from: string, to: string, axis: Axis, length: number | null, opts: { id?: string; setter?: boolean } = {}): string {
+    const mid = opts.id ?? this.newId('v'); this.meas.push({ kind: 'vector', id: mid, from, to, length, axis, setter: opts.setter }); return mid;
+  }
+  setLength(id: string, length: number | null): void { const m = this.meas.find(x => x.id === id); if (m && m.kind === 'vector') m.length = length; }
+}
+
+/**
+ * Рамка грани: нормаль (метод Ньюэлла), t1 — горизонталь в плоскости грани (для горизонтальной грани — первое ребро),
+ * t2 — вторая ось в плоскости (у стены смотрит вверх).
+ */
+export function faceFrame(P: V3[]): { n: V3; t1: V3; t2: V3; o: V3 } {
+  let n: V3 = [0, 0, 0];
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i]!, b = P[(i + 1) % P.length]!;
+    n = [n[0] + (a[1] - b[1]) * (a[2] + b[2]), n[1] + (a[2] - b[2]) * (a[0] + b[0]), n[2] + (a[0] - b[0]) * (a[1] + b[1])];
+  }
+  n = unit(n);
+  let t1 = cross(UP, n);
+  if (norm(t1) < 1e-6) t1 = sub(P[1]!, P[0]!);
+  t1 = unit(sub(t1, scale(n, dot(t1, n))));
+  // t1 — по направлению обхода от первого угла
+  if (dot(t1, sub(P[1]!, P[0]!)) < -1e-9 && Math.abs(dot(n, UP)) < 0.99) t1 = scale(t1, -1);
+  let t2 = cross(n, t1);
+  if (Math.abs(dot(n, UP)) < 0.99 && dot(t2, UP) < 0) { t2 = scale(t2, -1); }
+  return { n: unit(cross(t1, t2)), t1, t2, o: P[0]! };
+}
+
+/** Координаты точки в плоскости грани. */
+export const to2 = (fr: { t1: V3; t2: V3; o: V3 }, p: V3): [number, number] => [dot(sub(p, fr.o), fr.t1), dot(sub(p, fr.o), fr.t2)];
+
+export function inPolygon(q: [number, number], poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i]!, [xj, yj] = poly[j]!;
+    if ((yi > q[1]) !== (yj > q[1]) && q[0] < ((xj - xi) * (q[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}

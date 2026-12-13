@@ -99,7 +99,7 @@ export const frontView = {
     this.resetExtra();
     this.selVec = null;
     this.selected = m.id;
-    this.input = '';
+    this.resetEdit();
     const p = this.doc.model.points.get(pid)!;
     const cells = this.doc.cells().filter(c => c.point === pid);
     const c = cells.find(x => this.doc.isEmpty(x)) ?? cells[0];

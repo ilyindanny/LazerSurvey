@@ -21,21 +21,25 @@ export function segTouchesRect(a: P2, b: P2, r: Rect): boolean {
 
 export const selectionMethods = {
   selectMarker(this: App, id: string | null): void {
+    this.commitPending();
+    this.calcMode = false;
     this.resetExtra();
     this.selected = id;
     this.selVec = null;
-    this.input = '';
+    this.resetEdit();
     const m = this.selMarker();
-    const c = m ? this.doc.cells().find(x => !x.vector && m.pointIds.includes(x.point) && this.doc.isEmpty(x)) : null;
-    this.focus = c ? { kind: 'cell', cell: c } : null;
+    // первое поле — по scene.json (решение 033): обычно отдельная ячейка, не шапка
+    this.focus = m ? this.markerStart(m) : null;
   },
 
   selectVector(this: App, gid: string): void {
+    this.commitPending();
+    this.calcMode = false;
     this.resetExtra();
     this.selVec = gid;
     this.selected = null;
-    this.input = '';
-    this.applyFocus(this.doc.vectorFocus(gid));
+    this.resetEdit();
+    this.applyFocus(this.vectorStart(gid));
   },
 
   /** Курсор из ядра: длина вектора открывает меню вектора, ячейка точки — меню точки. */
@@ -77,7 +81,7 @@ export const selectionMethods = {
     this.selected = null;
     this.selVec = null;
     this.focus = null;
-    this.input = '';
+    this.resetEdit();
   },
 
   /** Убрать из выделения то, чего больше нет (после отмены, удаления). */
@@ -143,10 +147,13 @@ export const selectionMethods = {
     if (!additive) this.clearSel();
     for (const m of this.shownMarkers()) if (inRect(this.toScreen(m), r)) this.extra.add(`m:${m.id}`);
     for (const a of this.arrows()) if (seg({ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 })) this.extra.add(`v:${a.group}`);
-    for (const w of this.doc.walls) for (let i = 0; i + 1 < w.pts.length; i++) {
-      if (seg(this.toScreen(w.pts[i]!), this.toScreen(w.pts[i + 1]!))) this.extra.add(`w:${w.id}:${i}`);
+    // архитектура (стены, лазер) выделяется только в режиме «Архитектура» (решение 030)
+    if (this.arch) {
+      for (const w of this.doc.walls) for (let i = 0; i + 1 < w.pts.length; i++) {
+        if (seg(this.toScreen(w.pts[i]!), this.toScreen(w.pts[i + 1]!))) this.extra.add(`w:${w.id}:${i}`);
+      }
+      if (this.doc.laser && inRect(this.toScreen(this.doc.laser), r)) this.extra.add('laser');
     }
-    if (this.doc.laser && inRect(this.toScreen(this.doc.laser), r)) this.extra.add('laser');
     this.promoteSingle();
   },
 };

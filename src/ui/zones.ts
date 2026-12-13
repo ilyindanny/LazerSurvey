@@ -39,7 +39,7 @@ export const zonesMethods = {
     try { const j = await this.lib.loadZone(zoneId); doc = j ? Doc.fromJSON(j, docOpts) : null; } catch { doc = null; }
     this.objectId = objectId; this.zoneId = zoneId;
     this.doc = doc ?? new Doc(docOpts);
-    this.undo = []; this.redo = []; this.selected = null; this.selVec = null; this.focus = null; this.input = ''; this.history = []; this.wallDraft = []; this.vecFrom = null;
+    this.undo = []; this.redo = []; this.selected = null; this.selVec = null; this.focus = null; this.resetEdit(); this.history = []; this.wallDraft = []; this.vecFrom = null;
     this.refresh();
     await this.openModal();
   },
