@@ -30,18 +30,21 @@ export const menuMethods = {
     const tri = (col: string, down: boolean) => `<span class="tri ${down ? 'down' : 'up'}" style="color:${col}"></span>`;
     const o = this.lib.index.objects.find(x => x.id === this.objectId);
     const z = o?.zones.find(x => x.id === this.zoneId);
+    const views = tb('Сверху', this.view === 'plan' ? 'on' : '', 'view-plan') + tb('Вид спереди', this.view === 'front' ? 'on' : this.doc.walls.length ? '' : 'dim', 'view-front');
+    // самая левая кнопка: нажата — построение архитектуры, отжата — образмеривание
     this.top.innerHTML =
+      tb('Архитектура', this.arch ? 'on' : '', 'arch') + '<span class="sep"></span>' +
       tb(`${this.esc(o?.name ?? '')} · ${this.esc(z?.name ?? '')}`, '', 'modal') + '<span class="sep"></span>' +
       tb('Выбор', this.tool === 'select' ? 'on' : '', 'tool', 'data-tool="select"') +
-      tb('Стена', this.tool === 'wall' ? 'on' : '', 'tool', 'data-tool="wall"') +
-      tb('Лазер', this.tool === 'laser' ? 'on' : '', 'tool', 'data-tool="laser"') +
-      '<span class="sep"></span>' +
-      brush('blue', 'Синяя', sw(c.blueAxis)) + brush('green', 'Зелёная', sw(c.greenAxis)) + brush('both', 'Обе', half) +
-      brush('height', 'Высота', tri(c.heightTriangle, false)) + brush('floor', 'Пол', tri(c.heightTriangle, true)) +
-      '<span class="sep"></span>' +
-      tb('Сверху', this.view === 'plan' ? 'on' : '', 'view-plan') + tb('Вид спереди', this.view === 'front' ? 'on' : this.doc.walls.length ? '' : 'dim', 'view-front') +
-      tb('Вектор', this.tool === 'vector' ? 'on' : '', 'tool', 'data-tool="vector"') +
-      (this.tool === 'vector'
+      (this.arch
+        ? tb('Стена', this.tool === 'wall' ? 'on' : '', 'tool', 'data-tool="wall"') +
+          tb('Лазер', this.tool === 'laser' ? 'on' : '', 'tool', 'data-tool="laser"') +
+          '<span class="sep"></span>' + views
+        : brush('blue', 'Синяя', sw(c.blueAxis)) + brush('green', 'Зелёная', sw(c.greenAxis)) + brush('both', 'Обе', half) +
+          brush('height', 'Высота', tri(c.heightTriangle, false)) + brush('floor', 'Пол', tri(c.heightTriangle, true)) +
+          '<span class="sep"></span>' + views +
+          tb('Вектор', this.tool === 'vector' ? 'on' : '', 'tool', 'data-tool="vector"')) +
+      (!this.arch && this.tool === 'vector'
         ? tb('Авто', this.vecAxis === null ? 'on' : '', 'vaxis', 'data-axis=""') +
           tb(`${sw(c.blueAxis)}Синий`, this.vecAxis === 'b' ? 'on' : '', 'vaxis', 'data-axis="b"') +
           tb(`${sw(c.greenAxis)}Зелёный`, this.vecAxis === 'g' ? 'on' : '', 'vaxis', 'data-axis="g"')
@@ -71,7 +74,7 @@ export const menuMethods = {
     const empty = d.cells().filter(c => d.isEmpty(c)).length;
     const hinfo = d.model.heightsInfo();
     const l2 = this.view === 'front' ? `Горизонт лазера: ${this.fmt(hinfo.dRef)} над полом${hinfo.refPoint ? '' : ' (запас, замеров пола нет)'}` : !d.laser ? 'Лазера нет — поставьте его' : this.selVec ? 'Вектор' : m ? (m.pointIds.length > 1 ? `Вертикаль · ${m.pointIds.length} точки` : 'Точка') : 'Ничего не выбрано';
-    const l3 = d.cells().length === 0 ? 'Запросов пока нет' : empty ? `Пустых запросов: ${empty}` : 'Все запросы заполнены';
+    const l3 = this.arch ? 'Построение архитектуры: стены и лазер' : d.cells().length === 0 ? 'Запросов пока нет' : empty ? `Пустых запросов: ${empty}` : 'Все запросы заполнены';
     const ks = this.selKeys();
     const selLine = ks.size > 1 ? `Выделено объектов: ${ks.size}` : this.selLaser ? 'Лазер' : this.wallPicked && this.selWall ? 'Отрезок стены' : null;
     const line2 = this.view === 'plan' && d.laser && selLine ? selLine : l2;
@@ -214,6 +217,7 @@ export const menuMethods = {
 
   act(this: App, a: string, ds: DOMStringMap): void {
     switch (a) {
+      case 'arch': this.setArch(!this.arch); break;
       case 'tool': this.setTool(ds.tool as Tool); break;
       case 'brush': this.brush = ds.brush as BrushX; this.setTool('point'); break;
       // кнопки видов — ещё и кадрирование: повторное нажатие вписывает всё в экран

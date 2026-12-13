@@ -24,19 +24,29 @@ with sync_playwright() as p:
     notice = lambda: S('a.notice')
     keys = lambda: S('[...a.selKeys()].sort()')
 
+    tops = lambda: pg.locator('#top button').all_inner_texts()
+    A = lambda: T('Архитектура')
+    # режимы: пустая зона открывается в построении архитектуры
+    check('пустая зона — режим архитектуры', S('a.arch') is True)
+    check('в архитектуре: Стена и Лазер есть, кистей и Вектора нет', 'Стена' in tops() and 'Лазер' in tops() and not any('Синяя' in t or 'Вектор' in t for t in tops()), tops())
+    check('кнопка «Архитектура» — самая левая', tops()[0] == 'Архитектура', tops()[:2])
+    A()
+    check('отжата — образмеривание: кисти и Вектор есть, Стены и Лазера нет', any('Синяя' in t for t in tops()) and 'Вектор' in tops() and 'Стена' not in tops() and 'Лазер' not in tops(), tops())
     # пустая сцена: подсказки вместо тишины
     T('Синяя'); pg.mouse.click(500, 400); pg.wait_for_timeout(200)
     check('точка без стен — объяснение', 'стены' in notice(), notice())
+    A()
+    check('из кисти в архитектуру — инструмент сбрасывается на Выбор', S('a.tool') == 'select')
     T('Стена')
     for (x, y) in [(300, 600), (300, 250), (700, 250), (700, 600)]:
         pg.mouse.click(x, y); pg.wait_for_timeout(400)
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
     check('П-ниша нарисована', S('a.doc.walls.length') == 1 and S('a.doc.walls[0].pts.length') == 4, S('a.doc.walls.map(w=>w.pts.length)'))
-    T('Синяя'); pg.mouse.click(500, 250); pg.wait_for_timeout(200)
+    A(); T('Синяя'); pg.mouse.click(500, 250); pg.wait_for_timeout(200)
     check('точка без лазера — объяснение', 'лазер' in notice(), notice())
-    T('Лазер'); pg.mouse.move(300, 250); pg.mouse.down(); pg.mouse.move(400, 250, steps=5); pg.mouse.up(); pg.wait_for_timeout(300)
+    A(); T('Лазер'); pg.mouse.move(300, 250); pg.mouse.down(); pg.mouse.move(400, 250, steps=5); pg.mouse.up(); pg.wait_for_timeout(300)
     check('лазер поставлен', S('!!a.doc.laser'))
-    T('Синяя'); pg.mouse.click(500, 250); pg.wait_for_timeout(400)
+    A(); T('Синяя'); pg.mouse.click(500, 250); pg.wait_for_timeout(400)
     check('точка на стене ставится', S('a.doc.markers.length') == 1)
     pg.mouse.click(520, 400); pg.wait_for_timeout(400)
     check('промах мимо стены — объяснение, точки нет', S('a.doc.markers.length') == 1 and 'стен' in notice(), notice())
@@ -45,6 +55,14 @@ with sync_playwright() as p:
     T('Зелёная'); pg.mouse.click(300, 420); pg.wait_for_timeout(400)
     check('точка на левой стене', S('a.doc.markers.length') == 3)
 
+    # архитектура прячет образмерку, но ничего не меняет
+    A()
+    check('в архитектуре точки не ловят касание', S('(() => { const s = a.toScreen(a.doc.markers[0]); return a.markerAt(s.x, s.y) })()') is None)
+    pg.mouse.move(1060, 885); pg.mouse.down(); pg.mouse.move(5, 5, steps=6); pg.mouse.up(); pg.wait_for_timeout(150)
+    check('в архитектуре рамка не берёт точки', not any(k.startswith('m:') for k in keys()) and any(k.startswith('w:') for k in keys()), keys())
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+    A()
+    check('обратно в образмеривание: все три точки на месте', S('a.doc.markers.length') == 3 and S('(() => { const s = a.toScreen(a.doc.markers[0]); return !!a.markerAt(s.x, s.y) })()'))
     # движение сцены
     ox0 = S('[a.ox, a.oy]')
     pg.mouse.move(900, 500); pg.mouse.down(button='right'); pg.mouse.move(1000, 560, steps=5); pg.mouse.up(button='right'); pg.wait_for_timeout(150)

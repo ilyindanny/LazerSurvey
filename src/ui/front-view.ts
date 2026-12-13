@@ -66,7 +66,7 @@ export const frontView = {
     if (!g) return [];
     const out: { m: Marker; u: number }[] = [];
     const dx = (g.b.x - g.a.x) / g.len, dy = (g.b.y - g.a.y) / g.len;
-    for (const m of this.doc.markers) {
+    for (const m of this.shownMarkers()) {
       const rx = m.x - g.a.x, ry = m.y - g.a.y;
       const u = rx * dx + ry * dy, off = Math.abs(-rx * dy + ry * dx);
       if (off <= defaults.wallMatchMm && u >= -defaults.wallMatchMm && u <= g.len + defaults.wallMatchMm) out.push({ m, u: Math.max(0, Math.min(g.len, u)) });

@@ -36,6 +36,8 @@ export class App {
   snaps: { seq: number; savedAt: number | null; valid: boolean }[] = [];
   pending: Promise<unknown> = Promise.resolve();
   tool: Tool = 'select';
+  /** Режим построения архитектуры (кнопка слева нажата). Отжата — образмеривание. Меняется только то, что видно. */
+  arch = false;
   brush: BrushX = 'blue';
   view: View = 'plan';
   selWall: { wall: string; seg: number } | null = null;
@@ -106,6 +108,8 @@ export class App {
     this.objectId = objectId;
     this.zoneId = zoneId;
     this.doc = doc;
+    // пустая зона открывается в построении: сначала рисуют стены
+    this.arch = doc.walls.length === 0;
     root.innerHTML = '<canvas id="plan"></canvas><div id="top"></div><div id="hpanel" hidden></div><div id="menu"></div><div id="modal" hidden></div>';
     this.canvas = root.querySelector('#plan') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
@@ -201,6 +205,24 @@ export class App {
   pos(e: PointerEvent): { x: number; y: number } {
     const r = this.canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  /** Значки точек, которые видны и ловят касания: в режиме архитектуры — никакие. */
+  shownMarkers(): Marker[] {
+    return this.arch ? [] : this.doc.markers;
+  }
+
+  /** Кнопка слева: построение архитектуры ↔ образмеривание. Данные и функции не меняются, только видимость. */
+  setArch(on: boolean): void {
+    if (this.arch === on) return;
+    if (this.tool === 'wall') this.finishWall();
+    this.arch = on;
+    this.clearSel();
+    this.vecFrom = null;
+    this.notice = '';
+    // инструмент чужого режима не остаётся включённым
+    if (on ? this.tool === 'point' || this.tool === 'vector' : this.tool === 'wall' || this.tool === 'laser') this.tool = 'select';
+    this.refresh();
   }
 
   setTool(t: Tool): void {

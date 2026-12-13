@@ -282,6 +282,8 @@ export const inputMethods = {
 
   advance(this: App, from: Focus): void {
     const d = this.doc;
+    // в построении архитектуры Enter не уводит к запросам образмерки
+    if (this.arch) { this.focus = null; return; }
     if (from?.kind === 'vgroup') { this.applyFocus(d.afterVector(from.group, null)); return; }
     if (from?.kind === 'vlen') {
       const v = d.model.vectors.get(from.vector);

@@ -141,7 +141,7 @@ export const selectionMethods = {
     const touch = bx.x1 < bx.x0;
     const seg = (a: P2, b: P2) => (touch ? segTouchesRect(a, b, r) : inRect(a, r) && inRect(b, r));
     if (!additive) this.clearSel();
-    for (const m of this.doc.markers) if (inRect(this.toScreen(m), r)) this.extra.add(`m:${m.id}`);
+    for (const m of this.shownMarkers()) if (inRect(this.toScreen(m), r)) this.extra.add(`m:${m.id}`);
     for (const a of this.arrows()) if (seg({ x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 })) this.extra.add(`v:${a.group}`);
     for (const w of this.doc.walls) for (let i = 0; i + 1 < w.pts.length; i++) {
       if (seg(this.toScreen(w.pts[i]!), this.toScreen(w.pts[i + 1]!))) this.extra.add(`w:${w.id}:${i}`);

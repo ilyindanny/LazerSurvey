@@ -19,7 +19,7 @@ with sync_playwright() as p:
     for (x, y) in [(250, 600), (250, 250), (650, 250), (650, 600)]: tap(x, y)
     T('Выбор')
     T('Лазер'); touch('touchStart', [(250, 250)]); touch('touchMove', [(330, 250)]); touch('touchEnd', []); pg.wait_for_timeout(300)
-    T('Синяя'); tap(450, 250)
+    T('Архитектура'); T('Синяя'); tap(450, 250)
     check('касание ставит точку', S('a.doc.markers.length') == 1, S('a.doc.markers.length'))
     T('Сверху'); pg.wait_for_timeout(200)
     T('Выбор')

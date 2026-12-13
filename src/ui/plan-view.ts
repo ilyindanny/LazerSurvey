@@ -63,13 +63,14 @@ export const planView = {
     }
 
     // значки точек
-    for (const m of this.doc.markers) this.drawMarker(m, keys.has(`m:${m.id}`));
+    for (const m of this.shownMarkers()) this.drawMarker(m, keys.has(`m:${m.id}`));
     this.drawBox();
   },
 
   /** Где на экране лежат стрелки: по одной на вектор или колонку. Вдоль стены и друг рядом с другом — со сдвигом. */
   arrows(this: App): { group: string; x1: number; y1: number; x2: number; y2: number }[] {
     const out: { group: string; x1: number; y1: number; x2: number; y2: number }[] = [];
+    if (this.arch) return out; // в построении архитектуры векторов не видно
     const seen = new Set<string>();
     const pairs = new Map<string, number>();
     for (const v of this.doc.model.vectors.values()) {
@@ -314,7 +315,7 @@ export const planView = {
   markerAt(this: App, x: number, y: number): Marker | null {
     const pad = defaults.hitPaddingPx;
     const r = defaults.pointRadiusPx;
-    for (const m of [...this.doc.markers].reverse()) {
+    for (const m of [...this.shownMarkers()].reverse()) {
       const s = this.toScreen(m);
       const n = m.pointIds.length;
       const halfH = n > 1 ? (r * 2 + 3) + r : r;
