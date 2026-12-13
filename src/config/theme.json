@@ -20,7 +20,10 @@
     "keyOp": "rgba(239,227,196,0.8)",
     "pointEmpty": "#FFFFFF",
     "selectHalo": "rgba(120, 204, 198, 0.9)",
-    "laserBody": "#2B2A27"
+    "laserBody": "#2B2A27",
+    "gridMajor": "rgba(120, 128, 138, 0.28)",
+    "gridMinor": "rgba(120, 128, 138, 0.14)",
+    "gridDot": "rgba(120, 128, 138, 0.35)"
   },
   "dark": {
     "canvasBg": "#14171A",
@@ -43,6 +46,9 @@
     "keyOp": "rgba(120,100,50,0.45)",
     "pointEmpty": "#14171A",
     "selectHalo": "rgba(110, 196, 190, 0.9)",
-    "laserBody": "#ECEBE6"
+    "laserBody": "#ECEBE6",
+    "gridMajor": "rgba(170, 178, 188, 0.24)",
+    "gridMinor": "rgba(170, 178, 188, 0.11)",
+    "gridDot": "rgba(170, 178, 188, 0.30)"
   }
 }

@@ -41,11 +41,19 @@ with sync_playwright() as p:
     for (x, y) in [(300, 600), (300, 250), (700, 250), (700, 600)]:
         pg.mouse.click(x, y); pg.wait_for_timeout(400)
     pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+    check('узлы стен прилипают к шагу 100 (scene.json)', S('a.doc.walls[0].pts.every(p => Math.abs(p.x % 100) < 1e-6 && Math.abs(p.y % 100) < 1e-6)'), S('JSON.stringify(a.doc.walls[0].pts)'))
+    # разлиновка: пиксель на основной линии (мир x = 1000·k) вдали от стен — в архитектуре есть, в образмеривании нет
+    gridpx = lambda: pg.evaluate('''() => { const a = window.__app; const dpr = window.devicePixelRatio || 1;
+      const k = Math.ceil(a.toWorld(150, 0).x / 1000) * 1000; const sx = Math.round(a.toScreen({x: k, y: 0}).x);
+      const d = a.ctx.getImageData(sx * dpr, 860 * dpr, 1, 1).data; return d[3] }''')
+    check('разлиновка видна в архитектуре', gridpx() > 0, gridpx())
+    A(); check('в образмеривании разлиновки нет', gridpx() == 0, gridpx()); A()
     check('П-ниша нарисована', S('a.doc.walls.length') == 1 and S('a.doc.walls[0].pts.length') == 4, S('a.doc.walls.map(w=>w.pts.length)'))
     A(); T('Синяя'); pg.mouse.click(500, 250); pg.wait_for_timeout(200)
     check('точка без лазера — объяснение', 'лазер' in notice(), notice())
     A(); T('Лазер'); pg.mouse.move(300, 250); pg.mouse.down(); pg.mouse.move(400, 250, steps=5); pg.mouse.up(); pg.wait_for_timeout(300)
     check('лазер поставлен', S('!!a.doc.laser'))
+    check('лазер стоит в узле сетки', S('Math.abs(a.doc.laser.x % 100) < 1e-6 && Math.abs(a.doc.laser.y % 100) < 1e-6'))
     A(); T('Синяя'); pg.mouse.click(500, 250); pg.wait_for_timeout(400)
     check('точка на стене ставится', S('a.doc.markers.length') == 1)
     pg.mouse.click(520, 400); pg.wait_for_timeout(400)

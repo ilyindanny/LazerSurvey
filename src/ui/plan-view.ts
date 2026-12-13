@@ -1,5 +1,6 @@
 // Вид сверху: кадр, прилипания, рисование сцены.
 // Методы App: подмешиваются в прототип в app.ts.
+import scene from '../config/scene.json';
 import defaults from '../config/defaults.json';
 import type { Marker } from '../core/doc.ts';
 import { groupOf } from '../core/doc.ts';
@@ -21,6 +22,7 @@ export const planView = {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (this.view === 'front') { this.renderFront(W, H); this.drawBox(); return; }
+    if (this.arch) this.drawGrid(W, H);
 
     // выделенные отрезки стен — подсветкой под линией
     const keys = this.selKeys();
@@ -334,8 +336,41 @@ export const planView = {
   wallPoint(this: App, world: P2): P2 {
     const v = nearestVertex(this.doc.walls, world, defaults.vertexSnapPx / this.scale);
     if (v) return v;
+    // в построении архитектуры узел стены прилипает к точкам сетки (шаг — scene.json)
+    const g = this.arch ? this.snapGrid(world) : world;
     const prev = this.wallDraft[this.wallDraft.length - 1];
-    return prev ? snapOrtho(prev, world, defaults.orthoSnapDeg) : world;
+    return prev ? snapOrtho(prev, g, defaults.orthoSnapDeg) : g;
+  },
+
+  /** Ближайшая точка прилипания сетки: шаг snapStepMm от нуля мира. */
+  snapGrid(this: App, p: P2): P2 {
+    const s = scene.snapStepMm;
+    return { x: Math.round(p.x / s) * s, y: Math.round(p.y / s) * s };
+  },
+
+  /** Разлиновка режима архитектуры: основные линии через 1000, вспомогательные через 500, точки прилипания через 100.
+   *  Мелкое прячется, когда на экране сливается (пороги — scene.json). */
+  drawGrid(this: App, W: number, H: number): void {
+    const ctx = this.ctx, c = this.colors;
+    const a = this.toWorld(0, 0), b = this.toWorld(W, H);
+    const lines = (step: number, color: string) => {
+      if (step * this.scale < scene.gridLinesMinPx) return;
+      ctx.strokeStyle = color; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = Math.ceil(a.x / step) * step; x <= b.x; x += step) { const sx = Math.round(this.toScreen({ x, y: 0 }).x) + 0.5; ctx.moveTo(sx, 0); ctx.lineTo(sx, H); }
+      for (let y = Math.ceil(a.y / step) * step; y <= b.y; y += step) { const sy = Math.round(this.toScreen({ x: 0, y }).y) + 0.5; ctx.moveTo(0, sy); ctx.lineTo(W, sy); }
+      ctx.stroke();
+    };
+    lines(scene.gridMinorMm, c.gridMinor);
+    lines(scene.gridMajorMm, c.gridMajor);
+    const s = scene.snapStepMm;
+    if (s * this.scale >= scene.gridDotsMinPx) {
+      ctx.fillStyle = c.gridDot;
+      for (let x = Math.ceil(a.x / s) * s; x <= b.x; x += s) for (let y = Math.ceil(a.y / s) * s; y <= b.y; y += s) {
+        const p = this.toScreen({ x, y });
+        ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y) - 1, 2, 2);
+      }
+    }
   },
 
   finishWall(this: App): void {

@@ -44,7 +44,7 @@ export const inputMethods = {
     const world = this.toWorld(p.x, p.y);
     const base = { moved: false, sx: p.x, sy: p.y };
     if (this.tool === 'laser') {
-      const v = nearestVertex(this.doc.walls, world, defaults.vertexSnapPx / this.scale) ?? world;
+      const v = nearestVertex(this.doc.walls, world, defaults.vertexSnapPx / this.scale) ?? (this.arch ? this.snapGrid(world) : world);
       this.pushUndo();
       this.doc.setLaser({ x: v.x, y: v.y, theta: defaultTheta(this.doc.walls, v) });
       this.drag = { kind: 'rotate', ...base };
@@ -119,7 +119,7 @@ export const inputMethods = {
     } else if (d.kind === 'laser' && this.doc.laser) {
       if (!d.moved) this.pushUndo();
       d.moved = true;
-      const v = nearestVertex(this.doc.walls, world, defaults.vertexSnapPx / this.scale) ?? world;
+      const v = nearestVertex(this.doc.walls, world, defaults.vertexSnapPx / this.scale) ?? (this.arch ? this.snapGrid(world) : world);
       this.doc.setLaser({ ...this.doc.laser, x: v.x, y: v.y });
       this.render();
     } else if (d.kind === 'rotate' && this.doc.laser) {
