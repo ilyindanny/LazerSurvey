@@ -10,11 +10,11 @@ import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
-import { angleDiff, AXES, axisView, basis, faceView, fit, hint3d, isPlan, lineView, sameView, zoomAt, type Basis, type Cam, type Turn, type View } from './camera.ts';
+import { angleDiff, AXES, axisView, basis, faceView, fit, hint3d, isPlan, lineView, sameView, wheelPx, wheelZooms, zoomAt, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, newZone, pruneWalls, setWallHeight, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
 import { draw, type Colors } from './render.ts';
-import { pick, pickFace, snapPoint, type Pt, type Seg, type Snap } from './snap.ts';
+import { pick, pickFace, snapPoint, type Parts, type Pt, type Seg, type Snap } from './snap.ts';
 import { fillLoop, loopOf, wallSegment } from './tools.ts';
 
 type Tool = 'line' | 'wall' | null;
@@ -45,12 +45,14 @@ export class App {
 
   /** Камера — одна. look — плоский вид («Орто»), в нём — точка плоскости, в которой рисуем; null — 3D. */
   cam: Cam; look: View | null = axisView(AXES.top);
+  /** Последнее касание — пальцем: цели крупнее. */
+  touch = false;
   /** Вид, на который «Орто» вернётся с вида сверху (решение 044). */
   orthoBack: View | null = null;
   /** Как стояла камера, когда последний раз выбрали касанием: с этой стороны «Орто» и покажет выбранное. */
   selFrom: Turn | null = null;
   /** Плавный поворот камеры между видами; время — в настройках. */
-  anim: { from: Turn; to: Turn; s0: number; s1: number; p: V3; x0: number; y0: number; x1: number; y1: number; t0: number; ms: number; then: () => void } | null = null;
+  anim: { from: Turn; to: Turn; s0: number; s1: number; p: V3; x0: number; y0: number; x1: number; y1: number; t0: number; ms: number; target: View | null } | null = null;
   turnMs: number = appCfg.viewTurnMs;
   /** Обычный 3D — поворот, к которому чуть подкручивается вид при переходе в 3D. */
   readonly std: Turn = { yaw: deg(appCfg.view3dYawDeg), pitch: deg(appCfg.view3dPitchDeg) };
@@ -130,13 +132,43 @@ export class App {
   }
   exists(k: string): boolean { const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : this.sc.faces.has(id); }
   turn(): Turn { return { yaw: this.cam.yaw, pitch: this.cam.pitch }; }
-  lookName(): string { return this.look ? this.look.name : '3D'; }
+  /** Вид, который показан или в который сейчас поворачиваемся: по нему — меню и кнопки (не мелькает 3D посреди поворота). */
+  shown(): View | null { return this.anim ? this.anim.target : this.look; }
+  lookName(): string { const v = this.shown(); return v ? v.name : '3D'; }
 
   /** Плоский вид: камера плавно поворачивается точно на плоскость, чертёж вписывается. */
   go(v: View | null): void {
     if (!v) return;
     const end: Cam = { ...this.cam, ...v.turn }; this.frameCam(end);
-    this.turnTo(v.turn, end, () => { this.look = v; });
+    this.turnTo(v.turn, end, v);
+  }
+  /**
+   * Прямой вид рисуется в плоскости через выбранное: выбрал верхнюю линию стены — на плане рисуешь на её высоте.
+   * Если выбранное поперёк вида (стена на плане) — через его дальнюю точку (на плане — низ). Ничего не выбрано — через ноль.
+   */
+  onSel(v: View): View {
+    const ids = [...this.parts().nodes]; if (!ids.length) return v;
+    const fr = this.frame(), f = basis(v.turn).f; const qs = ids.map(id => toView(fr, this.sc.p(id)));
+    return { ...v, at: qs.reduce((a, q) => (dot(q, f) > dot(a, f) ? q : a)) };
+  }
+  /** Части выбранного: его узлы (у линии — концы, у грани — углы) и линии (у грани — рёбра). Ноль не в счёт. */
+  parts(): Parts {
+    const nodes = new Set<string>(), lines = new Set<string>();
+    for (const id of this.selIds('n')) if (id !== this.sc.zero?.node) nodes.add(id);
+    for (const id of this.selIds('l')) { const l = this.sc.lines.get(id)!; lines.add(id); nodes.add(l.a); nodes.add(l.b); }
+    for (const id of this.selIds('f')) {
+      const loop = this.sc.faces.get(id)!.loop;
+      loop.forEach((a, i) => { const b = loop[(i + 1) % loop.length]!; nodes.add(a); for (const l of this.sc.lines.values()) if ((l.a === a && l.b === b) || (l.a === b && l.b === a)) lines.add(l.id); });
+    }
+    nodes.delete(this.sc.zero?.node ?? '');
+    return { nodes, lines };
+  }
+  /** Пальцем — цели крупнее: в экранных пунктах, а не в пикселях раскладки (на телефоне раскладка уменьшена). */
+  hitPx(mousePx: number): number { return this.touch ? Math.max(mousePx, appCfg.touchHitPt / this.screenK()) : mousePx; }
+  /** Во сколько раз экран меньше раскладки: на телефоне страница — раскладка планшета, уменьшенная под экран. */
+  screenK(): number {
+    const landscape = innerWidth > innerHeight, sw = landscape ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+    return Math.min(1, sw / document.documentElement.clientWidth);
   }
   /** Прямой вид вдоль оси по имени (сверху, спереди…) — для будущих кнопок видов и для «Стены». */
   show(axis: keyof typeof AXES): void { this.go(axisView(AXES[axis])); }
@@ -149,10 +181,10 @@ export class App {
     const f = this.selIds('f')[0], l = this.selIds('l')[0];
     const picked = f ? faceView(this.sc, fr, f, from) : l ? lineView(this.sc, fr, l, from) : null;
     let next: View | null;
-    if (!prev) next = picked ?? axisView(this.cam);
+    if (!prev) next = picked ?? this.onSel(axisView(this.cam));
     else if (picked && !sameView(picked, prev)) next = picked;
-    else if (!isPlan(prev)) next = axisView(AXES.top);
-    else next = this.orthoBack ?? prev;
+    else if (!isPlan(prev)) next = this.onSel(axisView(AXES.top));
+    else next = this.orthoBack ?? this.onSel(axisView(AXES.front));            // пришёл сразу на план — второй вид спереди
     if (!next) return;
     if (!isPlan(next)) this.orthoBack = next; else if (prev && !isPlan(prev)) this.orthoBack = prev; else if (!prev) this.orthoBack = null;
     this.go(next);
@@ -162,21 +194,21 @@ export class App {
    * середина на экране остаются. Уже в 3D — вписать чертёж.
    */
   go3d(): void {
-    if (!this.look) { const end = { ...this.cam }; this.frameCam(end); this.turnTo(this.cam, end, () => {}); return; }
-    this.turnTo(hint3d(this.cam, this.std, appCfg.view3dHint), null, () => {});
+    if (!this.look) { const end = { ...this.cam }; this.frameCam(end); this.turnTo(this.cam, end, null); return; }
+    this.turnTo(hint3d(this.cam, this.std, appCfg.view3dHint), null, null);
   }
   /**
    * Плавно повернуть камеру к to. end — камера в конце (масштаб и сдвиг), null — масштаб тот же, середина выбранного
-   * (или чертежа) стоит на экране на месте. Пока поворачиваемся — это 3D; then — что включить в конце.
+   * (или чертежа) стоит на экране на месте. Пока поворачиваемся — камера свободная; target — вид в конце (null — 3D).
    */
-  turnTo(to: Turn, end: Cam | null, then: () => void): void {
+  turnTo(to: Turn, end: Cam | null, target: View | null): void {
     this.finishAnim(); this.look = null; this.snap = null;
     const c = this.cam, p = this.pivot(), B0 = this.B();
     const x0 = c.cx + c.s * dot(p, B0.r), y0 = c.cy - c.s * dot(p, B0.u);
     let x1 = x0, y1 = y0, s1 = c.s;
     if (end) { const B1 = basis(end); x1 = end.cx + end.s * dot(p, B1.r); y1 = end.cy - end.s * dot(p, B1.u); s1 = end.s; }
-    const target: Turn = { yaw: c.yaw + angleDiff(c.yaw, to.yaw), pitch: to.pitch };
-    this.anim = { from: { yaw: c.yaw, pitch: c.pitch }, to: target, s0: c.s, s1, p, x0, y0, x1, y1, t0: performance.now(), ms: this.turnMs, then };
+    const toTurn: Turn = { yaw: c.yaw + angleDiff(c.yaw, to.yaw), pitch: to.pitch };
+    this.anim = { from: { yaw: c.yaw, pitch: c.pitch }, to: toTurn, s0: c.s, s1, p, x0, y0, x1, y1, t0: performance.now(), ms: this.turnMs, target };
     if (this.turnMs <= 0) { this.finishAnim(); return; }
     const step = () => { if (!this.anim) return; const k = Math.min(1, (performance.now() - this.anim.t0) / this.anim.ms); this.applyAnim(k); if (k < 1) requestAnimationFrame(step); else this.finishAnim(); };
     requestAnimationFrame(step);
@@ -189,7 +221,7 @@ export class App {
     this.render();
   }
   /** Довести поворот до конца сразу (новое касание, колесо или клавиша во время поворота). */
-  finishAnim(): void { const a = this.anim; if (!a) return; this.applyAnim(1); this.anim = null; a.then(); this.render(); }
+  finishAnim(): void { const a = this.anim; if (!a) return; this.applyAnim(1); this.anim = null; this.look = a.target; this.render(); }
 
   /** Вокруг чего вращать 3D: середина выбранного, иначе середина всего чертежа (по его габариту). */
   pivot(): V3 {
@@ -218,7 +250,7 @@ export class App {
   snapAt(x: number, y: number, exclude?: string): Snap | null {
     const B = this.B(); const prev = this.chain ? (this.chain.node ? toView(this.frame(), this.sc.p(this.chain.node)) : this.chain.q) : undefined;
     const nodes = this.pts().filter(p => p.id !== exclude);
-    return snapPoint(this.cam, B, nodes, x, y, this.workDepth(B), { prev, step: sceneCfg.snapStepMm, nodePx: appCfg.snapNodePx, orthoPx: appCfg.snapOrthoPx, grid: !!this.look });
+    return snapPoint(this.cam, B, nodes, x, y, this.workDepth(B), { prev, step: sceneCfg.snapStepMm, nodePx: this.hitPx(appCfg.snapNodePx), orthoPx: appCfg.snapOrthoPx, grid: !!this.look, prefer: this.parts().nodes });
   }
 
   // ---------- инструмент «Линия» ----------
@@ -378,7 +410,7 @@ export class App {
 
   /** Что под курсором: узел, линия, иначе грань. */
   pickAt(x: number, y: number): { kind: 'node' | 'line' | 'face'; id: string } | null {
-    const B = this.B(); const p = pick(this.cam, B, this.pts(), this.segs(), x, y, appCfg.pickNodePx, appCfg.pickLinePx);
+    const B = this.B(); const p = pick(this.cam, B, this.pts(), this.segs(), x, y, this.hitPx(appCfg.pickNodePx), this.hitPx(appCfg.pickLinePx), this.parts());
     if (p) return p;
     const fr = this.frame();
     const eye = this.look ? this.workDepth(B) : undefined;                                // плоский вид — разрез по рабочей плоскости
@@ -444,8 +476,9 @@ export class App {
     cv.addEventListener('dblclick', () => { if (this.tool && this.chain) this.endChain(); });
     cv.addEventListener('wheel', e => {
       e.preventDefault(); this.finishAnim();
-      if (e.ctrlKey || e.metaKey) zoomAt(this.cam, Math.exp(-e.deltaY * 0.01), e.offsetX, e.offsetY);
-      else { this.cam.cx -= e.deltaX; this.cam.cy -= e.deltaY; }
+      if (e.ctrlKey || e.metaKey) zoomAt(this.cam, Math.exp(-e.deltaY * 0.01), e.offsetX, e.offsetY);          // щипок трекпада, ⌘/Ctrl + колесо
+      else if (wheelZooms(e.deltaMode, navigator.platform)) zoomAt(this.cam, Math.exp(-wheelPx(e.deltaY, e.deltaMode) * 0.0018), e.offsetX, e.offsetY);
+      else { this.cam.cx -= e.deltaX; this.cam.cy -= e.deltaY; }                                               // два пальца трекпада Mac
       this.render();
     }, { passive: false });
     addEventListener('keydown', e => this.key(e));
@@ -496,7 +529,7 @@ export class App {
   }
 
   private down(e: PointerEvent): void {
-    this.canvas.setPointerCapture(e.pointerId); this.finishAnim();
+    this.canvas.setPointerCapture(e.pointerId); this.finishAnim(); this.touch = e.pointerType === 'touch';
     if (this.edit.key || this.calc.on) { this.commitPending(); this.calc.on = false; this.renderMenu(); }
     this.ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
     if (this.ptrs.size === 2) {                                  // два пальца: двигать и приближать сцену
@@ -585,7 +618,9 @@ export class App {
       if (v !== null && v > 0 && d && norm(d) > 1e-6) snap = { q: add(from, scale(unit(d), v)), kind: 'free' };
     }
     const from = this.chain && snap ? this.chainFrom() : null;
-    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD: this.workDepth(B), snap, from, prev: from });
+    const workD = this.workDepth(B);
+    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev: from,
+      start: this.chain && !this.chain.node ? this.chain.q : null, cut: this.look ? workD : undefined, grips: this.parts().nodes, mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.renderTop(); this.renderMenu();
   }
 
@@ -593,18 +628,18 @@ export class App {
     const tb = (label: string, on: boolean, act: string, extra = '') => `<button class="tb${on ? ' on' : ''}" data-act="${act}" ${extra}>${label}</button>`;
     this.top.innerHTML =
       tb('Линия', this.tool === 'line', 'tool', 'data-tool="line"') + tb('Стена', this.tool === 'wall', 'tool', 'data-tool="wall"') + '<span class="sep"></span>' +
-      tb('Орто', !!this.look, 'ortho', 'title="Выбрано — прямо на выбранное, с той стороны, откуда выбрал; иначе — ближайший прямой вид"') + tb('3D', !this.look && !this.anim, 'view3d') +
+      tb('Орто', !!this.shown(), 'ortho', 'title="Выбрано — прямо на выбранное, с той стороны, откуда выбрал; иначе — ближайший прямой вид"') + tb('3D', !this.shown(), 'view3d') +
       '<span class="sep"></span>' + tb('Выгрузить DXF', false, 'dxf');
   }
 
   renderMenu(): void {
     const info: string[] = [];
     if (this.notice) info.push(`<div class="notice">${this.notice}</div>`);
-    else if (this.tool === 'line') info.push(`<div>${!this.look ? 'Узел — линия к нему, грань — выбор' : this.chain ? 'Касание или длина — следующий узел' : 'Касание — первый узел линии'}</div>`);
-    else if (this.tool === 'wall') info.push(`<div>${!isPlan(this.look) ? 'Стена рисуется на плане — вид сверху' : this.chain ? 'Касание или длина — следующий угол' : 'Касание — первый угол стены'}</div>`);
-    else info.push(`<div class="m">${!this.look ? 'Тянуть по пустому месту — повернуть' : 'Касание — выделить, узел можно тянуть'}</div>`);
+    else if (this.tool === 'line') info.push(`<div>${!this.shown() ? 'Узел — линия к нему, грань — выбор' : this.chain ? 'Касание или длина — следующий узел' : 'Касание — первый узел линии'}</div>`);
+    else if (this.tool === 'wall') info.push(`<div>${!isPlan(this.shown()) ? 'Стена рисуется на плане — вид сверху' : this.chain ? 'Касание или длина — следующий угол' : 'Касание — первый угол стены'}</div>`);
+    else info.push(`<div class="m">${!this.shown() ? 'Тянуть по пустому месту — повернуть' : 'Касание — выделить, узел можно тянуть'}</div>`);
     if (this.snap) { const q = this.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
-    info.push(`<div class="m">${this.anim ? '' : this.lookName()}</div>`);
+    info.push(`<div class="m">${this.lookName()}</div>`);
     const fields = this.fields(); const byKey = new Map(fields.map(x => [x.key, x]));
     const fld = (key: string) => this.fieldHtml(byKey.get(key)!);
     const props: string[] = [];

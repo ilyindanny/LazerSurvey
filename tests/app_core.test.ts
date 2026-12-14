@@ -1,7 +1,7 @@
 // Приложение: камера видов, прилипание, выбор под курсором, документ зоны и отмена, удаление узла.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AXES, axisView, basis, faceView, fit, hint3d, lineView, project, turnAlong, unproject, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
+import { AXES, axisView, basis, faceView, fit, hint3d, lineView, project, turnAlong, unproject, wheelPx, wheelZooms, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
 import { History, newScene, newZone, pruneWalls, setWallHeight, wallRegular, zoneFromText, zoneToText, type WallRec } from '../src/app/doc.ts';
 import { fillLoop, loopOf, wallSegment } from '../src/app/tools.ts';
 import { pick, pickFace, snapPoint } from '../src/app/snap.ts';
@@ -190,4 +190,25 @@ test('выбор грани: фигура, нарисованная на сте�
   const near1 = { id: 'near', pts: [[1900, -700, -100], [2100, -700, -100], [2100, -700, 100], [1900, -700, 100]] as V3[] };
   const c2 = cam(FRONT, { s: 0.1 }); const B2 = basis(c2); const p2 = project(c2, B2, [2000, -700, 0]);
   assert.equal(pickFace(c2, B2, [big, near1], p2.x, p2.y), 'near');
+});
+
+test('выбор: части выбранного — первыми; узлы совпали на экране — берётся узел выбранного, линии совпали — его линия', () => {
+  // две линии одна над другой на виде спереди: ближняя (y = 500) и дальняя (y = -500) — на экране совпадают
+  const c = cam(FRONT, { s: 0.2 }); const B = basis(c);
+  const nodes = [{ id: 'a1', q: [0, 500, 0] as V3 }, { id: 'b1', q: [1000, 500, 0] as V3 }, { id: 'a2', q: [0, -500, 0] as V3 }, { id: 'b2', q: [1000, -500, 0] as V3 }];
+  const segs = [{ id: 'near', a: nodes[0]!.q, b: nodes[1]!.q }, { id: 'far', a: nodes[2]!.q, b: nodes[3]!.q }];
+  const mid = project(c, B, [500, 0, 0]), end = project(c, B, [0, 0, 0]);
+  assert.equal(pick(c, B, nodes, segs, mid.x, mid.y)!.id, 'near', 'без выбора — первая попавшаяся');
+  const far = { nodes: new Set(['a2', 'b2']), lines: new Set(['far']) };
+  assert.equal(pick(c, B, nodes, segs, mid.x, mid.y, 10, 6, far)!.id, 'far', 'выбрана дальняя — её линия');
+  assert.equal(pick(c, B, nodes, segs, end.x, end.y, 10, 6, far)!.id, 'a2', 'и её узел — ручка');
+  const s = snapPoint(c, B, nodes, end.x, end.y, 600, { step: 100, nodePx: 12, orthoPx: 8, grid: true, prefer: far.nodes });
+  assert.equal(s!.node, 'a2', 'прилипание — к узлу выбранного, хоть он и дальше от рабочей плоскости');
+});
+
+test('колесо: на Windows и Linux мышью приближает, на Mac и iPad — двигает (там это трекпад); строки Firefox — всегда колесо', () => {
+  assert.ok(wheelZooms(0, 'Win32')); assert.ok(wheelZooms(0, 'Linux x86_64'));
+  assert.ok(!wheelZooms(0, 'MacIntel')); assert.ok(!wheelZooms(0, 'iPad')); assert.ok(wheelZooms(1, 'MacIntel'));
+  assert.equal(wheelPx(3, 1), 99); assert.equal(wheelPx(1000, 0), 300); assert.equal(wheelPx(-100, 0), -100);
+  const c = cam(TOP, { s: 0.2 }); zoomAt(c, Math.exp(-wheelPx(-100, 0) * 0.0018), 300, 300); assert.ok(c.s > 0.2 && c.s < 0.25, 'щелчок колеса — около 1,2 раза');
 });

@@ -18,6 +18,14 @@ export interface DrawState {
   /** Начатая линия: откуда тянется резинка. */
   from: V3 | null;
   prev: V3 | null;
+  /** Начало цепочки: видно сразу после первого касания (на касании резинки нет). */
+  start: V3 | null;
+  /** Плоский вид — разрез по рабочей плоскости (глубина): что между тобой и ней — без заливки и бледнее. 3D — нет. */
+  cut?: number;
+  /** Узлы выбранного — ручки: видны и берутся первыми. */
+  grips: Set<string>;
+  /** Во сколько раз крупнее рисовать ручки и начало цепочки (пальцем на уменьшенной раскладке телефона — крупнее). */
+  mark: number;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
@@ -27,27 +35,45 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   const P = (v: V3) => project(cam, B, v);
   if (st.ortho) grid(ctx, st); else floor3d(ctx, st, [...q.values()]);
 
-  // грани: от дальних к ближним
+  // разрез: что целиком между тобой и рабочей плоскостью — перед разрезом
+  const front = (ds: number[]) => st.cut !== undefined && ds.every(d => d < st.cut! - 1);
+  // грани: от дальних к ближним; перед разрезом — без заливки (не закрывают то, на что смотришь)
   const faces = [...sc.faces.values()].map(f => ({ f, pts: f.loop.map(id => P(q.get(id)!)) }))
     .map(x => ({ ...x, d: x.pts.reduce((s, p) => s + p.d, 0) / x.pts.length })).sort((a, b) => b.d - a.d);
   for (const { f, pts } of faces) {
+    const sel = st.sel.has(`f:${f.id}`), cut = front(pts.map(p => p.d)); if (cut && !sel) continue;
     ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath();
-    ctx.fillStyle = st.sel.has(`f:${f.id}`) ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
-    if (st.sel.has(`f:${f.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
+    if (!cut) { ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill(); }
+    if (sel) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
   }
-  // линии: сначала подсветка выделенных, потом сами
+  // линии: сначала подсветка выделенных, потом сами; перед разрезом — бледнее (выбрать их можно)
   for (const l of sc.lines.values()) {
     if (!st.sel.has(`l:${l.id}`)) continue; const a = P(q.get(l.a)!), b = P(q.get(l.b)!);
     ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
   ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
-  for (const l of sc.lines.values()) { const a = P(q.get(l.a)!), b = P(q.get(l.b)!); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
-  // узлы
+  for (const l of sc.lines.values()) {
+    const a = P(q.get(l.a)!), b = P(q.get(l.b)!); ctx.globalAlpha = front([a.d, b.d]) ? 0.3 : 1;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  // узлы; узлы выбранного — ручки
   const zero = sc.zero?.node;
   for (const n of sc.nodes.values()) {
     if (n.id === zero) continue; const p = P(q.get(n.id)!);
-    if (st.sel.has(`n:${n.id}`)) { ctx.fillStyle = c.selectHalo!; ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.fill(); }
+    if (st.grips.has(n.id)) continue;
+    ctx.globalAlpha = front([p.d]) ? 0.3 : 1;
     ctx.fillStyle = c.archLine!; ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const g = 4.5 * st.mark;
+  for (const id of st.grips) {
+    const v = q.get(id); if (!v || id === zero) continue; const p = P(v);
+    ctx.fillStyle = c.selectHalo!; ctx.fillRect(p.x - g - 2, p.y - g - 2, 2 * g + 4, 2 * g + 4);
+    ctx.fillStyle = c.canvasBg!; ctx.fillRect(p.x - g, p.y - g, 2 * g, 2 * g);
+    ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5; ctx.strokeRect(p.x - g, p.y - g, 2 * g, 2 * g);
+  }
+  if (st.start) {                                                    // начало цепочки
+    const p = P(st.start); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * st.mark, 0, Math.PI * 2); ctx.stroke();
   }
   // крестик нуля — неподвижный
   const z = P([0, 0, 0]); ctx.strokeStyle = c.textMuted!; ctx.lineWidth = 1.2;

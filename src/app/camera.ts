@@ -95,6 +95,14 @@ export function hint3d(from: Turn, std: Turn, k: number): Turn {
   return { yaw: from.yaw + k * std.yaw, pitch: from.pitch + k * (std.pitch - from.pitch) };
 }
 
+/**
+ * Колесо без клавиш: приближает (мышь — Windows, Linux; строки вместо пикселей — колесо в Firefox) или двигает сцену
+ * (Mac и iPad: там это два пальца по трекпаду). Отличить мышь от трекпада браузер не даёт, поэтому — по системе.
+ */
+export const wheelZooms = (deltaMode: number, platform: string): boolean => deltaMode !== 0 || !/Mac|iPhone|iPad|iPod/.test(platform);
+/** Прокрутка колеса в пикселях (строки и страницы — в пиксели), не больше 300 за раз. */
+export const wheelPx = (dy: number, mode: number): number => Math.max(-300, Math.min(300, mode === 1 ? dy * 33 : mode === 2 ? dy * 800 : dy));
+
 /** Угол поворота кратчайшим путём (для плавного перехода). */
 export const angleDiff = (a: number, b: number): number => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
 
