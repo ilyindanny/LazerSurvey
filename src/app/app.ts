@@ -122,7 +122,7 @@ export class App {
   frameCam(cam: Cam): void {
     const f = this.frame();
     const qs = [...this.sc.nodes.values()].filter(n => n.id !== this.sc.zero?.node || this.sc.lines.size === 0).map(n => toView(f, n.p));
-    qs.push([0, 0, 0]); const a = this.area(); fit(cam, basis(cam), qs, a.x, a.y, a.w, a.h);
+    qs.push([0, 0, 0]); const a = this.area(); fit(cam, basis(cam), qs, a.x, a.y, a.w, a.h, appCfg.emptyViewMm);
   }
   exists(k: string): boolean { const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : this.sc.faces.has(id); }
   lookName(): string { return this.look ? LOOK_NAME[this.look.kind] : '3D'; }
@@ -382,16 +382,18 @@ export class App {
     return [...this.sc.faces.values()].some(f => [...f.loop].sort().join('|') === key) ? null : loop;
   }
 
+  /** Есть что удалить: что-то выбрано, кроме нуля (ноль не удаляется). */
+  deletable(): boolean { return [...this.sel].some(k => this.exists(k) && k !== `n:${this.sc.zero?.node}`); }
+
   deleteSelected(): void {
     if (!this.sel.size) return;
     const reasons: string[] = [];
     this.change(() => {
-      const touched = new Set<string>();
       for (const k of this.sel) if (k.startsWith('f:')) deleteFace(this.sc, k.slice(2));       // грань уходит, линии остаются
-      for (const k of this.sel) if (k.startsWith('l:')) { const l = this.sc.lines.get(k.slice(2)); if (l) { touched.add(l.a); touched.add(l.b); deleteLine(this.sc, l.id); } }
+      for (const k of this.sel) if (k.startsWith('l:') && this.sc.lines.has(k.slice(2))) deleteLine(this.sc, k.slice(2));
       for (const k of this.sel) if (k.startsWith('n:') && this.sc.nodes.has(k.slice(2))) { const r = deleteNode(this.sc, k.slice(2)); if (!r.ok && r.reason) reasons.push(r.reason); }
-      // узел без линий после удаления линии — ничего не значит, его не остаётся
-      for (const id of touched) if (this.sc.nodes.has(id) && this.orphan(id)) deleteNode(this.sc, id);
+      // узел без линий, граней и замеров ничего не значит — после удаления таких не остаётся
+      for (const id of [...this.sc.nodes.keys()]) if (this.orphan(id)) deleteNode(this.sc, id);
     });
     this.sel.clear();
     if (reasons.length) this.note(reasons.includes('узел нуля') ? 'Ноль не удаляется — это неподвижный крестик' : `Не удалено: ${reasons.join(', ')}`);
@@ -510,7 +512,7 @@ export class App {
     if (g?.kind === 'orbit') {
       // модель идёт за пальцем; середина выбранного (или всего чертежа) стоит на экране на месте
       const c = this.cam, P = g.pivot!, B0 = this.B(); const sx = c.cx + c.s * dot(P, B0.r), sy = c.cy - c.s * dot(P, B0.u);
-      c.yaw += (x - g.x) * 0.008; c.pitch = Math.max(-0.2, Math.min(Math.PI / 2, c.pitch + (y - g.y) * 0.008));
+      c.yaw += (x - g.x) * 0.008; c.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, c.pitch + (y - g.y) * 0.008));   // от прямо снизу до прямо сверху
       const B1 = this.B(); c.cx = sx - c.s * dot(P, B1.r); c.cy = sy + c.s * dot(P, B1.u);
       g.x = x; g.y = y; this.render(); return;
     }
@@ -544,7 +546,7 @@ export class App {
     }
     if (this.tool === 'line') { this.lineClick(e.offsetX, e.offsetY); return; }
     if (this.tool === 'wall') { this.wallClick(e.offsetX, e.offsetY); return; }
-    if (!e.shiftKey) this.sel.clear();
+    if (!e.shiftKey && !e.metaKey) this.sel.clear();                // Shift или ⌘ — добавить к выбору или убрать из него
     if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (this.sel.has(k)) this.sel.delete(k); else this.sel.add(k); }
 
     this.notice = ''; this.render();
@@ -607,7 +609,7 @@ export class App {
       `<div id="info">${info.join('')}</div>` +
       (this.tool ? `<button class="finish" data-act="finish">Закончить — ${TOOL_NAME[this.tool]}</button>` : '') +
       `<div id="props">${props.join('')}</div>` + this.calcHtml() +
-      `<div id="bottom"><button data-act="delete" ${this.sel.size ? '' : 'disabled'}>Удалить</button>` +
+      `<div id="bottom"><button data-act="delete" ${this.deletable() ? '' : 'disabled'}>Удалить</button>` +
       `<button data-act="undo" ${this.hist.canUndo ? '' : 'disabled'}>Отменить</button><button data-act="redo" ${this.hist.canRedo ? '' : 'disabled'}>Вернуть</button></div>`;
   }
 

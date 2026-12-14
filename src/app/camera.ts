@@ -93,11 +93,11 @@ export function zoomAt(cam: Cam, k: number, x: number, y: number): void {
   cam.cx = x - (x - cam.cx) * kk; cam.cy = y - (y - cam.cy) * kk; cam.s = s;
 }
 
-/** Кадрировать: всё видно в прямоугольнике [x0, x0 + w] × [y0, y0 + h] с полями. Пусто — ноль в центре, 1 мм = 0,12 пикселя. */
-export function fit(cam: Cam, B: Basis, qs: V3[], x0: number, y0: number, w: number, h: number): void {
+/** Кадрировать: всё видно в прямоугольнике [x0, x0 + w] × [y0, y0 + h] с полями. Пусто — ноль в центре, по ширине emptyMm. */
+export function fit(cam: Cam, B: Basis, qs: V3[], x0: number, y0: number, w: number, h: number, emptyMm = 6500): void {
   const a = qs.map(q => dot(q, B.r)), b = qs.map(q => dot(q, B.u));
   const amin = Math.min(0, ...a), amax = Math.max(0, ...a), bmin = Math.min(0, ...b), bmax = Math.max(0, ...b);
-  if (amax - amin < 1 && bmax - bmin < 1) { cam.s = 0.12; cam.cx = x0 + w / 2 - 0.12 * amin; cam.cy = y0 + h / 2 + 0.12 * bmin; return; }
+  if (amax - amin < 1 && bmax - bmin < 1) { const s0 = w / emptyMm; cam.s = s0; cam.cx = x0 + w / 2 - s0 * amin; cam.cy = y0 + h / 2 + s0 * bmin; return; }
   const s = Math.min(5, Math.max(0.005, Math.min((w * 0.8) / Math.max(amax - amin, 500), (h * 0.8) / Math.max(bmax - bmin, 500))));
   cam.s = s; cam.cx = x0 + w / 2 - s * (amin + amax) / 2; cam.cy = y0 + h / 2 + s * (bmin + bmax) / 2;
 }
