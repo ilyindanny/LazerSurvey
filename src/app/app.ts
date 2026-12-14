@@ -6,12 +6,13 @@ import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode } from '../engine/edit.ts';
 import type { Scene } from '../engine/scene.ts';
-import { dot, sub, type V3 } from '../engine/vec.ts';
+import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
-import { basis, fit, zoomAt, type Basis, type Cam, type ViewKind } from './camera.ts';
+import { basis, fit, project, zoomAt, type Basis, type Cam, type ViewKind } from './camera.ts';
 import { History, newZone, setWallHeight, wallRegular, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
+import { Calc, FieldEdit, fmtNum } from './field.ts';
 import { draw, type Colors } from './render.ts';
 import { pick, pickFace, snapPoint, type Pt, type Seg, type Snap } from './snap.ts';
 import { fillLoop, loopOf, wallSegment } from './tools.ts';
@@ -20,6 +21,14 @@ type Tool = 'line' | 'wall' | null;
 const TOOL_NAME = { line: 'Линия', wall: 'Стена' };
 const VIEW_NAME: Record<ViewKind, string> = { top: 'Сверху', front: 'Спереди', line: 'По линии', '3d': '3D' };
 const deg = (d: number) => (d * Math.PI) / 180;
+const WALL_H_KEY = 'laser-survey-app.wallHeight';
+/** Поле ввода в меню: подпись, записанное число, что сделать с новым (вернуть текст — ошибка, поле не записано). */
+interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void }
+/** Последняя высота стены — с прошлого раза (настройка этого браузера, не чертежа). */
+function storedWallH(): number {
+  try { const v = Number(localStorage.getItem(WALL_H_KEY)); if (v > 0) return v; } catch { /* нет хранилища — по умолчанию */ }
+  return appCfg.wallHeightMm;
+}
 const mm = (v: number) => String(Math.round(v));
 
 export class App {
@@ -28,8 +37,14 @@ export class App {
   lib: Library; zoneId: string;
   z: Zone; hist = new History();
   get sc(): Scene { return this.z.sc; }
-  /** Высота новой стены. */
-  wallH: number = appCfg.wallHeightsMm[0]!;
+  /** Высота новой стены: одно поле, запоминается с прошлого раза. */
+  wallH: number = storedWallH();
+  /** Поле в фокусе и его правка; табло калькулятора и история записей. */
+  edit = new FieldEdit(); calc = new Calc();
+  /** Куда смотрит резинка цепочки: последняя точка под курсором (остаётся, когда курсор ушёл в меню). */
+  aim: V3 | null = null;
+  /** У выбранной линии длина меняется с конца, ближнего к касанию. */
+  lineEnd = new Map<string, string>();
   cams: Record<ViewKind, Cam>; view: ViewKind = 'top';
   tool: Tool = null;
   /** Начатая цепочка (линии или змейка стены): последний узел (или точка, где он встанет), первый узел, линии цепочки, запись стены. */
@@ -41,7 +56,7 @@ export class App {
   w = 0; h = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private ptrs = new Map<number, { x: number; y: number }>();
-  private gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch'; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number } } | null = null;
+  private gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch'; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3 } | null = null;
 
   constructor(root: HTMLElement, lib: Library, zoneId: string, z: Zone) {
     this.root = root; this.lib = lib; this.zoneId = zoneId; this.z = z;
@@ -82,7 +97,7 @@ export class App {
   undo(): void { const t = this.hist.undo(zoneToText(this.z)); if (t) this.restore(t); }
   redo(): void { const t = this.hist.redo(zoneToText(this.z)); if (t) this.restore(t); }
   private restore(t: string): void {
-    this.z = zoneFromText(t)!; this.chain = null;
+    this.z = zoneFromText(t)!; this.chain = null; this.edit.close();
     for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
     this.save(); this.render();
   }
@@ -109,15 +124,34 @@ export class App {
   exists(k: string): boolean { const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : this.sc.faces.has(id); }
   /** Вид «по выбранному» сейчас на что-то опирается: на грань или на линию. */
   private lineViewOk(): boolean { const c = this.cams.line; return !!((c.face && this.sc.faces.has(c.face)) || (c.line && this.sc.lines.has(c.line))); }
+  /** Перейти к виду и вписать в него чертёж. */
   setView(k: ViewKind): void {
-    if (k === 'line') {
-      const f = [...this.sel].find(s => s.startsWith('f:')), l = [...this.sel].find(s => s.startsWith('l:'));
-      if (!f && !l && !(this.view === 'line' && this.lineViewOk())) { this.note('Выберите грань или линию — вид встанет по ней'); return; }
-      if (f) { this.cams.line.face = f.slice(2); this.cams.line.line = undefined; } else if (l) { this.cams.line.line = l.slice(2); this.cams.line.face = undefined; }
+    if (k === 'line' && !this.lineViewOk()) return;
+    this.frameView(k); this.view = k; this.snap = null; this.render();
+  }
+  /**
+   * «Орто»: выбрана грань или линия — смотрим прямо на неё; ничего не выбрано — сверху, следующее нажатие — спереди,
+   * и так по кругу. Каждое нажатие вписывает чертёж.
+   */
+  ortho(): void {
+    const f = [...this.sel].find(s => s.startsWith('f:')), l = [...this.sel].find(s => s.startsWith('l:'));
+    if (f) { this.cams.line.face = f.slice(2); this.cams.line.line = undefined; this.setView('line'); return; }
+    if (l) { this.cams.line.line = l.slice(2); this.cams.line.face = undefined; this.setView('line'); return; }
+    this.setView(this.view === 'top' ? 'front' : 'top');
+  }
+  /** Вокруг чего вращать 3D: середина выбранного, иначе середина всего чертежа (по его габариту). */
+  pivot(): V3 {
+    const ids = new Set<string>();
+    for (const k of this.sel) {
+      const id = k.slice(2);
+      if (k[0] === 'n' && this.sc.nodes.has(id)) ids.add(id);
+      else if (k[0] === 'l' && this.sc.lines.has(id)) { const ln = this.sc.lines.get(id)!; ids.add(ln.a); ids.add(ln.b); }
+      else if (k[0] === 'f' && this.sc.faces.has(id)) for (const n of this.sc.faces.get(id)!.loop) ids.add(n);
     }
-    // повторное нажатие на свой вид — кадрировать
-    if (this.view === k || k === 'line') this.frameView(k);
-    this.view = k; this.snap = null; this.render();
+    if (!ids.size) for (const id of this.sc.nodes.keys()) ids.add(id);
+    const fr = this.frame(); const qs = [...ids].map(id => toView(fr, this.sc.p(id)));
+    if (!qs.length) return [0, 0, 0];
+    return [0, 1, 2].map(a => (Math.min(...qs.map(q => q[a]!)) + Math.max(...qs.map(q => q[a]!))) / 2) as V3;
   }
 
   /** Глубина рабочей плоскости вдоль f: от последнего узла цепочки, иначе — плоскость нуля (у вида по линии — плоскость линии). */
@@ -140,14 +174,22 @@ export class App {
 
   // ---------- инструмент «Линия» ----------
 
-  setTool(t: Tool): void { this.tool = this.tool === t ? null : t; this.chain = null; this.snap = null; this.notice = ''; this.render(); }
-  endChain(): void { this.chain = null; this.render(); }
+  setTool(t: Tool): void {
+    this.tool = this.tool === t ? null : t; this.chain = null; this.snap = null; this.aim = null; this.notice = ''; this.edit.close();
+    if (this.tool === 'wall' && this.view !== 'top') { this.setView('top'); return; }      // стена рисуется на плане
+    this.render();
+  }
+  endChain(): void { this.chain = null; this.aim = null; if (this.edit.key === 'len') this.edit.close(); this.render(); }
 
   lineClick(x: number, y: number): void {
     const s = this.snapAt(x, y);
     if (!s) { this.note('В 3D линия ставится только между узлами'); return; }
+    this.lineAt(s);
+  }
+  /** Следующий узел цепочки линий — там, куда показали курсором или куда легла набранная длина. */
+  lineAt(s: Snap): void {
     const f = this.frame();
-    if (!this.chain) { this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.render(); return; }
+    if (!this.chain) { this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.aim = null; this.render(); return; }
     if (s.node && s.node === this.chain.node) { this.endChain(); return; }
     const ch = this.chain; let b = ''; let lid = '';
     this.change(() => {
@@ -170,9 +212,11 @@ export class App {
   /** Стена — змейка на плане: каждый отрезок поднимается на высоту стены и сразу затягивается гранью. */
   wallClick(x: number, y: number): void {
     if (this.view !== 'top') { this.note('Стена рисуется змейкой на плане — вид «Сверху»'); return; }
-    const s = this.snapAt(x, y); if (!s) return;
+    const s = this.snapAt(x, y); if (s) this.wallAt(s);
+  }
+  wallAt(s: Snap): void {
     const f = this.frame();
-    if (!this.chain) { this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.render(); return; }
+    if (!this.chain) { this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.aim = null; this.render(); return; }
     if (s.node && s.node === this.chain.node) { this.endChain(); return; }
     const ch = this.chain; let b = ''; let closed = false; let made = false; let early = false;
     this.change(() => {
@@ -188,6 +232,115 @@ export class App {
     if (!made) { if (early) this.note('Замкнуть можно, когда углов хотя бы три'); return; }
     this.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [], wall: ch.wall };
     this.render();
+  }
+
+  // ---------- числа ----------
+
+  /** Поля меню сейчас: длина следующего отрезка, высота стены, координаты узла, длина линии, высота змейки. */
+  fields(): Field[] {
+    const out: Field[] = []; const fr = this.frame();
+    if (this.chain && this.view !== '3d') out.push({ key: 'len', label: 'Длина', value: null, set: v => this.placeByLength(v) });
+    if (this.tool === 'wall') out.push({ key: 'wallh', label: 'Высота стены', value: this.wallH, set: v => this.setWallH(v) });
+    const nodes = this.selIds('n'), lines = this.selIds('l'), faces = this.selIds('f');
+    if (nodes.length === 1 && !lines.length && !faces.length && nodes[0] !== this.sc.zero?.node) {
+      const id = nodes[0]!; const q = toView(fr, this.sc.p(id));
+      const ax = (a: 0 | 1 | 2, label: string, sign: number): Field => ({ key: `n${a}:${id}`, label, value: sign * q[a]!, set: v => this.moveNodeAxis(id, a, sign * v) });
+      out.push(ax(0, 'вдоль', 1), ax(1, 'вглубь', -1), ax(2, 'высота', 1));
+    }
+    if (lines.length === 1 && !nodes.length && !faces.length) {
+      const l = this.sc.lines.get(lines[0]!)!;
+      out.push({ key: `len:${l.id}`, label: 'длина', value: norm(sub(this.sc.p(l.b), this.sc.p(l.a))), set: v => this.setLineLength(l.id, v) });
+    }
+    if (faces.length === 1 && !nodes.length && !lines.length) {
+      const w = this.wallOfFace(faces[0]!);
+      if (w) out.push({ key: `wall:${w.id}`, label: 'высота', value: w.height, set: v => this.setWallOfFaceH(w, v) });
+    }
+    return out;
+  }
+  selIds(kind: 'n' | 'l' | 'f'): string[] {
+    return [...this.sel].filter(k => k[0] === kind).map(k => k.slice(2)).filter(id => (kind === 'n' ? this.sc.nodes : kind === 'l' ? this.sc.lines : this.sc.faces).has(id));
+  }
+  /** Набранная длина: следующий узел цепочки на этом расстоянии в сторону курсора (как в AutoCAD). */
+  placeByLength(v: number): string | void {
+    if (!this.chain) return;
+    if (v <= 0) return 'Длина больше нуля';
+    const from = this.chainFrom(); const aim = this.snap?.q ?? this.aim;
+    const d = aim ? sub(aim, from) : null;
+    if (!d || norm(d) < 1e-6) return 'Покажите курсором, куда идёт отрезок';
+    const s: Snap = { q: add(from, scale(unit(d), v)), kind: 'free' };
+    if (this.tool === 'wall') this.wallAt(s); else this.lineAt(s);
+  }
+  chainFrom(): V3 { const ch = this.chain!; return ch.node ? toView(this.frame(), this.sc.p(ch.node)) : ch.q; }
+  /** Высота стены: запоминается; у начатой змейки меняется сразу вся она. */
+  setWallH(v: number): string | void {
+    if (v <= 0) return 'Высота больше нуля';
+    this.wallH = v; try { localStorage.setItem(WALL_H_KEY, String(v)); } catch { /* не запомнится — не беда */ }
+    const w = this.z.walls.find(x => x.id === this.chain?.wall);
+    if (w && w.height !== v) this.change(() => setWallHeight(this.sc, w, v)); else this.render();
+  }
+  setWallOfFaceH(w: WallRec, v: number): string | void {
+    if (v <= 0) return 'Высота больше нуля';
+    if (w.height !== v) this.change(() => setWallHeight(this.sc, w, v));
+  }
+  moveNodeAxis(id: string, a: 0 | 1 | 2, v: number): void {
+    const fr = this.frame(); const q = toView(fr, this.sc.p(id)); q[a] = v;
+    this.change(() => this.sc.moveNode(id, fromView(fr, q)));
+  }
+  /** Длина линии: тянется конец, ближний к касанию, по самой линии; ноль не двигается — тогда другой конец. */
+  setLineLength(id: string, v: number): string | void {
+    if (v <= 0) return 'Длина больше нуля';
+    const l = this.sc.lines.get(id)!; let move = this.lineEnd.get(id) ?? l.b;
+    if (move === this.sc.zero?.node) move = move === l.a ? l.b : l.a;
+    const fixed = move === l.a ? l.b : l.a; const d = sub(this.sc.p(move), this.sc.p(fixed));
+    this.change(() => this.sc.moveNode(move, add(this.sc.p(fixed), scale(unit(d), v))));
+  }
+
+  field(key: string | null): Field | undefined { return key ? this.fields().find(f => f.key === key) : undefined; }
+  /** Курсор в поле: правка прежнего поля записывается (уход с поля записывает, решение 027). */
+  focusField(key: string): void {
+    if (this.edit.key === key) return;
+    this.commitPending(); this.calc.on = false;
+    const f = this.field(key); if (!f) return;
+    this.edit.open(key, f.value === null ? '' : fmtNum(f.value)); this.render();
+  }
+  commitPending(): void { if (this.edit.key) { if (this.edit.key !== 'len') this.applyEdit(); this.edit.close(); } }
+  /** Записать правку поля. Пустое поле этих чисел не стирает — возвращается записанное. */
+  applyEdit(): boolean {
+    const f = this.field(this.edit.key);
+    if (!f) { this.edit.close(); return false; }
+    if (!this.edit.dirty) return true;
+    if (this.edit.input === '') { this.edit.revert(); return true; }
+    const v = this.edit.value();
+    if (v === null) { this.note('Не получилось посчитать — проверьте запись'); return false; }
+    const err = f.set(v);
+    if (err) { this.note(err); return false; }                   // набор остаётся: поправить или показать курсором и снова Enter
+    this.calc.log(`${f.label[0]!.toUpperCase()}${f.label.slice(1)} = ${fmtNum(v)}`);
+    this.notice = '';
+    return true;
+  }
+  /** Enter: записать и перейти к следующему полю; длина отрезка — записать и ждать следующую. */
+  enter(): void {
+    if (this.calc.on) { this.calc.equals(); this.renderMenu(); return; }
+    const key = this.edit.key; if (!key) return;
+    const keys = this.fields().map(f => f.key); const i = keys.indexOf(key);
+    if (!this.applyEdit()) { this.render(); return; }
+    this.edit.close();
+    const now = this.fields(); const next = key === 'len' ? undefined : now.find(f => f.key === keys[i + 1]) ?? now.find(f => f.key === key);
+    if (next) this.edit.open(next.key, next.value === null ? '' : fmtNum(next.value));
+    this.render();
+  }
+  /** Tab и стрелки — по полям меню; уход записывает правку. */
+  stepField(dir: 1 | -1): void {
+    const keys = this.fields().map(f => f.key); if (!keys.length) return;
+    const i = this.edit.key ? keys.indexOf(this.edit.key) : -1;
+    const j = Math.max(0, Math.min(keys.length - 1, i + dir)); if (keys[j] !== this.edit.key) this.focusField(keys[j]!);
+  }
+  /** Кнопка калькулятора или клавиша: в табло, в поле в фокусе, иначе — в первое поле меню. */
+  pressKey(k: string): void {
+    if (k === 'enter') { this.enter(); return; }
+    if (this.calc.on) { this.calc.press(k); this.renderMenu(); return; }
+    if (!this.edit.key) { const f = this.fields()[0]; if (!f) return; this.focusField(f.key); }
+    this.edit.press(k); this.render();
   }
 
   // ---------- выделение и удаление ----------
@@ -271,13 +424,15 @@ export class App {
     if (!b) return; const a = b.dataset.act;
     if (a === 'tool') this.setTool(b.dataset.tool as Tool);
     else if (a === 'view') this.setView(b.dataset.view as ViewKind);
+    else if (a === 'ortho') this.ortho();
+    else if (a === 'focus') this.focusField(b.dataset.key!);
+    else if (a === 'key') this.pressKey(b.dataset.key!);
+    else if (a === 'calc') { this.commitPending(); this.calc.on = !this.calc.on; this.render(); }
     else if (a === 'finish') this.setTool(null);
     else if (a === 'delete') this.deleteSelected();
     else if (a === 'undo') this.undo();
     else if (a === 'redo') this.redo();
     else if (a === 'dxf') this.dxf();
-    else if (a === 'wallh') { this.wallH = Number(b.dataset.h); this.renderMenu(); }
-    else if (a === 'setwallh') { const w = this.z.walls.find(x => x.id === b.dataset.wall); const h = Number(b.dataset.h); if (w && w.height !== h) this.change(() => setWallHeight(this.sc, w, h)); }
     else if (a === 'fill') { const loop = this.selLoop(); if (loop) { let fid: string | null = null; this.change(() => { fid = fillLoop(this.sc, loop); return !!fid; }); if (fid) { this.sel = new Set([`f:${fid}`]); this.render(); } } }
   }
 
@@ -285,15 +440,29 @@ export class App {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); return; }
+    if (mod || e.altKey) return;
     if (e.key === 'Escape') {
-      if (this.chain) this.endChain(); else if (this.sel.size) { this.sel.clear(); this.render(); } else if (this.tool) this.setTool(null);
+      // табло: стереть набор, потом выйти; поле: первый Esc отменяет правку, второй выходит из поля (решение 029)
+      if (this.calc.on) { if (this.calc.input) this.calc.input = ''; else this.calc.on = false; this.render(); }
+      else if (this.edit.key) { if (this.edit.dirty) this.edit.revert(); else this.edit.close(); this.render(); }
+      else if (this.chain) this.endChain(); else if (this.sel.size) { this.sel.clear(); this.render(); } else if (this.tool) this.setTool(null);
       return;
     }
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); this.deleteSelected(); }
+    if (e.key === 'Delete' || e.key === 'Backspace') {          // в поле — правка поля; вне поля — удалить выделенное
+      e.preventDefault();
+      if (this.calc.on || this.edit.key) this.pressKey('back'); else this.deleteSelected();
+      return;
+    }
+    if (e.key === 'Tab' || ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && this.edit.key)) {
+      e.preventDefault(); this.stepField(e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1); return;
+    }
+    const k = /^[0-9]$/.test(e.key) ? e.key : ({ '.': '.', ',': '.', '+': '+', '-': '−', '*': '×', '/': '÷', Enter: 'enter' } as Record<string, string>)[e.key];
+    if (k) { e.preventDefault(); this.pressKey(k); }
   }
 
   private down(e: PointerEvent): void {
     this.canvas.setPointerCapture(e.pointerId);
+    if (this.edit.key || this.calc.on) { this.commitPending(); this.calc.on = false; this.renderMenu(); }
     this.ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
     if (this.ptrs.size === 2) {                                  // два пальца: двигать и приближать сцену
       const [a, b] = [...this.ptrs.values()] as [{ x: number; y: number }, { x: number; y: number }];
@@ -318,9 +487,12 @@ export class App {
     }
     if (g && !g.moved && Math.hypot(x - g.x, y - g.y) > 4) g.moved = true;
     if (g?.kind === 'pan') { this.cam.cx += x - g.x; this.cam.cy += y - g.y; g.x = x; g.y = y; this.render(); return; }
-    if (g?.kind === 'press' && g.moved && this.view === '3d') { g.kind = 'orbit'; this.snap = null; }   // в 3D тянуть по пустому — повернуть
+    if (g?.kind === 'press' && g.moved && this.view === '3d') { g.kind = 'orbit'; g.pivot = this.pivot(); this.snap = null; }   // в 3D тянуть по пустому — повернуть
     if (g?.kind === 'orbit') {
-      this.cam.yaw -= (x - g.x) * 0.008; this.cam.pitch = Math.max(-0.2, Math.min(Math.PI / 2, this.cam.pitch + (y - g.y) * 0.008));
+      // модель идёт за пальцем; середина выбранного (или всего чертежа) стоит на экране на месте
+      const c = this.cam, P = g.pivot!, B0 = this.B(); const sx = c.cx + c.s * dot(P, B0.r), sy = c.cy - c.s * dot(P, B0.u);
+      c.yaw += (x - g.x) * 0.008; c.pitch = Math.max(-0.2, Math.min(Math.PI / 2, c.pitch + (y - g.y) * 0.008));
+      const B1 = this.B(); c.cx = sx - c.s * dot(P, B1.r); c.cy = sy + c.s * dot(P, B1.u);
       g.x = x; g.y = y; this.render(); return;
     }
     if (g?.kind === 'node' && g.moved) {
@@ -330,7 +502,7 @@ export class App {
       const s = snapPoint(this.cam, B, [], x, y, d, { step: sceneCfg.snapStepMm, nodePx: 0, orthoPx: 0, grid: true })!;
       this.sc.moveNode(id, fromView(f, s.q)); this.snap = s; this.render(); return;
     }
-    if (this.tool && (!g || g.kind === 'press')) { this.snap = this.tool === 'wall' && this.view !== 'top' ? null : this.snapAt(x, y); this.render(); }
+    if (this.tool && (!g || g.kind === 'press')) { this.snap = this.tool === 'wall' && this.view !== 'top' ? null : this.snapAt(x, y); if (this.snap && this.chain) this.aim = this.snap.q; this.render(); }
   }
 
   private up(e: PointerEvent): void {
@@ -351,6 +523,11 @@ export class App {
     const hit = this.pickAt(e.offsetX, e.offsetY);
     if (!e.shiftKey) this.sel.clear();
     if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (this.sel.has(k)) this.sel.delete(k); else this.sel.add(k); }
+    if (hit?.kind === 'line') {                                   // длина этой линии будет меняться с ближнего конца
+      const l = this.sc.lines.get(hit.id)!; const fr = this.frame(), B = this.B();
+      const d = (id: string) => { const p = project(this.cam, B, toView(fr, this.sc.p(id))); return Math.hypot(p.x - e.offsetX, p.y - e.offsetY); };
+      this.lineEnd.set(l.id, d(l.a) < d(l.b) ? l.a : l.b);
+    }
     this.notice = ''; this.render();
   }
 
@@ -365,20 +542,23 @@ export class App {
 
   render(): void {
     if (this.view === 'line' && !this.lineViewOk()) this.view = 'front';
+    if (this.edit.key && !this.field(this.edit.key)) this.edit.close();         // выбор сменился — поля больше нет
     const B = this.B(); const f = this.frame();
-    const from = this.chain && this.snap ? (this.chain.node ? toView(f, this.sc.p(this.chain.node)) : this.chain.q) : null;
-    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, sel: this.sel, workD: this.workDepth(B), snap: this.snap, from, prev: from });
+    let snap = this.snap;
+    if (this.chain && this.edit.key === 'len') {                                // набранная длина видна резинкой сразу
+      const v = this.edit.value(); const from = this.chainFrom(); const aim = this.snap?.q ?? this.aim; const d = aim ? sub(aim, from) : null;
+      if (v !== null && v > 0 && d && norm(d) > 1e-6) snap = { q: add(from, scale(unit(d), v)), kind: 'free' };
+    }
+    const from = this.chain && snap ? this.chainFrom() : null;
+    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, sel: this.sel, workD: this.workDepth(B), snap, from, prev: from });
     this.renderTop(); this.renderMenu();
   }
 
   renderTop(): void {
-    const tb = (label: string, on: boolean, act: string, extra = '', dim = false) => `<button class="tb${on ? ' on' : ''}${dim ? ' dim' : ''}" data-act="${act}" ${extra}>${label}</button>`;
-    const faceSel = [...this.sel].some(s => s.startsWith('f:')), lineSel = [...this.sel].some(s => s.startsWith('l:'));
-    const byFace = faceSel || (!lineSel && this.view === 'line' && !!this.cams.line.face);
-    const name = (k: ViewKind) => (k === 'line' ? (byFace ? 'По грани' : 'По линии') : VIEW_NAME[k]);
+    const tb = (label: string, on: boolean, act: string, extra = '') => `<button class="tb${on ? ' on' : ''}" data-act="${act}" ${extra}>${label}</button>`;
     this.top.innerHTML =
       tb('Линия', this.tool === 'line', 'tool', 'data-tool="line"') + tb('Стена', this.tool === 'wall', 'tool', 'data-tool="wall"') + '<span class="sep"></span>' +
-      (['top', 'front', 'line', '3d'] as ViewKind[]).map(k => tb(name(k), this.view === k, 'view', `data-view="${k}"`, k === 'line' && !faceSel && !lineSel && this.view !== 'line')).join('') +
+      tb('Орто', this.view !== '3d', 'ortho', 'title="Выбрано — прямо на выбранное; иначе сверху, ещё раз — спереди"') + tb('3D', this.view === '3d', 'view', 'data-view="3d"') +
       '<span class="sep"></span>' + tb('Выгрузить DXF', false, 'dxf');
   }
 
@@ -386,35 +566,56 @@ export class App {
     const f = this.frame();
     const info: string[] = [];
     if (this.notice) info.push(`<div class="notice">${this.notice}</div>`);
-    else if (this.tool === 'line') info.push(`<div>${this.view === '3d' ? 'Линия: касание узла, потом другого узла' : this.chain ? 'Касание — следующий узел; по своему узлу или Esc — конец' : 'Касание — первый узел линии'}</div>`);
-    else if (this.tool === 'wall') info.push(`<div>${this.view !== 'top' ? 'Стена рисуется на плане — вид «Сверху»' : this.chain ? 'Касание — следующий угол; по первому — замкнуть, Esc — конец' : 'Касание — первый угол стены'}</div>`);
+    else if (this.tool === 'line') info.push(`<div>${this.view === '3d' ? 'Линия: касание узла, потом другого узла' : this.chain ? 'Касание или длина — следующий узел' : 'Касание — первый узел линии'}</div>`);
+    else if (this.tool === 'wall') info.push(`<div>${this.view !== 'top' ? 'Стена рисуется на плане — «Орто», вид сверху' : this.chain ? 'Касание или длина — следующий угол' : 'Касание — первый угол стены'}</div>`);
     else info.push(`<div class="m">${this.view === '3d' ? 'Тянуть по пустому месту — повернуть' : 'Касание — выделить, узел можно тянуть'}</div>`);
     if (this.snap) { const q = this.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.view === 'line' && this.cams.line.face ? 'По грани' : VIEW_NAME[this.view]}</div>`);
+    const fields = this.fields(); const byKey = new Map(fields.map(x => [x.key, x]));
+    const fld = (key: string) => this.fieldHtml(byKey.get(key)!);
     const props: string[] = [];
-    const chips = (act: string, cur: number, extra = '') => `<div class="chips">${appCfg.wallHeightsMm.map(h => `<button class="chip${h === cur ? ' on' : ''}" data-act="${act}" data-h="${h}" ${extra}>${h}</button>`).join('')}</div>`;
-    if (this.tool === 'wall') props.push('<div class="hdr"><span class="lbl">Высота стены</span></div>', chips('wallh', this.wallH));
-    const faces = [...this.sel].filter(s => s.startsWith('f:')).map(s => s.slice(2)).filter(id => this.sc.faces.has(id));
-    const nodes = [...this.sel].filter(s => s.startsWith('n:')).map(s => s.slice(2)).filter(id => this.sc.nodes.has(id));
-    const lines = [...this.sel].filter(s => s.startsWith('l:')).map(s => s.slice(2)).filter(id => this.sc.lines.has(id));
-    if (nodes.length === 1 && !lines.length) {
-      const q = toView(f, this.sc.p(nodes[0]!));
-      props.push(`<div class="hdr"><span class="lbl">${nodes[0] === this.sc.zero?.node ? 'Ноль' : 'Узел'}</span></div>`, row('вдоль', q[0]), row('вглубь', -q[1]), row('высота', q[2]));
-    } else if (lines.length === 1 && !nodes.length) {
+    if (byKey.has('len')) props.push(fld('len'));
+    if (byKey.has('wallh')) props.push(fld('wallh'));
+    const faces = this.selIds('f'), nodes = this.selIds('n'), lines = this.selIds('l');
+    if (nodes.length === 1 && !lines.length && !faces.length) {
+      const zero = nodes[0] === this.sc.zero?.node;
+      props.push(`<div class="hdr"><span class="lbl">${zero ? 'Ноль' : 'Узел'}</span></div>`);
+      if (zero) props.push('<div class="m">неподвижный крестик: от него считаются числа</div>');
+      else props.push(...fields.filter(x => x.key.startsWith('n')).map(x => this.fieldHtml(x)));
+    } else if (lines.length === 1 && !nodes.length && !faces.length) {
       const l = this.sc.lines.get(lines[0]!)!; const a = toView(f, this.sc.p(l.a)), b = toView(f, this.sc.p(l.b)); const d = sub(b, a);
-      props.push('<div class="hdr"><span class="lbl">Линия</span></div>', row('длина', Math.hypot(d[0], d[1], d[2])), row('вдоль', d[0]), row('вглубь', -d[1]), row('высота', d[2]));
+      props.push('<div class="hdr"><span class="lbl">Линия</span></div>', fld(`len:${l.id}`), row('вдоль', d[0]), row('вглубь', -d[1]), row('высота', d[2]),
+        '<div class="m">длина меняется с конца, ближнего к касанию</div>');
     } else if (faces.length === 1 && !nodes.length && !lines.length) {
       const w = this.wallOfFace(faces[0]!);
-      if (w) props.push(`<div class="hdr"><span class="lbl">Стена · высота ${mm(w.height)}</span></div>`, `<div class="m">Поднять или опустить всю змейку:</div>`, chips('setwallh', w.height, `data-wall="${w.id}"`));
+      if (w) props.push('<div class="hdr"><span class="lbl">Стена</span></div>', fld(`wall:${w.id}`), '<div class="m">высота — всей змейки сразу</div>');
       else props.push('<div class="hdr"><span class="lbl">Грань</span></div>', `<div class="m">узлов ${this.sc.faces.get(faces[0]!)!.loop.length}</div>`);
     } else if (nodes.length || lines.length || faces.length) props.push(`<div class="m">Выбрано: граней ${faces.length}, линий ${lines.length}, узлов ${nodes.length}</div>`);
     if (this.selLoop()) props.push('<button class="finish" data-act="fill">Затянуть в грань</button>');
     this.menu.innerHTML =
       `<div id="info">${info.join('')}</div>` +
       (this.tool ? `<button class="finish" data-act="finish">Закончить — ${TOOL_NAME[this.tool]}</button>` : '') +
-      `<div id="props">${props.join('')}</div>` +
+      `<div id="props">${props.join('')}</div>` + this.calcHtml() +
       `<div id="bottom"><button data-act="delete" ${this.sel.size ? '' : 'disabled'}>Удалить</button>` +
       `<button data-act="undo" ${this.hist.canUndo ? '' : 'disabled'}>Отменить</button><button data-act="redo" ${this.hist.canRedo ? '' : 'disabled'}>Вернуть</button></div>`;
+  }
+
+  /** Поле: касание ставит в него курсор; набор виден сразу — выделенное число или подчёркнутый набор (027, 029). */
+  fieldHtml(x: Field): string {
+    const on = this.edit.key === x.key && !this.calc.on; let v = x.value === null ? '' : fmtNum(x.value);
+    if (on && this.edit.sel && this.edit.input) v = `<span class="sel">${this.edit.input}</span>`;
+    else if (on && this.edit.dirty) v = `<span class="typing">${this.edit.input || '&nbsp;&nbsp;'}</span>`;
+    return `<button class="vrow fld${on ? ' on' : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}</span><span class="pv">${v}</span></button>`;
+  }
+  /** Калькулятор: история, табло (касание — обычный калькулятор, Enter — «равно»), кнопки. */
+  calcHtml(): string {
+    const fx = this.field(this.edit.key);
+    const disp = this.calc.on
+      ? `<button id="disp" class="on" data-act="calc"><small>Калькулятор · Enter — равно, Esc — выйти</small>${this.calc.input || '0'}</button>`
+      : `<button id="disp" data-act="calc"><small>${fx ? fx.label : 'поле не выбрано'}</small><span class="hint">калькулятор</span></button>`;
+    const keys = ['clear:C:op', 'back:⌫:op', '÷:÷:op', '×:×:op', '7:7', '8:8', '9:9', '−:−:op', '4:4', '5:5', '6:6', '+:+:op', '1:1', '2:2', '3:3', 'enter:⏎:enter', '0:0:zero', '.:.'];
+    return `<div id="calc"><div id="hist">${this.calc.hist.slice(0, 3).map(h => `<div>${h}</div>`).join('')}</div>${disp}<div id="keys">` +
+      keys.map(k => { const [key, label, cls] = k.split(':'); return `<button class="${cls ?? ''}" data-act="key" data-key="${key}">${label}</button>`; }).join('') + '</div></div>';
   }
 }
 

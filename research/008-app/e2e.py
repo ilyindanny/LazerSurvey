@@ -14,7 +14,7 @@ with sync_playwright() as p:
     errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.goto(URL); pg.wait_for_function('window.__app')
     # чистая база
-    pg.evaluate("indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app')
+    pg.evaluate("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app')
     S = lambda js: pg.evaluate(js)
     # точка экрана для координат вида — через камеру приложения
     install = """() => { window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
@@ -34,8 +34,10 @@ with sync_playwright() as p:
     check([0, 2000, 0] in pts or [0, 2000, 0] in [list(x) for x in pts], f'узел встал на сетку: {pts}')
     pg.screenshot(path=f'{OUT}/app_top.png')
     # спереди: вертикаль от узла (2000,0,0) вверх на 2000
-    pg.click('button[data-view="front"]')
+    S("window.__app.setView('front')")
     check(S("window.__app.view") == 'front', 'вид спереди')
+    # чертёж плоский — вписан узко по высоте; отдалиться, чтобы было куда тянуть вверх
+    pg.mouse.move(500, 500); pg.keyboard.down('Control'); pg.mouse.wheel(0, 100); pg.keyboard.up('Control')
     click([2000, 0, 0]); click([2000, 0, 2000]); pg.keyboard.press('Escape')
     check(S("window.__app.sc.lines.size") == 3, 'спереди дорисована вертикаль')
     hi = S("[...window.__app.sc.nodes.values()].map(n => n.p).find(p => Math.round(p[2]) === 2000)")
@@ -57,13 +59,13 @@ with sync_playwright() as p:
     pg.keyboard.press('Meta+z'); check(S("window.__app.sc.lines.size") == 3, 'Cmd+Z отменяет')
     pg.keyboard.press('Meta+Shift+z'); check(S("window.__app.sc.lines.size") == 4, 'Cmd+Shift+Z возвращает')
     # вид по линии: выбрать линию сверху и открыть вид вдоль неё
-    pg.click('button[data-view="top"]')
+    S("window.__app.setView('top')")
     click([1000, 0, 0])
     check(S("[...window.__app.sel][0]?.startsWith('l:')"), 'касание линии выделяет её')
-    pg.click('button[data-view="line"]'); check(S("window.__app.view") == 'line', 'вид по выбранной линии')
+    pg.click('button[data-act="ortho"]'); check(S("window.__app.view") == 'line', 'вид по выбранной линии')
     pg.screenshot(path=f'{OUT}/app_line.png')
     # тащить узел сверху: (2000,-1500) → (2500,-1500)
-    pg.click('button[data-view="top"]'); pg.keyboard.press('Escape')
+    S("window.__app.setView('top')"); pg.keyboard.press('Escape')
     x0, y0 = at([2000, -1500, 0]); x1, y1 = at([2500, -1500, 0])
     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, y0, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
     moved = S("[...window.__app.sc.nodes.values()].map(n => n.p.map(Math.round)).find(p => p[0] === -1500 || p[0] === 1500)")

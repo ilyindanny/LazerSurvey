@@ -28,7 +28,7 @@ canvas#plan { position: absolute; inset: 0; width: 100%; height: 100%; touch-act
 .vrow { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 4px; align-items: center; }
 .vrow .lbl { font-size: 12px; color: var(--textMuted); }
 .pv { border-radius: 10px; background: var(--cellBg); min-height: 30px; line-height: 30px; text-align: right; padding: 0 10px; font: 600 13px/30px var(--font); }
-#bottom { flex: none; display: flex; gap: 6px; margin-top: auto; }
+#bottom { flex: none; display: flex; gap: 6px; }
 #bottom button { flex: 1; border: 0; border-radius: 12px; padding: 10px 4px; font: 500 13px var(--font); background: var(--keyBg); color: var(--textPrimary); cursor: pointer; touch-action: manipulation; }
 #bottom button:disabled { opacity: .35; cursor: default; }
 
@@ -36,7 +36,27 @@ canvas#plan { position: absolute; inset: 0; width: 100%; height: 100%; touch-act
   #top { max-width: calc(100% - 28px); top: 8px; }
   #menu { top: auto; left: 8px; right: 8px; width: auto; height: 55%; bottom: 8px; }
 }
-.chips { flex: none; display: flex; gap: 4px; }
-.chip { flex: 1; border: 0; border-radius: 10px; padding: 8px 4px; font: 600 13px var(--font); background: var(--cellBg); color: var(--textPrimary); cursor: pointer; touch-action: manipulation; }
-.chip.on { background: var(--focusBg); outline: 2px solid var(--snapGuide); }
 #props .finish { margin-top: 6px; }
+
+/* поле ввода: касание ставит курсор; в фокусе — светлое с обводкой */
+button.fld { border: 0; background: transparent; padding: 0; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+.fld.on .pv { background: var(--focusBg); box-shadow: inset 0 0 0 2px var(--snapGuide); }
+/* поле в фокусе: записанное число выделено целиком; набор подчёркнут, пока не записан */
+.sel { background: var(--snapGuide); border-radius: 4px; padding: 0 3px; color: var(--textPrimary); font-weight: 600; }
+.typing { color: var(--textPrimary); font-weight: 600; border-bottom: 2px solid var(--snapGuide); }
+
+/* калькулятор */
+#calc { flex: none; margin-top: auto; }
+#hist { height: 54px; font-size: 12px; line-height: 18px; color: var(--textMuted); text-align: right; overflow: hidden; }
+button#disp { display: block; width: 100%; height: 52px; border: 0; border-radius: 12px; background: var(--cellBg); color: var(--textPrimary); text-align: right;
+  padding: 4px 12px; font: 600 26px/44px var(--font); overflow: hidden; white-space: nowrap; cursor: pointer; }
+#disp .hint { font: 400 13px/44px var(--font); color: var(--textMuted); }
+#disp.on { box-shadow: inset 0 0 0 2px var(--snapGuide); }
+#disp small { display: block; font: 400 11px/12px var(--font); color: var(--textMuted); height: 12px; text-align: left; margin-top: -2px; }
+#keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+#keys button { border: 0; border-radius: 14px; min-height: 46px; font: 500 20px var(--font); background: var(--keyBg); color: var(--textPrimary); cursor: pointer; touch-action: manipulation; }
+#keys button:active { transform: scale(.96); }
+#keys .op { background: var(--keyOp); }
+#keys .enter { grid-row: span 2; background: var(--snapGuide); font-size: 22px; }
+#keys .zero { grid-column: span 2; }
+@media (max-width: 760px) { #hist { display: none; } #keys button { min-height: 38px; } }
