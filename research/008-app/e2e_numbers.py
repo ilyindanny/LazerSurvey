@@ -96,8 +96,15 @@ with sync_playwright() as p:
         S(f"window.__app.sel.clear(); window.__app.go3d(); Object.assign(window.__app.cam, {{ yaw: {yaw}, pitch: {pitch} }})")
         pg.click('button[data-act="ortho"]'); got.append(S("(window.__app.look ? window.__app.look.name : '3D')"))
     check(got == ['Слева', 'Снизу', 'Сзади', 'Спереди'], f'«Орто» без выбора — ближайший прямой вид: {got}')
-    pg.click('button[data-act="ortho"]'); check(S("window.__app.look.name") == 'Спереди', 'в прямом виде «Орто» ничего не переключает')
-    click([1000, 0, 0]); pg.click('button[data-act="ortho"]')
+    pg.click('button[data-act="ortho"]'); n2 = S("window.__app.look.name")
+    pg.click('button[data-act="ortho"]'); n3 = S("window.__app.look.name")
+    pg.click('button[data-act="ortho"]'); n4 = S("window.__app.look.name")
+    check((n2, n3, n4) == ('Сверху', 'Спереди', 'Сверху'), f'«Орто» ещё раз — сверху, ещё раз — обратно на свой вид: {(n2, n3, n4)}')
+    S("window.__app.go3d(); Object.assign(window.__app.cam, { yaw: 1.4, pitch: 0.2 })")
+    seq = []
+    for _ in range(3): pg.click('button[data-act="ortho"]'); seq.append(S("window.__app.look.name"))
+    check(seq == ['Слева', 'Сверху', 'Слева'], f'помнит вид, с которого ушёл на план: {seq}')
+    S("window.__app.show('top')"); click([1000, 0, 0]); pg.click('button[data-act="ortho"]')
     check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'По линии' and 'По линии' in pg.inner_text('#info'), '«Орто» с выбранной линией — вид по линии')
 
     # --- инструмент не теряется: 3D, касание грани, «Орто» на неё — и линия продолжается в её плоскости ---
@@ -141,6 +148,21 @@ with sync_playwright() as p:
       const d = B.f[0] * F[0] + B.f[1] * F[1] + B.f[2] * F[2]; return Math.abs(d) > 1e-6 ? d : B.f[0] * H[0] + B.f[1] * H[1]; })()""")
         check(ok_sel and side > 0, f'грань выбрана {label} — «Орто» показывает её с той же стороны ({side:.2f})')
     if S("window.__app.tool"): pg.click('button[data-act="finish"]')
+
+    # --- фигура на стене: в виде прямо на стену выбирается она, а не стена; с выбранной стеной «Орто» — стена ↔ сверху ---
+    wf = S("window.__app.z.walls.slice(-2)[0].faces[0]")
+    S(f"window.__app.go3d(); window.__app.sel = new Set(['f:{wf}']); window.__app.selFrom = null; window.__app.render()"); pg.click('button[data-act="ortho"]')
+    wv = S("window.__app.look.name")
+    pg.click('button[data-tool="line"]')
+    for q in [[3100, -2000, 700], [3300, -2000, 900], [3300, -2000, 700], [3100, -2000, 700]]: click(q)
+    pg.click('button[data-act="fill"]'); tri = S("[...window.__app.sel][0]"); pg.click('button[data-act="finish"]')
+    S("window.__app.sel.clear(); window.__app.render()"); click([3250, -2000, 760])
+    check(tri.startswith('f:') and S("[...window.__app.sel]") == [tri], f'треугольник на стене выбирается в виде на стену ({wv})')
+    click([2800, -2000, 300]); check(S("[...window.__app.sel]") == [f'f:{wf}'], 'мимо треугольника — стена')
+    seq = [S("window.__app.look.name")]
+    for _ in range(3): pg.click('button[data-act="ortho"]'); seq.append(S("window.__app.look.name"))
+    check(seq == ['По грани', 'Сверху', 'По грани', 'Сверху'], f'с выбранной стеной: стена ↔ сверху {seq}')
+    pg.keyboard.press('Escape')
 
     # --- 3D: модель идёт за курсором, середина стоит на месте ---
     S("window.__app.sel.clear(); window.__app.go3d()")

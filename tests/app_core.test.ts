@@ -176,3 +176,18 @@ test('стена от стены: стык на той же высоте — о�
   assert.equal(pruneWalls(sc, walls).length, 2);
   sc.moveNode(A.top[0]!, [1000, 0, 950]); assert.deepEqual(pruneWalls(sc, walls).map(w => w.id), [], 'сломали старую — стык переходит к новой, а он не на её высоте: обе стали линиями');
 });
+
+test('выбор грани: фигура, нарисованная на стене, берётся поверх стены; ближняя — по глубине под курсором, а не по середине', () => {
+  // стена в плоскости x = 1000 и треугольник на ней (как в чертеже автора), вид прямо на стену
+  const P = (g: number, h: number): V3 => [1000, g, h];
+  const wall = { id: 'wall', pts: [P(0, 0), P(500, 0), P(500, 1500), P(0, 1500)] }, tri = { id: 'tri', pts: [P(100, 700), P(300, 900), P(300, 700)] };
+  const c = cam({ yaw: Math.PI / 2, pitch: 0 }, { s: 0.5 }); const B = basis(c);
+  const m = project(c, B, P(250, 760));
+  for (const order of [[wall, tri], [tri, wall]]) assert.equal(pickFace(c, B, order, m.x, m.y, project(c, B, P(0, 0)).d), 'tri', 'на стене — фигура поверх неё');
+  const out = project(c, B, P(450, 200)); assert.equal(pickFace(c, B, [wall, tri], out.x, out.y), 'wall', 'мимо фигуры — стена');
+  // большая наклонная грань: по середине она ближе маленькой, а под курсором — дальше; решает глубина под курсором
+  const big = { id: 'big', pts: [[-1000, 500, -1000], [3000, -1500, -1000], [3000, -1500, 1000], [-1000, 500, 1000]] as V3[] };
+  const near1 = { id: 'near', pts: [[1900, -700, -100], [2100, -700, -100], [2100, -700, 100], [1900, -700, 100]] as V3[] };
+  const c2 = cam(FRONT, { s: 0.1 }); const B2 = basis(c2); const p2 = project(c2, B2, [2000, -700, 0]);
+  assert.equal(pickFace(c2, B2, [big, near1], p2.x, p2.y), 'near');
+});

@@ -1,6 +1,6 @@
 // Прилипание и выбор под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
 import { dot, type V3 } from '../engine/vec.ts';
-import { project, unproject, type Basis, type Cam } from './camera.ts';
+import { newell, project, unproject, type Basis, type Cam } from './camera.ts';
 
 export interface Pt { id: string; q: V3 }
 export interface Seg { id: string; a: V3; b: V3 }
@@ -52,7 +52,7 @@ export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y:
  * на виде сверху) уступают тем, что на ней и за ней; если под курсором только они — берутся они.
  */
 export function pickFace(cam: Cam, B: Basis, faces: { id: string; pts: V3[] }[], x: number, y: number, cutDepth?: number): string | null {
-  let best: { id: string; d: number; back: boolean } | null = null;
+  let best: { id: string; d: number; back: boolean; ar: number } | null = null;
   for (const f of faces) {
     const P = f.pts.map(q => project(cam, B, q));
     let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
@@ -63,8 +63,12 @@ export function pickFace(cam: Cam, B: Basis, faces: { id: string; pts: V3[] }[],
       if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
     }
     if (!inside) continue;
-    const d = P.reduce((s, p) => s + p.d, 0) / P.length; const back = cutDepth !== undefined && d < cutDepth - 1;
-    if (!best || (best.back && !back) || (best.back === back && d < best.d)) best = { id: f.id, d, back };
+    // глубина самой грани под курсором (не средняя по углам): где луч взгляда пересекает её плоскость
+    const n = newell(f.pts), nf = dot(n, B.f), u = (x - cam.cx) / cam.s, v = (cam.cy - y) / cam.s;
+    const d = Math.abs(nf) > 1e-12 ? (dot(n, f.pts[0]!) - u * dot(n, B.r) - v * dot(n, B.u)) / nf : P.reduce((s, p) => s + p.d, 0) / P.length;
+    const back = cutDepth !== undefined && d < cutDepth - 1, ar = Math.abs(area);
+    // впереди — ближняя; в одной плоскости (фигура, нарисованная на стене) — меньшая: она лежит поверх
+    if (!best || (best.back && !back) || (best.back === back && (d < best.d - 0.5 || (Math.abs(d - best.d) <= 0.5 && ar < best.ar)))) best = { id: f.id, d, back, ar };
   }
   return best?.id ?? null;
 }

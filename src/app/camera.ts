@@ -28,6 +28,13 @@ export function turnAlong(f: V3): Turn {
   return { yaw: Math.atan2(n[0], -n[1]), pitch: Math.asin(-n[2]) };
 }
 
+/** Нормаль многоугольника (по Ньюэллу; длина — удвоенная площадь). */
+export function newell(P: V3[]): V3 {
+  const n: V3 = [0, 0, 0];
+  for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); }
+  return n;
+}
+
 /** Плоский вид: как повёрнута камера, как он называется и точка плоскости, в которой рисуем. */
 export interface View { name: string; turn: Turn; at: V3 }
 
@@ -63,8 +70,7 @@ function planeView(n: V3, at: V3, from: Turn, name: string): View {
 /** Выбранная грань: прямо на её плоскость, с той стороны, откуда её выбрали. */
 export function faceView(sc: Scene, frame: ViewFrame, id: string, from: Turn): View | null {
   const fc = sc.faces.get(id); if (!fc) return null;
-  const P = fc.loop.map(x => toView(frame, sc.p(x))); const n: V3 = [0, 0, 0];
-  for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); }
+  const P = fc.loop.map(x => toView(frame, sc.p(x))); const n = newell(P);
   return norm(n) < 1e-9 ? null : planeView(n, P[0]!, from, 'По грани');
 }
 
@@ -73,6 +79,12 @@ export function lineView(sc: Scene, frame: ViewFrame, id: string, from: Turn): V
   const l = sc.lines.get(id); if (!l) return null;
   const a = toView(frame, sc.p(l.a)), b = toView(frame, sc.p(l.b)); const d: V3 = [b[0] - a[0], b[1] - a[1], 0];
   return planeView(norm(d) > 1e-6 ? [d[1], -d[0], 0] : ahead(from), a, from, 'По линии');
+}
+
+/** Тот же плоский вид: поворот камеры и плоскость совпадают. */
+export function sameView(a: View, b: View): boolean {
+  const f = basis(a.turn).f;
+  return Math.abs(angleDiff(a.turn.yaw, b.turn.yaw)) < 1e-6 && Math.abs(a.turn.pitch - b.turn.pitch) < 1e-6 && Math.abs(dot(f, a.at) - dot(f, b.at)) < 1;
 }
 
 /** Вид на плане: смотрим сверху (на нём рисуется стена). */

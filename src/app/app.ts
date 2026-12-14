@@ -10,7 +10,7 @@ import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
-import { angleDiff, AXES, axisView, basis, faceView, fit, hint3d, isPlan, lineView, zoomAt, type Basis, type Cam, type Turn, type View } from './camera.ts';
+import { angleDiff, AXES, axisView, basis, faceView, fit, hint3d, isPlan, lineView, sameView, zoomAt, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, newZone, pruneWalls, setWallHeight, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
 import { draw, type Colors } from './render.ts';
@@ -45,6 +45,8 @@ export class App {
 
   /** Камера — одна. look — плоский вид («Орто»), в нём — точка плоскости, в которой рисуем; null — 3D. */
   cam: Cam; look: View | null = axisView(AXES.top);
+  /** Вид, на который «Орто» вернётся с вида сверху (решение 044). */
+  orthoBack: View | null = null;
   /** Как стояла камера, когда последний раз выбрали касанием: с этой стороны «Орто» и покажет выбранное. */
   selFrom: Turn | null = null;
   /** Плавный поворот камеры между видами; время — в настройках. */
@@ -139,13 +141,21 @@ export class App {
   /** Прямой вид вдоль оси по имени (сверху, спереди…) — для будущих кнопок видов и для «Стены». */
   show(axis: keyof typeof AXES): void { this.go(axisView(AXES[axis])); }
   /**
-   * «Орто» (решение 043): выбрана грань или линия — прямо на неё, с той стороны, откуда её выбрали; ничего не выбрано —
-   * ближайший прямой вид вдоль осей.
+   * «Орто» (решения 043, 044). Из 3D — выбранное (с той стороны, откуда выбрали) или ближайший прямой вид. В плоском
+   * виде: выбрано другое — на него; иначе ещё раз — сверху, а со вида сверху — обратно на тот вид, с которого пришли.
    */
   ortho(): void {
-    const from = this.selFrom ?? this.cam, fr = this.frame();
+    const from = this.selFrom ?? this.cam, fr = this.frame(), prev = this.look;
     const f = this.selIds('f')[0], l = this.selIds('l')[0];
-    this.go(f ? faceView(this.sc, fr, f, from) : l ? lineView(this.sc, fr, l, from) : axisView(this.cam));
+    const picked = f ? faceView(this.sc, fr, f, from) : l ? lineView(this.sc, fr, l, from) : null;
+    let next: View | null;
+    if (!prev) next = picked ?? axisView(this.cam);
+    else if (picked && !sameView(picked, prev)) next = picked;
+    else if (!isPlan(prev)) next = axisView(AXES.top);
+    else next = this.orthoBack ?? prev;
+    if (!next) return;
+    if (!isPlan(next)) this.orthoBack = next; else if (prev && !isPlan(prev)) this.orthoBack = prev; else if (!prev) this.orthoBack = null;
+    this.go(next);
   }
   /**
    * «3D». Из плоского вида — тот же взгляд плавно отъезжает в объём, чуть подкрученный к обычному 3D; масштаб и
