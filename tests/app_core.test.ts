@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AXES, axisView, basis, fit, hint3d, lookCandidates, orthoView, project, spanOf, turnAlong, unproject, wheelPx, wheelZooms, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
 import { History, newScene, newZone, pruneWalls, setWallHeight, wallRegular, zoneFromText, zoneToText, type WallRec } from '../src/app/doc.ts';
-import { fillLoop, loopOf, wallSegment } from '../src/app/tools.ts';
+import { fillLoop, loopOf, wallSegment } from '../src/app/tools/ops.ts';
 import { pick, pickFace, pickList, snapPoint } from '../src/app/snap.ts';
 import { deleteFace, deleteNode } from '../src/engine/edit.ts';
 import { Scene } from '../src/engine/scene.ts';

@@ -28,6 +28,8 @@ export interface DrawState {
   grips: Set<string>;
   /** Во сколько раз крупнее рисовать ручки и начало цепочки (пальцем на уменьшенной раскладке телефона — крупнее). */
   mark: number;
+  /** Рамка выбора, пока её тянут: слева направо — сплошная (целиком внутри), справа налево — пунктир (задела). */
+  box?: { x0: number; y0: number; x1: number; y1: number } | null;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
@@ -123,6 +125,12 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     // к узлу — соединится (сплошное кольцо); проекция узла с другой глубины — не соединится (пунктирное)
     ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5; if (st.snap.kind === 'proj') ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (st.box) {                                                    // рамка выбора
+    const b = st.box, crossing = b.x1 < b.x0;
+    ctx.fillStyle = c.selectHalo!; ctx.globalAlpha = 0.12; ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.globalAlpha = 1;
+    ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 1.5; if (crossing) ctx.setLineDash([6, 4]);
+    ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.setLineDash([]);
   }
 }
 

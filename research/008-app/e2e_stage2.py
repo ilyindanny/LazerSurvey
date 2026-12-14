@@ -75,7 +75,7 @@ with sync_playwright() as p:
     # дёрнули узел верха — змейка уже не стена
     S("window.__app.show('front')"); pg.keyboard.press('Escape')
     x0, y0 = pg.evaluate("window.__scr([2000, 0, 2900])"); x1, y1 = pg.evaluate("window.__scr([2000, 0, 2700])")
-    pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, (y0 + y1) / 2, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
+    pg.mouse.click(x0, y0); pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, (y0 + y1) / 2, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
     check(S("window.__app.z.walls.length") == 0, 'дёрнули узел стены — запись стены пропала, остались линии и грани')
     check(S("window.__app.sc.faces.size") == 4, 'грани на месте')
     # замкнутая цепочка линий сразу выделена и затягивается

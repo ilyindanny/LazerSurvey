@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { basis, type Cam } from '../src/app/camera.ts';
 import { project } from '../src/app/camera.ts';
 import { pieces, snap3d } from '../src/app/snap.ts';
-import { fillLoop, flatCells } from '../src/app/tools.ts';
+import { fillLoop, flatCells } from '../src/app/tools/ops.ts';
 import { detachNode, mergeNodes, weldNodes } from '../src/engine/edit.ts';
 import { FLAT_MM, flatness, Scene } from '../src/engine/scene.ts';
 import type { V3 } from '../src/engine/vec.ts';

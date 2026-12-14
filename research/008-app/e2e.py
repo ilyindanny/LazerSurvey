@@ -64,9 +64,9 @@ with sync_playwright() as p:
     check(S("[...window.__app.sel][0]?.startsWith('l:')"), 'касание линии выделяет её')
     pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Спереди', 'вид по выбранной линии — на её стену (линия вдоль — спереди)')
     pg.screenshot(path=f'{OUT}/app_line.png')
-    # тащить узел сверху: (2000,-1500) → (2500,-1500)
+    # тащить узел сверху: (2000,-1500) → (2500,-1500); тянется только выбранное (051) — сначала коснуться узла
     S("window.__app.show('top')"); pg.keyboard.press('Escape')
-    x0, y0 = at([2000, -1500, 0]); x1, y1 = at([2500, -1500, 0])
+    x0, y0 = at([2000, -1500, 0]); x1, y1 = at([2500, -1500, 0]); pg.mouse.click(x0, y0)
     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, y0, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
     moved = S("[...window.__app.sc.nodes.values()].map(n => n.p.map(Math.round)).find(p => p[0] === -1500 || p[0] === 1500)")
     check(moved == [1500, 2500, 0], f'узел перетащен в (b 1500, g 2500): {moved}')

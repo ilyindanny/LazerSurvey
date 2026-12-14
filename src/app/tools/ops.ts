@@ -1,7 +1,8 @@
-// Сценарии инструментов над примитивами движка (правило чистоты, решение 036): движок о стенах и затяжке не знает.
-import { FLAT_MM, faceFrame, flatness, to2, type Scene } from '../engine/scene.ts';
-import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
-import type { WallRec } from './doc.ts';
+// Действия инструментов над примитивами движка — чистые функции без экрана (правило чистоты, решение 036): движок
+// о стенах и затяжке не знает. Проверяются тестами без браузера.
+import { FLAT_MM, faceFrame, flatness, to2, type Scene } from '../../engine/scene.ts';
+import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../../engine/vec.ts';
+import type { WallRec } from '../doc.ts';
 
 /** Выбранные линии образуют ровно один замкнутый обход — узлы по порядку; иначе null. */
 export function loopOf(sc: Scene, lineIds: string[]): string[] | null {
