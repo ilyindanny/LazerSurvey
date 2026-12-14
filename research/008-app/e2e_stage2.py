@@ -37,21 +37,23 @@ with sync_playwright() as p:
     check(tops == 4, 'вся змейка поднялась до 3000')
     pg.keyboard.press('Meta+z'); check(S("[...window.__app.sc.nodes.values()].filter(n => Math.round(n.p[2]) === 2900).length") == 4, 'отмена возвращает высоту')
     # вид по грани
-    pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'По грани', '«Орто» с выбранной гранью — вид по грани')
-    check('По грани' in pg.inner_text('#info'), 'в меню написано «По грани»')
+    t0 = S("({ yaw: window.__app.cam.yaw, pitch: window.__app.cam.pitch })")
+    pg.click('button[data-act="ortho"]'); nm = S("(window.__app.look ? window.__app.look.name : '3D')")
+    check(nm in ('Спереди', 'Сзади', 'Слева', 'Справа'), f'«Орто» с выбранной стеной — прямо на неё: {nm}')
+    check(nm in pg.inner_text('#info'), 'в меню написано, откуда смотришь')
     pg.screenshot(path=f'{OUT}/s2_face.png')
-    # смотрим на выбранную стену с той стороны, откуда её выбрали
-    side = S("""(() => { const a = window.__app, B = a.B(), t = a.selFrom, c = Math.cos(t.pitch), s = Math.sin(t.pitch);
+    # смотрим на выбранную стену с той стороны, откуда смотрел (наименьший поворот)
+    side = S("""(() => { const a = window.__app, B = a.B(), t = """ + json.dumps(t0) + """, c = Math.cos(t.pitch), s = Math.sin(t.pitch);
       const F = [c * Math.sin(t.yaw), -c * Math.cos(t.yaw), -s], H = [Math.sin(t.yaw), -Math.cos(t.yaw), 0];
       const d = B.f[0] * F[0] + B.f[1] * F[1] + B.f[2] * F[2]; return Math.abs(d) > 1e-6 ? d : B.f[0] * H[0] + B.f[1] * H[1]; })()""")
-    check(side > 0, f'на выбранную стену смотрим с той стороны, откуда выбрали ({side:.2f})')
+    check(side > 0, f'на выбранную стену смотрим с той стороны, откуда смотрел ({side:.2f})')
     # стена через сам ноль: ноль и лазер на сторону не влияют — тоже с той стороны, откуда выбирали
     fid = S("""[...window.__app.sc.faces.values()].find(f => f.loop.every(id => Math.abs(window.__v(id)[1]) < 1)).id""")
-    S(f"window.__app.sel = new Set(['f:{fid}']); window.__app.render()"); pg.click('button[data-act="ortho"]')
-    side = S("""(() => { const a = window.__app, B = a.B(), t = a.selFrom, c = Math.cos(t.pitch), s = Math.sin(t.pitch);
+    S(f"window.__app.sel = new Set(['f:{fid}']); window.__app.render()"); t0 = S("({ yaw: window.__app.cam.yaw, pitch: window.__app.cam.pitch })"); pg.click('button[data-act="ortho"]')
+    side = S("""(() => { const a = window.__app, B = a.B(), t = """ + json.dumps(t0) + """, c = Math.cos(t.pitch), s = Math.sin(t.pitch);
       const F = [c * Math.sin(t.yaw), -c * Math.cos(t.yaw), -s], H = [Math.sin(t.yaw), -Math.cos(t.yaw), 0];
       const d = B.f[0] * F[0] + B.f[1] * F[1] + B.f[2] * F[2]; return Math.abs(d) > 1e-6 ? d : B.f[0] * H[0] + B.f[1] * H[1]; })()""")
-    check(side > 0, f'стена через ноль — тоже с той стороны, откуда выбирали ({side:.2f})')
+    check(side > 0, f'стена через ноль — тоже с той стороны, откуда смотрел ({side:.2f})')
     pg.screenshot(path=f'{OUT}/s2_face0.png')
     # затянуть пол: линиями по углам на полу
     S("window.__app.show('top')"); pg.keyboard.press('Escape'); pg.click('button[data-tool="line"]')

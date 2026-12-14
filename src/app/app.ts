@@ -10,11 +10,11 @@ import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
-import { angleDiff, AXES, axisView, basis, faceView, fit, hint3d, isPlan, lineView, sameView, wheelPx, wheelZooms, zoomAt, type Basis, type Cam, type Turn, type View } from './camera.ts';
+import { angleDiff, AXES, axisView, basis, fit, hint3d, isPlan, newell, orthoView, sameView, wheelPx, wheelZooms, zoomAt, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, newZone, pruneWalls, setWallHeight, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
 import { draw, type Colors } from './render.ts';
-import { pick, pickFace, snap3d, snapPoint, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
+import { pickList, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { fillLoop, flatCells, loopOf, wallSegment } from './tools.ts';
 
 type Tool = 'line' | 'wall' | null;
@@ -49,8 +49,9 @@ export class App {
   touch = false;
   /** Вид, на который «Орто» вернётся с вида сверху (решение 044). */
   orthoBack: View | null = null;
+  /** Последнее касание для выбора: где, что было под ним и что из этого взято (для перебора наложенного). */
+  cycle: { x: number; y: number; keys: string; i: number } | null = null;
   /** Как стояла камера, когда последний раз выбрали касанием: с этой стороны «Орто» и покажет выбранное. */
-  selFrom: Turn | null = null;
   /** Плавный поворот камеры между видами; время — в настройках. */
   anim: { from: Turn; to: Turn; s0: number; s1: number; p: V3; x0: number; y0: number; x1: number; y1: number; t0: number; ms: number; target: View | null } | null = null;
   turnMs: number = appCfg.viewTurnMs;
@@ -99,7 +100,12 @@ export class App {
 
   /** После каждой правки: одна точка на одно место (совпавшие узлы сводятся), сломанная стена — уже просто линии и грани. */
   private tidy(): void {
+    // узлы начатой цепочки могли свестись с совпавшими — цепочка идёт дальше от того узла, что остался на их месте
+    const ch = this.chain, at = (id: string | null) => (id && this.sc.nodes.has(id) ? this.sc.p(id) : null), pn = at(ch?.node ?? null), pf = at(ch?.first ?? null);
     weldNodes(this.sc); for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
+    const near = (p: V3 | null) => (p ? [...this.sc.nodes.values()].find(n => norm(sub(n.p, p)) <= this.sc.snapTol)?.id ?? null : null);
+    if (ch && pn && !this.sc.nodes.has(ch.node!)) ch.node = near(pn);
+    if (ch && pf && !this.sc.nodes.has(ch.first!)) ch.first = near(pf);
     this.z.walls = pruneWalls(this.sc, this.z.walls);
   }
 
@@ -150,14 +156,17 @@ export class App {
     const end: Cam = { ...this.cam, ...v.turn }; this.frameCam(end);
     this.turnTo(v.turn, end, v);
   }
-  /**
-   * Прямой вид рисуется в плоскости через выбранное: выбрал верхнюю линию стены — на плане рисуешь на её высоте.
-   * Если выбранное поперёк вида (стена на плане) — через его дальнюю точку (на плане — низ). Ничего не выбрано — через ноль.
-   */
+  /** Точки выбранного в координатах вида: узлы, концы линий, углы граней. */
+  selPts(): V3[] { const fr = this.frame(); return [...this.parts().nodes].map(id => toView(fr, this.sc.p(id))); }
+  /** Плоскости граней (нормаль и точка) — среди них «Орто» ищет плоскость выбранной линии. */
+  planes(): { n: V3; p: V3 }[] {
+    const fr = this.frame();
+    return [...this.sc.faces.values()].map(f => f.loop.map(id => toView(fr, this.sc.p(id)))).filter(P => norm(newell(P)) > 1e-6).map(P => ({ n: unit(newell(P)), p: P[0]! }));
+  }
+  /** Вид на уровне выбранного: через его дальнюю точку (лежит плоско — через него самого), без выбранного — как есть. */
   onSel(v: View): View {
-    const ids = [...this.parts().nodes]; if (!ids.length) return v;
-    const fr = this.frame(), f = basis(v.turn).f; const qs = ids.map(id => toView(fr, this.sc.p(id)));
-    return { ...v, at: qs.reduce((a, q) => (dot(q, f) > dot(a, f) ? q : a)) };
+    const S = this.selPts(); if (!S.length) return v;
+    const f = basis(v.turn).f; return { ...v, at: S.reduce((a, q) => (dot(q, f) > dot(a, f) ? q : a)), cut: true };
   }
   /** Части выбранного: его узлы (у линии — концы, у грани — углы) и линии (у грани — рёбра); конец линии в нуле — тоже ручка. */
   parts(): Parts {
@@ -180,16 +189,14 @@ export class App {
   /** Прямой вид вдоль оси по имени (сверху, спереди…) — для будущих кнопок видов и для «Стены». */
   show(axis: keyof typeof AXES): void { this.go(axisView(AXES[axis])); }
   /**
-   * «Орто» (решения 043, 044). Из 3D — выбранное (с той стороны, откуда выбрали) или ближайший прямой вид. В плоском
-   * виде: выбрано другое — на него; иначе ещё раз — сверху, а со вида сверху — обратно на тот вид, с которого пришли.
+   * «Орто» (решения 050, 044, 045). Наименьший поворот к прямому виду, в котором выбранное лежит плоско (ничего не
+   * выбрано — к ближайшему виду вдоль осей). Уже на нём — ещё раз: сверху; со вида сверху — обратно на свой вид.
    */
   ortho(): void {
-    const from = this.selFrom ?? this.cam, fr = this.frame(), prev = this.look;
-    const f = this.selIds('f')[0], l = this.selIds('l')[0];
-    const picked = f ? faceView(this.sc, fr, f, from) : l ? lineView(this.sc, fr, l, from) : null;
+    const prev = this.look, S = this.selPts(), want = orthoView(S, this.planes(), this.cam, isPlan(prev) ? this.orthoBack?.turn : undefined);
+    const same = !!prev && (S.length ? sameView(want, prev) : sameView({ ...want, at: prev.at }, prev));   // без выбранного уровень не важен
     let next: View | null;
-    if (!prev) next = picked ?? this.onSel(axisView(this.cam));
-    else if (picked && !sameView(picked, prev)) next = picked;
+    if (!same) next = want;
     else if (!isPlan(prev)) next = this.onSel(axisView(AXES.top));
     else next = this.orthoBack ?? this.onSel(axisView(AXES.front));            // пришёл сразу на план — второй вид спереди
     if (!next) return;
@@ -245,12 +252,23 @@ export class App {
     return [0, 1, 2].map(a => (Math.min(...qs.map(q => q[a]!)) + Math.max(...qs.map(q => q[a]!))) / 2) as V3;
   }
 
-  /** Глубина рабочей плоскости вдоль f: от последнего узла цепочки, иначе — плоскость нуля (у вида по линии — плоскость линии). */
+  /**
+   * Рабочая плоскость прямого вида (решение 050) — глубина вдоль f: через цепочку, которую рисуешь; иначе через выбранное,
+   * если оно лежит в плоскости вида; иначе — уровень, на котором открыт вид («Орто» ставит его через выбранное, без
+   * выбранного — через ноль).
+   */
   workDepth(B: Basis): number {
     const f = this.frame();
     if (this.chain) return dot(toView(f, this.chain.node ? this.sc.p(this.chain.node) : fromView(f, this.chain.q)), B.f);
+    const d = this.selPts().map(q => dot(q, B.f));
+    if (d.length && Math.max(...d) - Math.min(...d) <= 0.5) return d[0]!;
     return this.look ? dot(this.look.at, B.f) : 0;
   }
+  /**
+   * Разрез по рабочей плоскости — когда она задана тем, с чем работаешь: вид открыт на выбранное или рисуешь цепочку.
+   * Вид, открытый без выбранного, — без разреза: что ближе к тебе, то и видно, и берётся первым.
+   */
+  cutDepth(B: Basis): number | undefined { return this.look && (this.chain || this.look.cut) ? this.workDepth(B) : undefined; }
   pts(): Pt[] { const f = this.frame(); return [...this.sc.nodes.values()].map(n => ({ id: n.id, q: toView(f, n.p) })); }
   segs(): Seg[] { const f = this.frame(); return [...this.sc.lines.values()].map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) })); }
 
@@ -301,7 +319,7 @@ export class App {
       if (!ch.first) ch.first = a;
     });
     if (!b) return;
-    this.sel.add(`l:${lid}`); this.selFrom = this.turn();                 // что рисуешь — то и выбрано
+    this.sel.add(`l:${lid}`);                                          // что рисуешь — то и выбрано
     const closed = b === ch.first && ch.count >= 1;                         // замкнули — обход выбран, его можно затянуть
     this.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [] };
     this.render();
@@ -330,7 +348,7 @@ export class App {
       if (!ch.first) ch.first = a;
     });
     if (!made) { if (early) this.note('Замкнуть можно, когда углов хотя бы три'); return; }
-    const w = this.z.walls.find(x => x.id === ch.wall); if (w) { this.sel.add(`f:${w.faces[w.faces.length - 1]}`); this.selFrom = this.turn(); }
+    const w = this.z.walls.find(x => x.id === ch.wall); if (w) this.sel.add(`f:${w.faces[w.faces.length - 1]}`);
     this.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [], wall: ch.wall };
     this.render();
   }
@@ -428,14 +446,25 @@ export class App {
 
   // ---------- выделение и удаление ----------
 
-  /** Что под курсором: узел, линия, иначе грань. */
-  pickAt(x: number, y: number): { kind: 'node' | 'line' | 'face'; id: string } | null {
-    // ноль не выбирается (неподвижный знак), но конец выбранной линии в нём — ручка; из совпавших на экране — ближе к рабочей плоскости
-    const B = this.B(), cut = this.look ? this.workDepth(B) : undefined, zero = this.sc.zero?.node;
-    const p = pick(this.cam, B, this.pts(), this.segs(), x, y, this.hitPx(appCfg.pickNodePx), this.hitPx(appCfg.pickLinePx), this.parts(), cut, zero);
-    if (p) return p;
-    const f = pickFace(this.cam, B, this.polys(), x, y, cut);                              // плоский вид — разрез по рабочей плоскости
-    return f ? { kind: 'face', id: f } : null;
+  /**
+   * Всё под курсором по порядку (pickList): ноль не выбирается (неподвижный знак), но конец выбранной линии в нём — ручка;
+   * own — части выбранного первыми (для перетаскивания ручек).
+   */
+  hits(x: number, y: number, own: boolean): Hit[] {
+    const B = this.B();
+    return pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
+  }
+  /** Что под курсором: первое из списка, части выбранного — первыми. */
+  pickAt(x: number, y: number): Hit | null { return this.hits(x, y, true)[0] ?? null; }
+  /**
+   * Касание для выбора: первое под курсором (части выбранного — первыми); ещё раз в то же место — следующее по порядку
+   * (что лежит под ним), по кругу.
+   */
+  clickPick(x: number, y: number): Hit | null {
+    const list = this.hits(x, y, false), key = (h: Hit) => `${h.kind[0]}:${h.id}`, keys = list.map(key).join(' '), c = this.cycle;
+    const again = !!c && Math.hypot(c.x - x, c.y - y) <= 4 && c.keys === keys && list.length > 0;
+    const first = this.pickAt(x, y), i = again ? (c!.i + 1) % list.length : Math.max(0, list.findIndex(h => first && key(h) === key(first)));
+    this.cycle = { x, y, keys, i }; return list[i] ?? null;
   }
   /** Ровная стена, которой принадлежит грань. */
   wallOfFace(fid: string): WallRec | undefined { return this.z.walls.find(w => w.faces.includes(fid)); }
@@ -562,7 +591,9 @@ export class App {
       return;
     }
     if (e.button === 1 || e.button === 2) { this.gesture = { kind: 'pan', x: e.offsetX, y: e.offsetY, moved: false }; return; }
-    const hit = this.tool ? null : this.pickAt(e.offsetX, e.offsetY);
+    // ручки выбранного работают и с инструментом (050): что рисуешь — выбрано, его узлы (и последний) можно потянуть;
+    // касание без движения — как прежде, шаг инструмента
+    const pk = this.pickAt(e.offsetX, e.offsetY), hit = this.tool ? (pk?.kind === 'node' && this.parts().nodes.has(pk.id) ? pk : null) : pk;
     if (hit?.kind === 'node') {
       // ручка выбранного (выбраны линии или грани) — поедет только выбранное; иначе — сама точка и всё, что к ней сходится
       const grip = this.parts().nodes.has(hit.id) && !this.sel.has(`n:${hit.id}`);
@@ -608,6 +639,9 @@ export class App {
     if (g.kind === 'node') {
       if (g.moved) {                                               // всё движение — один шаг отмены
         if (g.onto && mergeNodes(this.sc, g.onto, g.id!)) {        // бросил на точку — соединились
+          const ch = this.chain, kept = this.sc.nodes.has(g.onto) ? g.onto : g.id!;
+          if (ch && ch.node === g.id) ch.node = kept;
+          if (ch && ch.first === g.id) ch.first = kept;
           for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
           if (this.sc.nodes.has(g.onto) && g.onto !== this.sc.zero?.node && !g.grip) this.sel = new Set([`n:${g.onto}`]);
         }
@@ -619,11 +653,9 @@ export class App {
     if (g.kind === 'pan' || g.kind === 'orbit' || g.moved) return;
     if (this.tool === 'line') { this.lineClick(e.offsetX, e.offsetY); return; }
     if (this.tool === 'wall') { this.wallClick(e.offsetX, e.offsetY); return; }
-    const hit = this.pickAt(e.offsetX, e.offsetY);
+    const hit = this.clickPick(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) this.sel.clear();                // Shift или ⌘ — добавить к выбору или убрать из него
     if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (this.sel.has(k)) this.sel.delete(k); else this.sel.add(k); }
-    this.selFrom = this.turn();
-
     this.notice = ''; this.render();
   }
 
@@ -633,13 +665,16 @@ export class App {
    */
   private startDrag(g: NonNullable<App['gesture']>): void {
     const id = g.id!;
-    if (!g.grip) { this.sel = new Set([`n:${id}`]); this.selFrom = this.turn(); return; }
+    if (!g.grip) { this.sel = new Set([`n:${id}`]); return; }
     const parts = this.parts();
     const lines = [...this.sc.lines.values()].filter(l => l.a === id || l.b === id), faces = [...this.sc.faces.values()].filter(f => f.loop.includes(id));
     const selLines = lines.filter(l => parts.lines.has(l.id)).map(l => l.id), selFaces = faces.filter(f => this.sel.has(`f:${f.id}`)).map(f => f.id);
     // всё, что здесь сходится, выбрано — едет сама точка; но ноль не двигается никогда: от него отделяется выбранное
     if (selLines.length + selFaces.length === lines.length + faces.length && id !== this.sc.zero?.node) return;
-    const nid = detachNode(this.sc, id, selLines, selFaces); if (nid) g.id = nid;
+    const nid = detachNode(this.sc, id, selLines, selFaces); if (!nid) return;
+    g.id = nid; const ch = this.chain;                                     // цепочка идёт дальше от отделённого конца
+    if (ch?.node === id && ch.lines.some(l => selLines.includes(l))) ch.node = nid;
+    if (ch?.first === id && ch.lines.some(l => selLines.includes(l))) ch.first = nid;
   }
 
   // ---------- кадр ----------
@@ -663,7 +698,7 @@ export class App {
     const workD = this.workDepth(B);
     const g = this.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev,
-      start: this.chain && !this.chain.node ? this.chain.q : null, cut: this.look ? workD : undefined, grips: this.parts().nodes, mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
+      start: this.chain && !this.chain.node ? this.chain.q : null, cut: this.cutDepth(B), grips: this.parts().nodes, mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.renderTop(); this.renderMenu();
   }
 

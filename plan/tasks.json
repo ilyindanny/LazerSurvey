@@ -313,6 +313,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Решение 049: «Затянуть» — только плоские ячейки; неплоская грань — треугольниками. Сделано: запушено f902777, Actions №29 зелёный."
+    },
+    {
+      "id": "T024",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub",
+      "do": "Как T023: git status (чисто; файлы .git/stale-* — остатки замков ведущего, их можно удалить), git push --follow-tags origin main, дождаться GitHub Actions (Pages) — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Решение 050: единая схема «один мир»."
     }
   ]
 }

@@ -1,10 +1,10 @@
 // Приложение: камера видов, прилипание, выбор под курсором, документ зоны и отмена, удаление узла.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AXES, axisView, basis, faceView, fit, hint3d, lineView, project, turnAlong, unproject, wheelPx, wheelZooms, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
+import { AXES, axisView, basis, fit, hint3d, lookCandidates, orthoView, project, spanOf, turnAlong, unproject, wheelPx, wheelZooms, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
 import { History, newScene, newZone, pruneWalls, setWallHeight, wallRegular, zoneFromText, zoneToText, type WallRec } from '../src/app/doc.ts';
 import { fillLoop, loopOf, wallSegment } from '../src/app/tools.ts';
-import { pick, pickFace, snapPoint } from '../src/app/snap.ts';
+import { pick, pickFace, pickList, snapPoint } from '../src/app/snap.ts';
 import { deleteFace, deleteNode } from '../src/engine/edit.ts';
 import { Scene } from '../src/engine/scene.ts';
 import { toView, viewFrame } from '../src/engine/view.ts';
@@ -16,7 +16,7 @@ const cam = (t: Turn, extra: Partial<Cam> = {}): Cam => ({ ...t, s: 0.1, cx: 400
 
 test('камера: одна на все виды; экран → вид → экран без потерь; сверху фронт наверху, спереди высота вверх', () => {
   const sc = newScene(); const a = sc.node([1000, -800, 0]), b = sc.node([1300, 900, 0]); const l = sc.line(a, b);
-  const f = viewFrame(sc); const line = lineView(sc, f, l, FRONT)!.turn;
+  const f = viewFrame(sc); const line = turnAlong([0.3, -1, 0]); void l;
   for (const [name, t] of [['top', TOP], ['front', FRONT], ['line', line], ['3d', STD]] as const) {
     const c = cam(t); const B = basis(c);
     const q: V3 = [123, -456, 789]; const s = project(c, B, q);
@@ -39,14 +39,41 @@ test('«Орто» без выбора: ближайший прямой вид �
   nearV(basis(axisView({ yaw: 0.2, pitch: 0.3 }).turn).f, [0, -1, 0], 1e-12, 'спереди — от лазера на фронт');
 });
 
-test('«Орто» на линию: с той стороны, откуда её выбрали; на плане — вверх по экрану; направление линии роли не играет', () => {
-  // как в чертеже автора: верх и низ стены, нарисованные в разные стороны
-  const sc = newScene(); const p = (x: number, z: number) => sc.node(fromViewPt(viewFrame(sc), [x, 0, z]));
-  const lo = sc.line(p(1000, 0), p(2000, 0)), hi = sc.line(p(2000, 900), p(1000, 900));
-  const f = viewFrame(sc); const fOf = (id: string, from: Turn) => basis(lineView(sc, f, id, from)!.turn).f;
-  nearV(fOf(lo, TOP), fOf(hi, TOP), 1e-9, 'нижняя и верхняя — один вид'); nearV(fOf(lo, TOP), [0, -1, 0], 1e-9, 'с плана — как спереди');
-  nearV(fOf(hi, STD), [0, -1, 0], 1e-9, 'из обычного 3D — тоже спереди');
-  nearV(fOf(lo, { yaw: 3, pitch: 0.4 }), [0, 1, 0], 1e-9, 'выбрал сзади — сзади и покажет');
+test('«Орто» на линию (050): с той стороны, куда смотришь сейчас, наименьшим поворотом; направление линии роли не играет', () => {
+  // как в чертеже автора: верх и низ стены, нарисованные в разные стороны; граней нет
+  const lo: V3[] = [[1000, 0, 0], [2000, 0, 0]], hi: V3[] = [[2000, 0, 900], [1000, 0, 900]];
+  const fOf = (S: V3[], from: Turn) => basis(orthoView(S, [], from).turn).f;
+  nearV(fOf(lo, STD), fOf(hi, STD), 1e-9, 'нижняя и верхняя — один вид'); nearV(fOf(lo, STD), [0, -1, 0], 1e-9, 'из обычного 3D — спереди');
+  nearV(fOf(lo, TOP), [0, -1, 0], 1e-9, 'с плана — вертикальная плоскость через линию (как стена): спереди');
+  nearV(fOf([[0, 0, 0], [1000, 1000, 0]], TOP), [Math.SQRT1_2, -Math.SQRT1_2, 0], 1e-9, 'косая линия на плане — прямо на её стену');
+  nearV(fOf(lo, { yaw: 3, pitch: 0.4 }), [0, 1, 0], 1e-9, 'смотришь сзади — сзади и покажет');
+  // вертикальная линия без граней: ровно сбоку или спереди — что ближе, без косого вида
+  const vert: V3[] = [[2000, -500, 0], [2000, -500, 2400]];
+  nearV(fOf(vert, { yaw: -1.0, pitch: 0.3 }), [-1, 0, 0], 1e-9, 'больше смотришь справа — ровно справа'); assert.equal(orthoView(vert, [], { yaw: -1.0, pitch: 0.3 }).name, 'Справа');
+  nearV(fOf(vert, { yaw: -0.4, pitch: 0.3 }), [0, -1, 0], 1e-9, 'больше спереди — ровно спереди');
+  // та же линия на боковой стене: плоскость стены и берётся, даже если смотришь больше спереди
+  const side = { n: [1, 0, 0] as V3, p: [2000, 0, 0] as V3 };
+  nearV(basis(orthoView(vert, [side], { yaw: -0.4, pitch: 0.3 }).turn).f, [-1, 0, 0], 1e-9, 'линия на стене — вид на стену');
+});
+
+test('«Орто» (050): выбранное после поворота лежит плоско, поворот наименьший, вертикаль вверх, второй раз — то же', () => {
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const sets: V3[][] = [
+    [], [[100, 200, 300]], [[0, 0, 0], [1000, 0, 0]], [[0, 0, 0], [0, 0, 2000]], [[0, 0, 0], [700, 700, 0]], [[0, 0, 0], [1000, 0, 500]],
+    [[0, 0, 0], [1000, 0, 0], [1000, 0, 2000], [0, 0, 2000]], [[0, 0, 0], [0, 800, 0], [0, 800, 900]], [[0, 0, 0], [1000, 0, 0], [0, 1000, 0], [0, 0, 1000]],
+    [[0, 0, 0], [1000, 1000, 0], [1000, 1000, 2000]],
+  ];
+  for (let k = 0; k < 300; k++) {
+    const S = sets[k % sets.length]!, from: Turn = { yaw: rnd() * Math.PI, pitch: rnd() * Math.PI / 2 };
+    const v = orthoView(S, [], from), B = basis(v.turn), f0 = basis(from).f, cands = lookCandidates(S, []);
+    const best = Math.max(...cands.map(c => c[0] * f0[0] + c[1] * f0[1] + c[2] * f0[2]));
+    near(B.f[0] * f0[0] + B.f[1] * f0[1] + B.f[2] * f0[2], best, 1e-9, 'наименьший поворот: ближайший к взгляду из возможных');
+    if (S.length && spanOf(S).rank < 3) { const d = S.map(q => q[0] * B.f[0] + q[1] * B.f[1] + q[2] * B.f[2]); assert.ok(Math.max(...d) - Math.min(...d) <= 0.5, 'выбранное лежит плоско'); }
+    if (Math.abs(B.f[2]) < 0.999) { assert.ok(B.u[2] > 0, 'вертикаль вверх'); near(B.r[2], 0, 1e-9, 'горизонталь — по горизонтали'); }
+    const again = orthoView(S, [], v.turn); nearV(basis(again.turn).f, B.f, 1e-9, 'второй раз — тот же вид');
+  }
+  assert.equal(spanOf([]).rank, 0); assert.equal(spanOf([[0, 0, 0], [0, 0, 0.3]]).rank, 0); assert.equal(spanOf([[0, 0, 0], [5, 0, 0], [10, 0, 0.2]]).rank, 1);
+  assert.equal(spanOf([[0, 0, 0], [5, 0, 0], [0, 5, 0]]).rank, 2); assert.equal(spanOf([[0, 0, 0], [5, 0, 0], [0, 5, 0], [0, 0, 5]]).rank, 3);
 });
 
 test('из плоского вида в 3D: тот же взгляд, чуть подкрученный к обычному 3D', () => {
@@ -139,17 +166,18 @@ test('грань: прямо на неё с той стороны, откуда 
   const p = [at(0, 0), at(2000, 0), at(2000, 1500), at(0, 1500)];
   for (let i = 0; i < 4; i++) { sc.line(p[i]!, p[(i + 1) % 4]!); wallSegment(sc, w, p[i]!, p[(i + 1) % 4]!); }
   const fr = viewFrame(sc); const centre: V3 = [1000, 750, 1450];
+  const planeOf = (fid: string) => { const P = sc.faces.get(fid)!.loop.map(id => toView(fr, sc.p(id))); return { P, pl: { n: unitV(newellV(P)), p: P[0]! } }; };
   for (const fid of w.faces) {
-    const q0 = toView(fr, sc.p(sc.faces.get(fid)!.loop[0]!)), q1 = toView(fr, sc.p(sc.faces.get(fid)!.loop[2]!));
+    const { P, pl } = planeOf(fid); const q0 = P[0]!, q1 = P[2]!;
     const mid: V3 = [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2, 1450]; const out: V3 = [mid[0] - centre[0], mid[1] - centre[1], 0];
-    const inside = basis(faceView(sc, fr, fid, turnAlong(out))!.turn), outside = basis(faceView(sc, fr, fid, turnAlong([-out[0], -out[1], 0]))!.turn);
-    assert.ok(inside.f[0] * out[0] + inside.f[1] * out[1] > 0, `на ${fid} изнутри: выбрал изнутри — изнутри и смотрим`);
-    assert.ok(outside.f[0] * out[0] + outside.f[1] * out[1] < 0, `на ${fid} снаружи: выбрал снаружи — снаружи и смотрим`);
+    const inside = basis(orthoView(P, [pl], turnAlong(out)).turn), outside = basis(orthoView(P, [pl], turnAlong([-out[0], -out[1], 0])).turn);
+    assert.ok(inside.f[0] * out[0] + inside.f[1] * out[1] > 0, `на ${fid} изнутри: смотришь изнутри — изнутри и показывает`);
+    assert.ok(outside.f[0] * out[0] + outside.f[1] * out[1] < 0, `на ${fid} снаружи: смотришь снаружи — снаружи и показывает`);
     near(inside.u[2], 1, 1e-9, 'высота вверх');
   }
-  const floor = fillLoop(sc, p)!;
-  nearV(basis(faceView(sc, fr, floor, STD)!.turn).f, [0, 0, -1], 1e-9, 'пол сверху — сверху');
-  nearV(basis(faceView(sc, fr, floor, { yaw: 0.3, pitch: -0.4 })!.turn).f, [0, 0, 1], 1e-9, 'пол выбрал снизу — снизу');
+  const floor = fillLoop(sc, p)!; const fl = planeOf(floor);
+  nearV(basis(orthoView(fl.P, [fl.pl], STD).turn).f, [0, 0, -1], 1e-9, 'на пол сверху — сверху');
+  nearV(basis(orthoView(fl.P, [fl.pl], { yaw: 0.3, pitch: -0.4 }).turn).f, [0, 0, 1], 1e-9, 'на пол снизу — снизу');
   // выбор спереди: без разреза — ближняя к зрителю (задняя, y=1500); разрез по рабочей плоскости (через ноль) — передняя
   const cam: Cam = { ...FRONT, s: 0.2, cx: 500, cy: 400 }; const B = basis(cam);
   const faces = [...sc.faces.values()].map(f => ({ id: f.id, pts: f.loop.map(id => toView(fr, sc.p(id))) }));
@@ -202,6 +230,9 @@ test('выбор: части выбранного — первыми; прили
   const far = { nodes: new Set(['a2', 'b2']), lines: new Set(['far']) };
   assert.equal(pick(c, B, nodes, segs, mid.x, mid.y, 10, 6, far)!.id, 'far', 'выбрана дальняя — её линия');
   assert.equal(pick(c, B, nodes, segs, end.x, end.y, 10, 6, far)!.id, 'a2', 'и её узел — ручка');
+  // совпали на экране (стена ребром): по порядку — ближняя, потом дальняя; разрез по дальней — ближняя срезана, уходит в конец
+  assert.deepEqual(pickList(c, B, nodes, segs, [], mid.x, mid.y, { nodePx: 10, linePx: 6 }).map(h => h.id), ['near', 'far'], 'ближняя к зрителю — первой, касание ещё раз — дальняя');
+  assert.deepEqual(pickList(c, B, nodes, segs, [], mid.x, mid.y, { nodePx: 10, linePx: 6, cut: 500 }).map(h => h.id), ['far', 'near'], 'работаешь на дальней плоскости — она первой');
   // прилипание в плоском виде: узел на рабочей плоскости — соединиться; узел с другой глубины — только его проекция
   const on = snapPoint(c, B, nodes, end.x, end.y, -500, { step: 100, nodePx: 12, orthoPx: 8, grid: true });
   assert.equal(on!.node, 'a1', 'на плоскости (глубина −500 — это y = 500) — тот узел, что на ней');
@@ -216,3 +247,6 @@ test('колесо: на Windows и Linux мышью приближает, на 
   assert.equal(wheelPx(3, 1), 99); assert.equal(wheelPx(1000, 0), 300); assert.equal(wheelPx(-100, 0), -100);
   const c = cam(TOP, { s: 0.2 }); zoomAt(c, Math.exp(-wheelPx(-100, 0) * 0.0018), 300, 300); assert.ok(c.s > 0.2 && c.s < 0.25, 'щелчок колеса — около 1,2 раза');
 });
+
+const newellV = (P: V3[]): V3 => { const n: V3 = [0, 0, 0]; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); } return n; };
+const unitV = (v: V3): V3 => { const L = Math.hypot(...v); return [v[0] / L, v[1] / L, v[2] / L]; };

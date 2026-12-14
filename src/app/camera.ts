@@ -1,9 +1,7 @@
 // Камера — одна на всё приложение. Поворот (yaw — вокруг вертикали, pitch — наклон вниз), масштаб и сдвиг; без
 // перспективы. Плоские виды («Орто») — та же камера, повёрнутая точно на плоскость; 3D — та же камера, повёрнутая
 // свободно. Поэтому переход между видами — просто плавный поворот этой камеры.
-import type { Scene } from '../engine/scene.ts';
-import { dot, norm, scale, unit, type V3 } from '../engine/vec.ts';
-import { toView, type ViewFrame } from '../engine/view.ts';
+import { cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 
 /** Поворот камеры. */
 export interface Turn { yaw: number; pitch: number }
@@ -35,8 +33,11 @@ export function newell(P: V3[]): V3 {
   return n;
 }
 
-/** Плоский вид: как повёрнута камера, как он называется и точка плоскости, в которой рисуем. */
-export interface View { name: string; turn: Turn; at: V3 }
+/**
+ * Плоский вид: как повёрнута камера, как он называется и точка плоскости, в которой рисуем. cut — вид открыт на выбранное:
+ * разрез по этой плоскости (что перед ней — светлее и не мешает), держится, пока ты в этом виде.
+ */
+export interface View { name: string; turn: Turn; at: V3; cut?: boolean }
 
 const Q = Math.PI / 2;
 /** Прямые виды вдоль осей. Спереди — от лазера на фронт; слева — с левой стороны вправо и т. д. */
@@ -56,29 +57,51 @@ export function axisView(t: Turn): View {
   return { name, turn: { yaw, pitch }, at: [0, 0, 0] };
 }
 
+/** Как лежат точки: 0 — одна точка (или ничего), 1 — на одной прямой (dir), 2 — в одной плоскости (n), 3 — объёмом. */
+export function spanOf(P: V3[], tol = 0.5): { rank: 0 | 1 | 2 | 3; dir: V3; n: V3 } {
+  const zero: V3 = [0, 0, 0]; if (!P.length) return { rank: 0, dir: zero, n: zero };
+  const p0 = P[0]!, far = (fn: (p: V3) => number) => P.reduce((a, p) => (fn(p) > fn(a) ? p : a));
+  const p1 = far(p => norm(sub(p, p0))); if (norm(sub(p1, p0)) <= tol) return { rank: 0, dir: zero, n: zero };
+  const dir = unit(sub(p1, p0)), off = (p: V3) => norm(cross(sub(p, p0), dir));
+  const p2 = far(off); if (off(p2) <= tol) return { rank: 1, dir, n: zero };
+  const n = unit(cross(dir, sub(p2, p0)));
+  return { rank: P.every(p => Math.abs(dot(sub(p, p0), n)) <= tol) ? 2 : 3, dir, n };
+}
+
+const AXIS_DIRS: V3[] = [[0, -1, 0], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, -1], [0, 0, 1]];
+const VIEW_NAME = ['Спереди', 'Сзади', 'Слева', 'Справа', 'Сверху', 'Снизу'];   // куда смотришь: вглубь, к лазеру, вправо (стоишь слева)…
+
 /**
- * Прямо на плоскость с нормалью n, с той стороны, откуда на неё смотрели (from). Если плоскость была видна ребром
- * (стена на плане) — со стороны горизонтального взгляда: на плане это вверх по экрану.
+ * Откуда можно смотреть прямо, чтобы выбранное лежало плоско (решение 050). В плоскости — две стороны её нормали.
+ * Линия — вертикальная плоскость через неё (как стена, к которой она относится); у вертикальной линии таких много:
+ * плоскость грани, на которой она лежит, а если такой нет — ровно по осям. Точка, ничего или объём — шесть осей.
+ * planes — плоскости граней (нормаль и точка).
  */
-function planeView(n: V3, at: V3, from: Turn, name: string): View {
-  let f = unit(n); const side = dot(f, basis(from).f);
-  if ((Math.abs(side) > 1e-6 ? side : dot(f, ahead(from))) < 0) f = scale(f, -1);
+export function lookCandidates(S: V3[], planes: { n: V3; p: V3 }[], tol = 0.5): V3[] {
+  const sp = spanOf(S, tol), both = (v: V3): V3[] => [v, scale(v, -1)];
+  if (sp.rank === 2) return both(sp.n);
+  if (sp.rank !== 1) return AXIS_DIRS;
+  if (Math.abs(sp.dir[2]) < 0.999) return both(unit(cross(sp.dir, [0, 0, 1])));
+  const own = planes.filter(pl => Math.abs(pl.n[2]) < 1e-3 && S.every(q => Math.abs(dot(sub(q, pl.p), pl.n)) <= tol)).flatMap(pl => both(pl.n));
+  const raw = own.length ? own : AXIS_DIRS.slice(0, 4);
+  return raw.filter((v, i) => raw.findIndex(w => dot(v, w) > 1 - 1e-9) === i);
+}
+
+/**
+ * «Орто» (решение 050): наименьший поворот к прямому виду, в котором выбранное лежит плоско. Из кандидатов — тот, что
+ * ближе всего к нынешнему взгляду; если выбранное видно ребром (поровну) — с той стороны, откуда пришёл (back — вид,
+ * с которого ушёл на план), иначе — куда смотришь по горизонтали.
+ * Вертикаль остаётся вверх; прямо сверху или снизу — поворот вокруг вертикали к ближайшим 90° (план не крутится).
+ * Плоскость рисования — через выбранное (не лежит плоско — через его дальнюю точку), без выбранного — через ноль.
+ */
+export function orthoView(S: V3[], planes: { n: V3; p: V3 }[], from: Turn, back?: Turn): View {
+  const f0 = basis(from).f, ah = back ? basis(back).f : ahead(from);
+  const better = (v: V3, a: V3) => { const d = dot(v, f0) - dot(a, f0); return d > 1e-6 || (d > -1e-6 && dot(v, ah) > dot(a, ah) + 1e-6); };
+  const f = lookCandidates(S, planes).reduce((a, v) => (better(v, a) ? v : a));
   const turn = Math.abs(f[2]) > 0.999 ? { yaw: yaw90(from.yaw), pitch: f[2] < 0 ? Q : -Q } : turnAlong(f);
-  return { name, turn, at };
-}
-
-/** Выбранная грань: прямо на её плоскость, с той стороны, откуда её выбрали. */
-export function faceView(sc: Scene, frame: ViewFrame, id: string, from: Turn): View | null {
-  const fc = sc.faces.get(id); if (!fc) return null;
-  const P = fc.loop.map(x => toView(frame, sc.p(x))); const n = newell(P);
-  return norm(n) < 1e-9 ? null : planeView(n, P[0]!, from, 'По грани');
-}
-
-/** Выбранная линия: прямо на вертикальную плоскость вдоль неё, с той стороны, откуда её выбрали. */
-export function lineView(sc: Scene, frame: ViewFrame, id: string, from: Turn): View | null {
-  const l = sc.lines.get(id); if (!l) return null;
-  const a = toView(frame, sc.p(l.a)), b = toView(frame, sc.p(l.b)); const d: V3 = [b[0] - a[0], b[1] - a[1], 0];
-  return planeView(norm(d) > 1e-6 ? [d[1], -d[0], 0] : ahead(from), a, from, 'По линии');
+  const k = AXIS_DIRS.findIndex(a => dot(a, f) > 0.9999);
+  const at = S.length ? S.reduce((a, q) => (dot(q, f) > dot(a, f) ? q : a)) : ([0, 0, 0] as V3);
+  return { name: k >= 0 ? VIEW_NAME[k]! : 'По выбранному', turn, at, cut: S.length > 0 };
 }
 
 /** Тот же плоский вид: поворот камеры и плоскость совпадают. */

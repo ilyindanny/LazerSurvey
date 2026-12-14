@@ -48,10 +48,10 @@ with sync_playwright() as p:
 
     # --- уровень по выбранному: верхняя линия стены → «Орто» на неё → ещё раз «Орто» — план на высоте линии ---
     top_line = S("""(() => { const a = window.__app, w = a.z.walls[0]; return [...a.sc.lines.values()].find(l => l.a === w.top[0] && l.b === w.top[1] || l.a === w.top[1] && l.b === w.top[0]).id; })()""")
-    S(f"window.__app.go3d(); window.__app.sel = new Set(['l:{top_line}']); window.__app.selFrom = null; window.__app.render()")
+    S(f"window.__app.go3d(); window.__app.sel = new Set(['l:{top_line}']); window.__app.render()")
     pg.click('button[data-act="ortho"]'); n1 = name(); pg.click('button[data-act="ortho"]'); n2 = name()
     depth = S("(() => { const a = window.__app; return -a.workDepth(a.B()); })()")
-    check((n1, n2) == ('По линии', 'Сверху') and abs(depth - 2700) < 1e-6, f'«Орто» с верхней линии — по линии, потом план на её высоте ({n1}, {n2}, {depth})')
+    check(n1 in ('Спереди', 'Сзади', 'Слева', 'Справа') and n2 == 'Сверху' and abs(depth - 2700) < 1e-6, f'«Орто» с верхней линии — на её стену, потом план на её высоте ({n1}, {n2}, {depth})')
     pg.click('button[data-tool="line"]'); center([500, -400, 2700]); click([300, -300, 2700]); click([800, -300, 2700]); pg.click('button[data-act="finish"]')
     zs = S("[...window.__app.sc.nodes.keys()].map(id => window.__v(id)).filter(v => v[1] === -300).map(v => v[2])")
     check(zs == [2700, 2700], f'на плане линия легла на высоту верхней линии стены: {zs}')
@@ -60,7 +60,7 @@ with sync_playwright() as p:
     # --- разрез: вид изнутри на стену — стена напротив не закрывает её заливкой ---
     S("window.__app.go3d(); Object.assign(window.__app.cam, { yaw: 0, pitch: 0.1 }); window.__app.render()")
     far = S(f"""(() => {{ const a = window.__app; return a.z.walls[0].faces.find(f => a.sc.faces.get(f).loop.every(id => window.__v(id)[1] === -1500)); }})()""")
-    S(f"window.__app.sel = new Set(['f:{far}']); window.__app.selFrom = {{ yaw: 0, pitch: 0.1 }}; window.__app.render()")
+    S(f"window.__app.sel = new Set(['f:{far}']); window.__app.render()")
     pg.click('button[data-act="ortho"]'); S("window.__app.sel.clear(); window.__app.render()")
     x, y = at([1130, -1500, 1270])                                 # мимо линий сетки
     px = S(f"Array.from(document.querySelector('canvas').getContext('2d').getImageData({x} * devicePixelRatio, {y} * devicePixelRatio, 1, 1).data)")

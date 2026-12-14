@@ -93,58 +93,62 @@ export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number
 /** Что выбрано и его части: узлы выбранного (у линии — концы, у грани — углы) и линии (у грани — её рёбра). */
 export interface Parts { nodes: Set<string>; lines: Set<string> }
 
-/**
- * Что под курсором: узел (ближе nodePx) или линия (ближе linePx), ближайшее на экране; совпали на экране — ближе к
- * глубине pref (в плоском виде — к рабочей плоскости). Части выбранного (prefer) — первыми: его узлы, потом его линии,
- * потом всё остальное. Узел only берётся только как часть выбранного (ноль: сам не выбирается, а конец линии в нём — ручка).
- */
-export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y: number, nodePx = 10, linePx = 6, prefer?: Parts, pref = NEAR, only?: string): { kind: 'node' | 'line'; id: string } | null {
-  const near = (ns: Pt[], ls: Seg[]) => {
-    const n = nearNode(cam, B, ns, x, y, nodePx, pref); if (n) return { kind: 'node' as const, id: n.p.id };
-    // совпали на экране — ближе к глубине pref; лежат одна на другой — короткая (нарисованная поверх длинной)
-    let best: { id: string; d: number; z: number; L: number } | null = null;
-    for (const l of ls) {
-      const a = project(cam, B, l.a), b = project(cam, B, l.b); const ex = b.x - a.x, ey = b.y - a.y; const L2 = ex * ex + ey * ey;
-      const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / L2)) : 0;
-      const d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y), z = Math.abs((a.d + b.d) / 2 - pref), L = Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]);
-      const tie = best && Math.abs(d - best.d) <= 1, zTie = best && Math.abs(z - best.z) <= 1;
-      if (d <= linePx && (!best || d < best.d - 1 || (tie && z < best.z - 1) || (tie && zTie && L < best.L))) best = { id: l.id, d, z, L };
-    }
-    return best ? { kind: 'line' as const, id: best.id } : null;
-  };
-  if (prefer) { const own = near(nodes.filter(p => prefer.nodes.has(p.id)), segs.filter(l => prefer.lines.has(l.id))); if (own) return own; }
-  return near(only ? nodes.filter(p => p.id !== only) : nodes, segs);
-}
+/** Что под курсором. */
+export type Hit = { kind: 'node' | 'line' | 'face'; id: string };
 
 /**
- * Грань под курсором: внутри её проекции (вырожденные — ребром к зрителю — не берутся), ближайшая к зрителю.
- * cutDepth — плоский вид как разрез по рабочей плоскости: грани между зрителем и плоскостью (стена позади, потолок
- * на виде сверху) уступают тем, что на ней и за ней; если под курсором только они — берутся они.
+ * Всё, что под курсором, по порядку (решение 050). Ряды: части выбранного (prefer: его узлы, потом линии — ручки),
+ * узлы, линии, грани. В ряду: что не срезано раньше срезанного (целиком перед рабочей плоскостью cut), потом ближе на
+ * экране, потом ближе к зрителю, потом короче (у граней — меньше). Узел skip (ноль) берётся только как часть выбранного.
+ * Касание в то же место ещё раз берёт следующее из списка — так достаётся то, что лежит под другим.
  */
+export function pickList(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], faces: Poly[], x: number, y: number,
+  o: { nodePx: number; linePx: number; prefer?: Parts; cut?: number; skip?: string }): Hit[] {
+  type C = { hit: Hit; cut: boolean; d: number; z: number; L: number };
+  const away = (z: number) => o.cut !== undefined && z < o.cut - 1;
+  const cmp = (a: C, b: C) => (a.cut !== b.cut ? (a.cut ? 1 : -1) : Math.abs(a.d - b.d) > 1 ? a.d - b.d : Math.abs(a.z - b.z) > 1 ? a.z - b.z : a.L - b.L);
+  const ns: C[] = [], ls: C[] = [], fs: C[] = [];
+  for (const p of nodes) {
+    const s = project(cam, B, p.q), d = Math.hypot(s.x - x, s.y - y);
+    if (d <= o.nodePx) ns.push({ hit: { kind: 'node', id: p.id }, cut: away(s.d), d, z: s.d, L: 0 });
+  }
+  for (const l of segs) {
+    const a = project(cam, B, l.a), b = project(cam, B, l.b), ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
+    const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / L2)) : 0, d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y);
+    if (d <= o.linePx) ls.push({ hit: { kind: 'line', id: l.id }, cut: away(Math.max(a.d, b.d)), d, z: a.d + t * (b.d - a.d), L: Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]) });
+  }
+  const u = (x - cam.cx) / cam.s, v = (cam.cy - y) / cam.s;
+  for (const f of faces) for (const pts of pieces(f.pts)) {
+    const P = pts.map(q => project(cam, B, q));
+    let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
+    if (Math.abs(area) / 2 < 20) continue;
+    let inside = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i]!, b = P[j]!; if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside; }
+    if (!inside) continue;
+    const n = newell(pts), nf = dot(n, B.f);           // глубина самой грани под курсором: где луч взгляда пересекает её плоскость
+    const z = Math.abs(nf) > 1e-12 ? (dot(n, pts[0]!) - u * dot(n, B.r) - v * dot(n, B.u)) / nf : P.reduce((s, p) => s + p.d, 0) / P.length;
+    fs.push({ hit: { kind: 'face', id: f.id }, cut: away(z), d: 0, z, L: Math.abs(area) });
+  }
+  const own = o.prefer ? [...ns.filter(c => o.prefer!.nodes.has(c.hit.id)).sort(cmp), ...ls.filter(c => o.prefer!.lines.has(c.hit.id)).sort(cmp)] : [];
+  const all = [...own, ...ns.filter(c => c.hit.id !== o.skip).sort(cmp), ...ls.sort(cmp), ...fs.sort(cmp)].map(c => c.hit);
+  return all.filter((h, i) => all.findIndex(g => g.kind === h.kind && g.id === h.id) === i);
+}
+
+/** Первое под курсором из узлов и линий (pickList без граней). */
+export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y: number, nodePx = 10, linePx = 6, prefer?: Parts, cut?: number, skip?: string): { kind: 'node' | 'line'; id: string } | null {
+  return (pickList(cam, B, nodes, segs, [], x, y, { nodePx, linePx, prefer, cut, skip })[0] as { kind: 'node' | 'line'; id: string } | undefined) ?? null;
+}
+
 /** Плоские куски грани: плоская — она сама; неплоская — треугольниками, как в DXF (видна и выбирается с любой стороны). */
 export function pieces(P: V3[]): V3[][] {
   if (flatness(P) <= FLAT_MM) return [P];
   const fr = faceFrame(P); return triangulate(P.map(p => to2(fr, p)), []).map(t => t.map(i => P[i]!));
 }
 
+/**
+ * Грань под курсором (первая из pickList): внутри её проекции (ребром к зрителю — не берётся), ближайшая к зрителю, из
+ * лежащих в одной плоскости — меньшая (фигура на стене — поверх стены); перед разрезом cutDepth — после остальных.
+ */
 export function pickFace(cam: Cam, B: Basis, faces: Poly[], x: number, y: number, cutDepth?: number): string | null {
-  let best: { id: string; d: number; back: boolean; ar: number } | null = null;
-  for (const f of faces.flatMap(f => pieces(f.pts).map(pts => ({ id: f.id, pts })))) {
-    const P = f.pts.map(q => project(cam, B, q));
-    let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
-    if (Math.abs(area) / 2 < 20) continue;
-    let inside = false;
-    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
-      const a = P[i]!, b = P[j]!;
-      if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-    }
-    if (!inside) continue;
-    // глубина самой грани под курсором (не средняя по углам): где луч взгляда пересекает её плоскость
-    const n = newell(f.pts), nf = dot(n, B.f), u = (x - cam.cx) / cam.s, v = (cam.cy - y) / cam.s;
-    const d = Math.abs(nf) > 1e-12 ? (dot(n, f.pts[0]!) - u * dot(n, B.r) - v * dot(n, B.u)) / nf : P.reduce((s, p) => s + p.d, 0) / P.length;
-    const back = cutDepth !== undefined && d < cutDepth - 1, ar = Math.abs(area);
-    // впереди — ближняя; в одной плоскости (фигура, нарисованная на стене) — меньшая: она лежит поверх
-    if (!best || (best.back && !back) || (best.back === back && (d < best.d - 0.5 || (Math.abs(d - best.d) <= 0.5 && ar < best.ar)))) best = { id: f.id, d, back, ar };
-  }
-  return best?.id ?? null;
+  return pickList(cam, B, [], [], faces, x, y, { nodePx: 0, linePx: 0, cut: cutDepth })[0]?.id ?? null;
 }

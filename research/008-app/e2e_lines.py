@@ -45,7 +45,7 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
     # линия на другой глубине: сверху дорисовать заднюю кромку балки на 2100 (y = −600), потом спереди — переднюю
     S("window.__app.show('top')"); center([600, -300, 0])
-    S("window.__app.look = { ...window.__app.look, at: [0, 0, 2100] }; window.__app.render()")       # план на высоте 2100
+    S("window.__app.sel.clear(); window.__app.look = { ...window.__app.look, at: [0, 0, 2100] }; window.__app.render()")   # план на высоте 2100 (выбранное задавало бы свою)
     pg.click('button[data-tool="line"]'); click([0, -600, 0]); click([1200, -600, 0]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
     check(node_at([0, -600, 2100]) and node_at([1200, -600, 2100]), 'сверху на уровне 2100 — задняя кромка балки')
     S("window.__app.sel.clear(); window.__app.show('front')"); center([600, 0, 1800])
