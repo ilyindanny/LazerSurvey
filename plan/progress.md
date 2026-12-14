@@ -2,6 +2,10 @@
 
 Новые записи сверху. Формат: дата, номер задания, что сделано, доказательство (вывод команды, адрес для проверки), что осталось или мешает.
 
+## 2026-12-14 — T021: отправлено на GitHub
+- `git push --follow-tags origin main`: `3b85203..d14aa42`. GitHub Actions №25 — success. Сайт отдаёт новую сборку (`index-Cl2QeFYQ.js`). Пустые файлы `.git/stale-*` удалены.
+- Перед пушем: `typecheck` и `build` чисто, `npm test` 100 из 100; браузерные: `e2e` 23/23, `e2e_lines` 21/21, `e2e_numbers` 46/46, `e2e_stage2` 24/24, `e2e_touch` 5/5, `e2e_edit` 12/13 (та же проверка колеса под Linux; с подменой системы 13/13).
+
 ## 2026-12-14 — T020: отправлено на GitHub
 - `git push --follow-tags origin main`: `a4c6179..9b2f8c9`. GitHub Actions №23 — success. Сайт отдаёт новую сборку (`index-CL666QfI.js`), ошибок страницы нет. Четыре пустых файла `.git/stale-*` удалены.
 - Перед пушем: `typecheck` и `build` чисто, `npm test` 100 из 100; браузерные: `e2e` 23/23, `e2e_lines` 16/16, `e2e_numbers` 46/46, `e2e_stage2` 24/24, `e2e_touch` 5/5, `e2e_edit` 12/13.
