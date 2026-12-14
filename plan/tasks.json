@@ -245,14 +245,14 @@
     {
       "id": "T018",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub",
       "do": "В папке проекта: git status (должно быть чисто), git push --follow-tags origin main. Дождаться GitHub Actions (Pages): typecheck, test, build — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "git status -sb показывает main без «ahead»; метка old-ui есть на GitHub; сайт https://ilyindanny.github.io/LazerSurvey/ открывается с кнопками «Орто» и «3D». Строка в plan/progress.md.",
-      "notes": "Ведущий не может пушить сам (SSH из его окружения недоступен). Задание поставлено по просьбе автора 2026-12-14."
+      "notes": "Ведущий не может пушить сам (SSH из его окружения недоступен). Задание поставлено по просьбе автора 2026-12-14. Сделано: запушено aa22bbf, Actions №18 зелёный, на сайте «Орто» и «3D»."
     }
   ]
 }
