@@ -118,7 +118,8 @@ export class Input {
       this.app.cam.cx += mid.x - g.mid!.x; this.app.cam.cy += mid.y - g.mid!.y; zoomAt(this.app.cam, d / g.d0!, mid.x, mid.y);
       g.d0 = d; g.mid = mid; this.app.render(); return;
     }
-    if (g && !g.moved && Math.hypot(x - g.x, y - g.y) > 4) g.moved = true;
+    // сдвинулся — уже не касание: 4 экранных пункта (на телефоне раскладка уменьшена — в её точках это втрое больше)
+    if (g && !g.moved && Math.hypot(x - g.x, y - g.y) > (this.app.touch ? 4 / this.app.screenK() : 4)) g.moved = true;
     if (g?.kind === 'pan') { this.app.cam.cx += x - g.x; this.app.cam.cy += y - g.y; g.x = x; g.y = y; this.app.render(); return; }
     if (g?.kind === 'press' && g.moved && !this.app.look) { g.kind = 'orbit'; g.pivot = this.app.views.pivot(); this.app.snap = null; }   // в 3D тянуть — повернуть
     if (g?.kind === 'press' && g.moved && this.app.look && !this.app.tool) { g.kind = 'box'; g.x0 = g.x; g.y0 = g.y; this.app.snap = null; }   // в плоском — рамка
@@ -170,8 +171,10 @@ export class Input {
       }
       this.app.notice = ''; this.app.render(); return;
     }
-    if (g.kind === 'pan' || g.kind === 'orbit' || g.moved) return;
+    if (g.kind === 'pan' || g.kind === 'orbit') return;
+    // с инструментом палец (и мышь) — курсор: ведёшь — видно, куда встанет точка, отпустил — она там и встала
     const tool = this.app.current(); if (tool) { tool.click(this.app, e.offsetX, e.offsetY); return; }
+    if (g.moved) return;
     const hit = this.app.clickPick(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) this.app.sel.clear();                // Shift или ⌘ — добавить к выбору или убрать из него
     if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (this.app.sel.has(k)) this.app.sel.delete(k); else this.app.sel.add(k); }
