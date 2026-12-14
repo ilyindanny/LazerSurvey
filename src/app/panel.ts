@@ -26,6 +26,8 @@ export class Panel {
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.sel.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.app.views.lookName()}</div>`);
+    const cy = this.app.cycleInfo();                               // наложенное под курсором: касание ещё раз — следующее
+    if (cy) info.push(`<div class="m">Здесь ${cy.n} одно под другим: взято ${cy.i + 1}-е, коснись ещё раз — следующее</div>`);
     const fields = this.app.numbers.fields(); const byKey = new Map(fields.map(x => [x.key, x]));
     const fld = (key: string) => this.fieldHtml(byKey.get(key)!);
     const props: string[] = [];

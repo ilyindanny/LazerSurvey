@@ -9,6 +9,9 @@ INSTALL = open(__file__.replace('e2e_select.py', 'e2e_lines.py')).read().split('
 LINES = """(segs) => { const a = window.__app, sc = a.sc, f = a.frame(); const ids = [];
   const V = (p) => sc.node([0,1,2].map(k => f.origin[k] + p[0]*f.x[k] + p[1]*f.y[k] + p[2]*f.z[k]));
   a.change(() => { for (const [p, q] of segs) ids.push(sc.line(V(p), V(q))); }); return ids; }"""
+FACES = """(loops) => { const a = window.__app, sc = a.sc, f = a.frame(); const ids = [];
+  const V = (p) => sc.node([0,1,2].map(k => f.origin[k] + p[0]*f.x[k] + p[1]*f.y[k] + p[2]*f.z[k]));
+  a.change(() => { for (const L of loops) { const n = L.map(V); n.forEach((x, i) => sc.line(x, n[(i + 1) % n.length])); ids.push(sc.face(n)); } }); return ids; }"""
 SQUARE = [[[0, 0, 0], [1000, 0, 0]], [[1000, 0, 0], [1000, 0, 1000]], [[1000, 0, 1000], [0, 0, 1000]], [[0, 0, 1000], [0, 0, 0]], [[2000, 0, 0], [3000, 0, 0]]]
 with sync_playwright() as p:
     b = p.chromium.launch()
@@ -63,6 +66,16 @@ with sync_playwright() as p:
     drag(at([-500, 0, 300]), at([-200, 0, 300]))
     check(S("window.__app.sc.lines.size") == n_l + 1, 'и следующая — тоже: линия до места, где отпустил')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    # стены одна за другой в 3D: касание — ближняя, ещё раз в то же место — следующая за ней, потом третья, потом снова первая
+    S("window.__app.sel.clear(); window.__app.setTool(null)")
+    walls = S(FACES, [[[0, -y, 0], [2000, -y, 0], [2000, -y, 2000], [0, -y, 2000]] for y in (3000, 4000, 5000)])
+    S("(() => { const a = window.__app; a.go3d(); Object.assign(a.cam, { yaw: 0.3, pitch: 0.25, s: 0.15 }); a.render(); })()"); center([1000, -4000, 1000])
+    q = at([1000, -3000, 1000]); got = []
+    for _ in range(4): pg.mouse.click(*q); got.append(S("[...window.__app.sel][0] || ''"))
+    check(got == ['f:' + w for w in walls] + ['f:' + walls[0]], f'касания в одно место: ближняя, вторая, третья, снова ближняя: {got} ({walls})')
+    pg.mouse.click(*q); hint = S("document.getElementById('info').innerText")
+    check('3 одно под другим' in hint and '2-е' in hint, f'в меню видно, сколько здесь и какое взято: {hint!r}')
+    pg.screenshot(path=f'{OUT}/sel_cycle.png')
     check(not errors, f'ошибок нет {errors}')
     ctx.close()
 
@@ -99,6 +112,15 @@ with sync_playwright() as p:
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); pg.wait_for_timeout(50)
     check(S("window.__app.sc.lines.size") == n0 + 2, 'касание с дрожью пальца ставит точку')
     pg.screenshot(path=f'{OUT}/sel_phone_line.png')
+    pg.tap('button[data-act="finish"]'); S("window.__app.sel.clear(); window.__app.render()")
+    walls = S(FACES, [[[0, -y, 0], [2000, -y, 0], [2000, -y, 2000], [0, -y, 2000]] for y in (3000, 4000)])
+    S("(() => { const a = window.__app; a.go3d(); Object.assign(a.cam, { yaw: 0.3, pitch: 0.25, s: 0.15 }); const B = a.B(), q = [1000, -3500, 1000]; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 400 - a.cam.s*d(q, B.r); a.cam.cy = 300 + a.cam.s*d(q, B.u); a.render(); })()")
+    x, y = S("window.__scr([1000, -3000, 1000])"); got = []
+    for dx, dy in [(0, 0), (9, -6), (-6, 9)]:                     # палец каждый раз чуть мимо (2–3 пункта)
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': pt(x + dx, y + dy)})
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); pg.wait_for_timeout(30)
+        got.append(S("[...window.__app.sel][0] || ''"))
+    check(got == ['f:' + walls[0], 'f:' + walls[1], 'f:' + walls[0]], f'пальцем, чуть мимо: ближняя, за ней, снова ближняя: {got}')
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f"\n{sum(ok)} из {len(ok)}"); sys.exit(0 if all(ok) else 1)

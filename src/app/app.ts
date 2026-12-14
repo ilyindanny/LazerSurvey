@@ -44,7 +44,7 @@ export class App {
   /** Вид, на который «Орто» вернётся с вида сверху (решение 044). */
   orthoBack: View | null = null;
   /** Последнее касание для выбора: где, что было под ним и что из этого взято (для перебора наложенного). */
-  cycle: { x: number; y: number; keys: string; i: number } | null = null;
+  cycle: { x: number; y: number; i: number; n: number; got: string } | null = null;
   /** Плавный поворот камеры между видами; время — в настройках. */
   anim: { from: Turn; to: Turn; s0: number; s1: number; p: V3; x0: number; y0: number; x1: number; y1: number; t0: number; ms: number; target: View | null } | null = null;
   turnMs: number = appCfg.viewTurnMs;
@@ -230,10 +230,17 @@ export class App {
    * (что лежит под ним), по кругу.
    */
   clickPick(x: number, y: number): Hit | null {
-    const list = this.hits(x, y, false), key = (h: Hit) => `${h.kind[0]}:${h.id}`, keys = list.map(key).join(' '), c = this.cycle;
-    const again = !!c && Math.hypot(c.x - x, c.y - y) <= 4 && c.keys === keys && list.length > 0;
-    const first = this.pickAt(x, y), i = again ? (c!.i + 1) % list.length : Math.max(0, list.findIndex(h => first && key(h) === key(first)));
-    this.cycle = { x, y, keys, i }; return list[i] ?? null;
+    const list = this.hits(x, y, false), key = (h: Hit) => `${h.kind[0]}:${h.id}`, c = this.cycle;
+    // «то же место» — в экранных пунктах: пальцем 10, мышью 4 (на телефоне раскладка уменьшена — в её точках больше);
+    // взятое прошлым касанием всё ещё выбрано и лежит здесь — берётся следующее за ним
+    const near = !!c && this.sel.has(c.got) && Math.hypot(c.x - x, c.y - y) <= (this.touch ? 10 / this.screenK() : 4);
+    const j = near ? list.findIndex(h => key(h) === c!.got) : -1, first = this.pickAt(x, y);
+    const i = j >= 0 ? (j + 1) % list.length : Math.max(0, list.findIndex(h => first && key(h) === key(first)));
+    const got = list[i]; this.cycle = got ? { x, y, i, n: list.length, got: key(got) } : null; return got ?? null;
+  }
+  /** Перебор под курсором для меню: что взято по счёту и сколько всего — пока выбрано ровно взятое касанием. */
+  cycleInfo(): { i: number; n: number } | null {
+    const c = this.cycle; return c && c.n > 1 && this.sel.size === 1 && this.sel.has(c.got) && !this.tool ? { i: c.i, n: c.n } : null;
   }
   /** Ровная стена, которой принадлежит грань. */
   wallOfFace(fid: string): WallRec | undefined { return this.z.walls.find(w => w.faces.includes(fid)); }
