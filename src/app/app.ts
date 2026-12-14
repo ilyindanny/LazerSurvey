@@ -153,7 +153,7 @@ export class App {
     const fr = this.frame(), f = basis(v.turn).f; const qs = ids.map(id => toView(fr, this.sc.p(id)));
     return { ...v, at: qs.reduce((a, q) => (dot(q, f) > dot(a, f) ? q : a)) };
   }
-  /** Части выбранного: его узлы (у линии — концы, у грани — углы) и линии (у грани — рёбра). Ноль не в счёт. */
+  /** Части выбранного: его узлы (у линии — концы, у грани — углы) и линии (у грани — рёбра); конец линии в нуле — тоже ручка. */
   parts(): Parts {
     const nodes = new Set<string>(), lines = new Set<string>();
     for (const id of this.selIds('n')) if (id !== this.sc.zero?.node) nodes.add(id);
@@ -162,7 +162,6 @@ export class App {
       const loop = this.sc.faces.get(id)!.loop;
       loop.forEach((a, i) => { const b = loop[(i + 1) % loop.length]!; nodes.add(a); for (const l of this.sc.lines.values()) if ((l.a === a && l.b === b) || (l.a === b && l.b === a)) lines.add(l.id); });
     }
-    nodes.delete(this.sc.zero?.node ?? '');
     return { nodes, lines };
   }
   /** Пальцем — цели крупнее: в экранных пунктах, а не в пикселях раскладки (на телефоне раскладка уменьшена). */
@@ -425,9 +424,9 @@ export class App {
 
   /** Что под курсором: узел, линия, иначе грань. */
   pickAt(x: number, y: number): { kind: 'node' | 'line' | 'face'; id: string } | null {
-    // ноль не выбирается: это неподвижный знак, а не часть чертежа; в плоском виде из совпавших на экране — ближе к рабочей плоскости
+    // ноль не выбирается (неподвижный знак), но конец выбранной линии в нём — ручка; из совпавших на экране — ближе к рабочей плоскости
     const B = this.B(), cut = this.look ? this.workDepth(B) : undefined, zero = this.sc.zero?.node;
-    const p = pick(this.cam, B, this.pts().filter(n => n.id !== zero), this.segs(), x, y, this.hitPx(appCfg.pickNodePx), this.hitPx(appCfg.pickLinePx), this.parts(), cut);
+    const p = pick(this.cam, B, this.pts(), this.segs(), x, y, this.hitPx(appCfg.pickNodePx), this.hitPx(appCfg.pickLinePx), this.parts(), cut, zero);
     if (p) return p;
     const f = pickFace(this.cam, B, this.polys(), x, y, cut);                              // плоский вид — разрез по рабочей плоскости
     return f ? { kind: 'face', id: f } : null;
@@ -518,9 +517,10 @@ export class App {
   }
 
   private key(e: KeyboardEvent): void {
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
-    if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); return; }
+    // по физической клавише: работает и в русской раскладке (там e.key — «я» и «н»)
+    const mod = e.metaKey || e.ctrlKey, hot = e.code === 'KeyZ' ? 'z' : e.code === 'KeyY' ? 'y' : e.key.toLowerCase();
+    if (mod && hot === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
+    if (mod && hot === 'y') { e.preventDefault(); this.redo(); return; }
     if (mod || e.altKey) return;
     this.finishAnim();
     if (e.key === 'Escape') {
@@ -629,7 +629,8 @@ export class App {
     const parts = this.parts();
     const lines = [...this.sc.lines.values()].filter(l => l.a === id || l.b === id), faces = [...this.sc.faces.values()].filter(f => f.loop.includes(id));
     const selLines = lines.filter(l => parts.lines.has(l.id)).map(l => l.id), selFaces = faces.filter(f => this.sel.has(`f:${f.id}`)).map(f => f.id);
-    if (selLines.length + selFaces.length === lines.length + faces.length) return;      // всё, что здесь сходится, выбрано
+    // всё, что здесь сходится, выбрано — едет сама точка; но ноль не двигается никогда: от него отделяется выбранное
+    if (selLines.length + selFaces.length === lines.length + faces.length && id !== this.sc.zero?.node) return;
     const nid = detachNode(this.sc, id, selLines, selFaces); if (nid) g.id = nid;
   }
 

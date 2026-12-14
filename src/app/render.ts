@@ -82,7 +82,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   ctx.globalAlpha = 1;
   const g = 4.5 * st.mark;
   for (const id of st.grips) {
-    const v = q.get(id); if (!v || id === zero) continue; const p = P(v);
+    const v = q.get(id); if (!v) continue; const p = P(v);
     ctx.fillStyle = c.selectHalo!; ctx.fillRect(p.x - g - 2, p.y - g - 2, 2 * g + 4, 2 * g + 4);
     ctx.fillStyle = c.canvasBg!; ctx.fillRect(p.x - g, p.y - g, 2 * g, 2 * g);
     ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5; ctx.strokeRect(p.x - g, p.y - g, 2 * g, 2 * g);

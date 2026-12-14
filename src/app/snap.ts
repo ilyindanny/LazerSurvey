@@ -94,22 +94,24 @@ export interface Parts { nodes: Set<string>; lines: Set<string> }
 /**
  * Что под курсором: узел (ближе nodePx) или линия (ближе linePx), ближайшее на экране; совпали на экране — ближе к
  * глубине pref (в плоском виде — к рабочей плоскости). Части выбранного (prefer) — первыми: его узлы, потом его линии,
- * потом всё остальное.
+ * потом всё остальное. Узел only берётся только как часть выбранного (ноль: сам не выбирается, а конец линии в нём — ручка).
  */
-export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y: number, nodePx = 10, linePx = 6, prefer?: Parts, pref = NEAR): { kind: 'node' | 'line'; id: string } | null {
+export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y: number, nodePx = 10, linePx = 6, prefer?: Parts, pref = NEAR, only?: string): { kind: 'node' | 'line'; id: string } | null {
   const near = (ns: Pt[], ls: Seg[]) => {
     const n = nearNode(cam, B, ns, x, y, nodePx, pref); if (n) return { kind: 'node' as const, id: n.p.id };
-    let best: { id: string; d: number; z: number } | null = null;
+    // совпали на экране — ближе к глубине pref; лежат одна на другой — короткая (нарисованная поверх длинной)
+    let best: { id: string; d: number; z: number; L: number } | null = null;
     for (const l of ls) {
       const a = project(cam, B, l.a), b = project(cam, B, l.b); const ex = b.x - a.x, ey = b.y - a.y; const L2 = ex * ex + ey * ey;
       const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / L2)) : 0;
-      const d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y), z = Math.abs((a.d + b.d) / 2 - pref);
-      if (d <= linePx && (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && z < best.z))) best = { id: l.id, d, z };
+      const d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y), z = Math.abs((a.d + b.d) / 2 - pref), L = Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]);
+      const tie = best && Math.abs(d - best.d) <= 1, zTie = best && Math.abs(z - best.z) <= 1;
+      if (d <= linePx && (!best || d < best.d - 1 || (tie && z < best.z - 1) || (tie && zTie && L < best.L))) best = { id: l.id, d, z, L };
     }
     return best ? { kind: 'line' as const, id: best.id } : null;
   };
   if (prefer) { const own = near(nodes.filter(p => prefer.nodes.has(p.id)), segs.filter(l => prefer.lines.has(l.id))); if (own) return own; }
-  return near(nodes, segs);
+  return near(only ? nodes.filter(p => p.id !== only) : nodes, segs);
 }
 
 /**
