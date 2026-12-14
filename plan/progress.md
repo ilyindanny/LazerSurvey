@@ -2,6 +2,10 @@
 
 Новые записи сверху. Формат: дата, номер задания, что сделано, доказательство (вывод команды, адрес для проверки), что осталось или мешает.
 
+## 2026-12-14 — T025: отправлено на GitHub
+- `git push --follow-tags origin main`: `e63ac9a..4dc40e0`. GitHub Actions №33 — success. Сайт отдаёт новую сборку (`index-DXm_QZ3K.js`), ошибок страницы нет. Пустые файлы `.git/stale-*` удалены.
+- Перед пушем: `typecheck` и `build` чисто, `npm test` 108 из 108; браузерные: `e2e` 23/23, `e2e_edit` 12/13, `e2e_fill` 7/7, `e2e_lines` 22/22, `e2e_numbers` 46/46, `e2e_select` 11/11, `e2e_stage2` 24/24, `e2e_touch` 5/5, `e2e_weld` 6/6, `e2e_world` 18/18 (непрошедшее в `e2e_edit` — проверка колеса под Linux; с подменой системы 13 из 13).
+
 ## 2026-12-14 — T024: отправлено на GitHub
 - `git push --follow-tags origin main`: `3d77861..a98f189`. GitHub Actions №31 — success. Сайт отдаёт новую сборку (`index-hfMu48el.js`). Пустые файлы `.git/stale-*` удалены.
 - Перед пушем: `typecheck` и `build` чисто, `npm test` 108 из 108; браузерные: `e2e` 23/23, `e2e_fill` 7/7, `e2e_lines` 21/21, `e2e_numbers` 46/46, `e2e_stage2` 24/24, `e2e_touch` 5/5, `e2e_weld` 6/6, `e2e_world` 18/18, `e2e_edit` 12/13 (та же проверка колеса под Linux; с подменой системы 13/13).
