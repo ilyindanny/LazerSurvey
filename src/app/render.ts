@@ -7,6 +7,8 @@ import { project, type Basis, type Cam } from './camera.ts';
 import type { Snap } from './snap.ts';
 
 export type Colors = Record<string, string>;
+/** Цвета осей вида — как у лазера: вдоль (x) — зелёная, вглубь (y) — синяя, высота (z) — сиреневая. */
+const AXIS_COLOR = ['greenAxis', 'blueAxis', 'heightTriangle'] as const;
 
 export interface DrawState {
   sc: Scene; frame: ViewFrame; cam: Cam; B: Basis; c: Colors; w: number; h: number;
@@ -51,10 +53,23 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     if (!st.sel.has(`l:${l.id}`)) continue; const a = P(q.get(l.a)!), b = P(q.get(l.b)!);
     ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
-  ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+  // задвоенное: разные узлы в одной точке и линии с концами в одних и тех же точках — не соединены, видно оранжевым
+  const key = (v: V3) => v.map(x => Math.round(x * 10)).join(',');
+  const at = new Map<string, string[]>(); for (const [id, v] of q) at.set(key(v), [...(at.get(key(v)) ?? []), id]);
+  const lkey = (l: { a: string; b: string }) => [key(q.get(l.a)!), key(q.get(l.b)!)].sort().join('|');
+  const lcount = new Map<string, number>(); for (const l of sc.lines.values()) lcount.set(lkey(l), (lcount.get(lkey(l)) ?? 0) + 1);
+  ctx.lineWidth = 1.6; ctx.lineCap = 'round';
   for (const l of sc.lines.values()) {
     const a = P(q.get(l.a)!), b = P(q.get(l.b)!); ctx.globalAlpha = front([a.d, b.d]) ? 0.3 : 1;
+    const twin = (lcount.get(lkey(l)) ?? 0) > 1;
+    ctx.strokeStyle = twin ? c.warnLine! : c.archLine!; ctx.lineWidth = twin ? 3 : 1.6;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1; ctx.lineWidth = 1.6;
+  for (const ids of at.values()) {
+    if (ids.length < 2) continue; const p = P(q.get(ids[0]!)!);
+    ctx.strokeStyle = c.warnLine!; ctx.lineWidth = 1.5;
+    for (const r of [5, 8]) { ctx.beginPath(); ctx.arc(p.x, p.y, r * st.mark, 0, Math.PI * 2); ctx.stroke(); }
   }
   // узлы; узлы выбранного — ручки
   const zero = sc.zero?.node;
@@ -75,11 +90,14 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   if (st.start) {                                                    // начало цепочки
     const p = P(st.start); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * st.mark, 0, Math.PI * 2); ctx.stroke();
   }
-  // крестик нуля — неподвижный
-  const z = P([0, 0, 0]); ctx.strokeStyle = c.textMuted!; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.moveTo(z.x - 12, z.y); ctx.lineTo(z.x + 12, z.y); ctx.moveTo(z.x, z.y - 12); ctx.lineTo(z.x, z.y + 12); ctx.stroke();
-  ctx.beginPath(); ctx.arc(z.x, z.y, 5, 0, Math.PI * 2); ctx.stroke();
-  if (zero && st.sel.has(`n:${zero}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(z.x, z.y, 8, 0, Math.PI * 2); ctx.stroke(); }
+  // ноль — неподвижный знак: три тонкие черты осей в цветах лазера (вдоль — зелёная, вглубь — синяя, высота — сиреневая)
+  const z = P([0, 0, 0]); ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+  AXIS_COLOR.forEach((k, i) => {
+    const e: V3 = [0, 0, 0]; e[i] = (i === 1 ? -22 : 22) / cam.s; const p = P(e);   // вглубь — от лазера к фронту (y вида — к лазеру)
+    if (Math.hypot(p.x - z.x, p.y - z.y) < 1) return;                // ось смотрит на тебя — черты не видно
+    ctx.strokeStyle = c[k]!; ctx.beginPath(); ctx.moveTo(z.x, z.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+  });
+  ctx.fillStyle = c.textMuted!; ctx.beginPath(); ctx.arc(z.x, z.y, 2.2, 0, Math.PI * 2); ctx.fill();
 
   // прилипание и резинка
   if (st.snap) {
@@ -88,11 +106,18 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
       const p = P(st.prev); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(s.x, s.y); ctx.stroke(); ctx.setLineDash([]);
     }
+    if (st.snap.kind === 'axis' && st.prev) {                       // по оси — след оси в её цвете через всё поле
+      const p = P(st.prev), dx = s.x - p.x, dy = s.y - p.y, L = Math.hypot(dx, dy) || 1, k = (st.w + st.h) / L;
+      ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(p.x - dx * k, p.y - dy * k); ctx.lineTo(p.x + dx * k, p.y + dy * k); ctx.stroke(); ctx.setLineDash([]);
+    }
     if (st.from) {
       const f = P(st.from); ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.4; ctx.setLineDash([6, 4]);
       ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(s.x, s.y); ctx.stroke(); ctx.setLineDash([]);
     }
-    ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(s.x, s.y, st.snap.node ? 8 : 5, 0, Math.PI * 2); ctx.stroke();
+    // к узлу — соединится (сплошное кольцо); проекция узла с другой глубины — не соединится (пунктирное)
+    ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5; if (st.snap.kind === 'proj') ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
   }
 }
 

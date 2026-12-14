@@ -107,17 +107,21 @@ with sync_playwright() as p:
     S("window.__app.show('top')"); click([1000, 0, 0]); pg.click('button[data-act="ortho"]')
     check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'По линии' and 'По линии' in pg.inner_text('#info'), '«Орто» с выбранной линией — вид по линии')
 
-    # --- инструмент не теряется: 3D, касание грани, «Орто» на неё — и линия продолжается в её плоскости ---
+    # --- 3D: линия рисуется в объёме — вверх по оси высоты по шагу и числом, на грань; цепочка живёт сквозь виды ---
     S("window.__app.sel.clear(); window.__app.show('top')"); pg.click('button[data-tool="line"]')
-    center([2500, -2000, 0]); click([2500, -2000, 0]); S("window.__app.go3d()")
+    center([2500, -2000, 0]); click([2500, -2000, 0]); S("window.__app.go3d(); Object.assign(window.__app.cam, { yaw: 3.5, pitch: 0.35 })")   # смотрим с фронта: стена на −2000 ближняя
+    center([3000, -2000, 1000])
     check(S("window.__app.tool") == 'line' and S("window.__app.chain") is not None, 'в 3D инструмент и начатая цепочка на месте')
-    fid = S("window.__app.z.walls.slice(-2)[0].faces[0]")
-    click(S(f"(() => {{ const a = window.__app, f = a.sc.faces.get('{fid}'); const q = f.loop.map(id => window.__v(id)); return [0,1,2].map(k => q.reduce((s, p) => s + p[k], 0) / q.length); }})()"))
-    check(S("[...window.__app.sel][0]") == f'f:{fid}', 'в 3D с инструментом касание грани выбирает её')
-    pg.click('button[data-act="ortho"]')
-    check(S("window.__app.look && window.__app.look.name") == 'По грани' and S("window.__app.chain") is not None, '«Орто» — на грань, цепочка жива')
-    click([2500, -2000, 1500]); pg.keyboard.press('Escape')
-    check([2500, -2000, 1500] in views(), 'линия продолжилась вверх по плоскости стены')
+    hover([2500, -2000, 1230]); sn = S("window.__app.snap")
+    check(sn and sn['kind'] == 'axis' and sn.get('axis') == 2 and abs(sn['q'][2] - 1200) < 1e-6, f'над точкой — по оси высоты, по шагу 100: {sn and sn["kind"]}, {sn and sn["q"]}')
+    pg.keyboard.type('1500'); pg.keyboard.press('Enter')
+    check([2500, -2000, 1500] in views(), 'число — длина по оси: точка ровно на 1500 вверх')
+    hover([4000, -2000, 1000]); sn = S("window.__app.snap")
+    click([4000, -2000, 1000]); pg.keyboard.press('Escape')
+    on_face = [v for v in views() if abs(v[1] + 2000) < 0.2 and abs(v[0] - 4000) < 30 and abs(v[2] - 1000) < 30]
+    check(sn and sn['kind'] == 'face' and on_face, f'касание стены — точка на её плоскости: {sn and sn["kind"]}, {on_face}')
+    check(S("window.__app.sel.size") == 2 and all(k.startswith('l:') for k in S("[...window.__app.sel]")), 'нарисованное выбрано: две линии')
+    pg.keyboard.press('Escape'); check(S("window.__app.tool") is None and S("window.__app.sel.size") == 2, 'Esc после цепочки отжимает инструмент, нарисованное остаётся выбранным')
     pg.keyboard.press('Escape')
 
     # --- плавный переход: плоский вид отъезжает в 3D, чуть подкрученный; середина и масштаб на месте ---
@@ -128,7 +132,7 @@ with sync_playwright() as p:
     check(mid['anim'] and mid['look'] is None and 1.25 < mid['pitch'] < 1.57, f'посреди перехода — уже объём, поворот идёт: {mid["pitch"]:.2f}')
     pg.wait_for_function('!window.__app.anim')
     import math
-    yaw, pitch = S("window.__app.cam.yaw"), S("window.__app.cam.pitch")
+    yaw, pitch = S("window.__app.cam.yaw"), S("window.__app.cam.pitch"); yaw = math.remainder(yaw, 2 * math.pi)
     check(abs(math.degrees(pitch) - (90 + 0.15 * (28 - 90))) < 0.5 and abs(math.degrees(yaw) + 4.5) < 0.5, f'в конце — сверху, подкрученный к обычному 3D: наклон {math.degrees(pitch):.1f}°, поворот {math.degrees(yaw):.1f}°')
     c1 = at(piv); check(abs(S("window.__app.cam.s") - s0) < 1e-9 and abs(c1[0] - c0[0]) < 1 and abs(c1[1] - c0[1]) < 1, 'масштаб и середина чертежа на экране не сдвинулись')
     pg.screenshot(path=f'{OUT}/n_hint3d.png')
@@ -185,7 +189,7 @@ with sync_playwright() as p:
     check(S("window.__app.cam.pitch") < -1.0, f'3D поворачивается и снизу: наклон {S("window.__app.cam.pitch"):.2f}')
     S("window.__app.show('top')"); center([0, 0, 0])
     click([0, 0, 0])
-    check(S("[...window.__app.sel]") == ['n:zero'] and pg.is_disabled('button[data-act="delete"]'), 'выбран ноль — «Удалить» неактивна')
+    check('n:zero' not in S("[...window.__app.sel]"), 'ноль не выбирается: касание берёт то, что рядом с ним')
     pg.keyboard.press('Escape')
     pg.click('button[data-tool="line"]')
     center([-1500, -500, 0])

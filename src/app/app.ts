@@ -4,7 +4,7 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { deleteFace, deleteLine, deleteNode } from '../engine/edit.ts';
+import { deleteFace, deleteLine, deleteNode, detachNode, mergeNodes } from '../engine/edit.ts';
 import type { Scene } from '../engine/scene.ts';
 import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
@@ -14,7 +14,7 @@ import { angleDiff, AXES, axisView, basis, faceView, fit, hint3d, isPlan, lineVi
 import { History, newZone, pruneWalls, setWallHeight, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
 import { draw, type Colors } from './render.ts';
-import { pick, pickFace, snapPoint, type Parts, type Pt, type Seg, type Snap } from './snap.ts';
+import { pick, pickFace, snap3d, snapPoint, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { fillLoop, loopOf, wallSegment } from './tools.ts';
 
 type Tool = 'line' | 'wall' | null;
@@ -66,7 +66,9 @@ export class App {
   w = 0; h = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private ptrs = new Map<number, { x: number; y: number }>();
-  private gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch'; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3 } | null = null;
+  private gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch'; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+    /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем. */
+    grip?: boolean; from?: V3; started?: boolean; onto?: string } | null = null;
 
   constructor(root: HTMLElement, lib: Library, zoneId: string, z: Zone) {
     this.root = root; this.lib = lib; this.zoneId = zoneId; this.z = z;
@@ -247,10 +249,20 @@ export class App {
   pts(): Pt[] { const f = this.frame(); return [...this.sc.nodes.values()].map(n => ({ id: n.id, q: toView(f, n.p) })); }
   segs(): Seg[] { const f = this.frame(); return [...this.sc.lines.values()].map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) })); }
 
-  snapAt(x: number, y: number, exclude?: string): Snap | null {
-    const B = this.B(); const prev = this.chain ? (this.chain.node ? toView(this.frame(), this.sc.p(this.chain.node)) : this.chain.q) : undefined;
-    const nodes = this.pts().filter(p => p.id !== exclude);
-    return snapPoint(this.cam, B, nodes, x, y, this.workDepth(B), { prev, step: sceneCfg.snapStepMm, nodePx: this.hitPx(appCfg.snapNodePx), orthoPx: appCfg.snapOrthoPx, grid: !!this.look, prefer: this.parts().nodes });
+  polys(exclude?: string): Poly[] {
+    const f = this.frame();
+    return [...this.sc.faces.values()].filter(fc => !exclude || !fc.loop.includes(exclude)).map(fc => ({ id: fc.id, pts: fc.loop.map(id => toView(f, this.sc.p(id))) }));
+  }
+  /**
+   * Куда встанет точка. Плоский вид — в рабочей плоскости (глубина depth, обычно — через последнюю точку цепочки или
+   * через выбранное): узел на плоскости — соединиться, узел с другой глубины — его проекция. 3D — узел, ось от
+   * предыдущей точки (from), грань, уровень предыдущей точки. exclude — узел, который сейчас тянут.
+   */
+  snapAt(x: number, y: number, exclude?: string, from?: V3, depth?: number): Snap | null {
+    const B = this.B(); const prev = from ?? (this.chain ? this.chainFrom() : undefined);
+    const nodes = this.pts().filter(p => p.id !== exclude), step = sceneCfg.snapStepMm, nodePx = this.hitPx(appCfg.snapNodePx);
+    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { prev, step, nodePx, orthoPx: appCfg.snapOrthoPx, grid: true });
+    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { from: prev, step, nodePx, axisPx: this.hitPx(appCfg.snapAxisPx) });
   }
 
   // ---------- инструмент «Линия» ----------
@@ -263,14 +275,17 @@ export class App {
   endChain(): void { this.chain = null; this.aim = null; if (this.edit.key === 'len') this.edit.close(); this.render(); }
 
   lineClick(x: number, y: number): void {
-    const s = this.snapAt(x, y);
-    if (!s) { this.note('В 3D линия ставится только между узлами'); return; }
-    this.lineAt(s);
+    const s = this.snapAt(x, y); if (s) this.lineAt(s);
   }
   /** Следующий узел цепочки линий — там, куда показали курсором или куда легла набранная длина. */
+  /** Начало цепочки: выбор сбрасывается — дальше выбрано то, что рисуешь. */
+  startChain(s: Snap): void {
+    this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.aim = null;
+    this.sel = new Set(); this.render();
+  }
   lineAt(s: Snap): void {
     const f = this.frame();
-    if (!this.chain) { this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.aim = null; this.render(); return; }
+    if (!this.chain) { this.startChain(s); return; }
     if (s.node && s.node === this.chain.node) { this.endChain(); return; }
     const ch = this.chain; let b = ''; let lid = '';
     this.change(() => {
@@ -281,10 +296,9 @@ export class App {
       if (!ch.first) ch.first = a;
     });
     if (!b) return;
-    const closed = b === ch.first && ch.count >= 1;
-    if (closed) {                                   // замкнули — обход выделен, его можно затянуть в грань
-      this.chain = null; this.sel = new Set([...ch.lines, lid].map(id => `l:${id}`)); this.selFrom = this.turn();
-    } else this.chain = { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [...ch.lines, lid] };
+    this.sel.add(`l:${lid}`); this.selFrom = this.turn();                 // что рисуешь — то и выбрано
+    const closed = b === ch.first && ch.count >= 1;                         // замкнули — обход выбран, его можно затянуть
+    this.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [] };
     this.render();
   }
 
@@ -297,7 +311,7 @@ export class App {
   }
   wallAt(s: Snap): void {
     const f = this.frame();
-    if (!this.chain) { this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.aim = null; this.render(); return; }
+    if (!this.chain) { this.startChain(s); return; }
     if (s.node && s.node === this.chain.node) { this.endChain(); return; }
     const ch = this.chain; let b = ''; let closed = false; let made = false; let early = false;
     this.change(() => {
@@ -311,6 +325,7 @@ export class App {
       if (!ch.first) ch.first = a;
     });
     if (!made) { if (early) this.note('Замкнуть можно, когда углов хотя бы три'); return; }
+    const w = this.z.walls.find(x => x.id === ch.wall); if (w) { this.sel.add(`f:${w.faces[w.faces.length - 1]}`); this.selFrom = this.turn(); }
     this.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [], wall: ch.wall };
     this.render();
   }
@@ -323,10 +338,10 @@ export class App {
    */
   fields(): Field[] {
     const out: Field[] = [];
-    if (this.chain && this.look) out.push({ key: 'len', label: 'Длина', value: null, set: v => this.placeByLength(v) });
+    if (this.chain) out.push({ key: 'len', label: 'Длина', value: null, set: v => this.placeByLength(v) });
     if (this.tool === 'wall') out.push({ key: 'wallh', label: 'Высота стены', value: this.wallH, set: v => this.setWallH(v) });
     const nodes = this.selIds('n'), lines = this.selIds('l'), faces = this.selIds('f');
-    if (faces.length === 1 && !nodes.length && !lines.length) {
+    if (faces.length === 1 && !nodes.length && !lines.length && this.tool !== 'wall') {
       const w = this.wallOfFace(faces[0]!);
       if (w) out.push({ key: `wall:${w.id}`, label: 'высота', value: w.height, set: v => this.setWallOfFaceH(w, v) });
     }
@@ -410,11 +425,11 @@ export class App {
 
   /** Что под курсором: узел, линия, иначе грань. */
   pickAt(x: number, y: number): { kind: 'node' | 'line' | 'face'; id: string } | null {
-    const B = this.B(); const p = pick(this.cam, B, this.pts(), this.segs(), x, y, this.hitPx(appCfg.pickNodePx), this.hitPx(appCfg.pickLinePx), this.parts());
+    // ноль не выбирается: это неподвижный знак, а не часть чертежа; в плоском виде из совпавших на экране — ближе к рабочей плоскости
+    const B = this.B(), cut = this.look ? this.workDepth(B) : undefined, zero = this.sc.zero?.node;
+    const p = pick(this.cam, B, this.pts().filter(n => n.id !== zero), this.segs(), x, y, this.hitPx(appCfg.pickNodePx), this.hitPx(appCfg.pickLinePx), this.parts(), cut);
     if (p) return p;
-    const fr = this.frame();
-    const eye = this.look ? this.workDepth(B) : undefined;                                // плоский вид — разрез по рабочей плоскости
-    const f = pickFace(this.cam, B, [...this.sc.faces.values()].map(fc => ({ id: fc.id, pts: fc.loop.map(id => toView(fr, this.sc.p(id))) })), x, y, eye);
+    const f = pickFace(this.cam, B, this.polys(), x, y, cut);                              // плоский вид — разрез по рабочей плоскости
     return f ? { kind: 'face', id: f } : null;
   }
   /** Ровная стена, которой принадлежит грань. */
@@ -513,7 +528,8 @@ export class App {
       // табло: стереть набор, потом выйти; поле: первый Esc отменяет правку, второй выходит из поля (решение 029)
       if (this.calc.on) { if (this.calc.input) this.calc.input = ''; else this.calc.on = false; this.render(); }
       else if (this.edit.key) { if (this.edit.dirty) this.edit.revert(); else this.edit.close(); this.render(); }
-      else if (this.chain) this.endChain(); else if (this.sel.size) { this.sel.clear(); this.render(); } else if (this.tool) this.setTool(null);
+      // по шагу назад: цепочка, инструмент (нарисованное остаётся выбранным — его можно править), выбор
+      else if (this.chain) this.endChain(); else if (this.tool) this.setTool(null); else if (this.sel.size) { this.sel.clear(); this.render(); }
       return;
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {          // в поле — правка поля; вне поля — удалить выделенное
@@ -539,8 +555,10 @@ export class App {
     }
     if (e.button === 1 || e.button === 2) { this.gesture = { kind: 'pan', x: e.offsetX, y: e.offsetY, moved: false }; return; }
     const hit = this.tool ? null : this.pickAt(e.offsetX, e.offsetY);
-    if (!this.tool && hit?.kind === 'node' && this.look && hit.id !== this.sc.zero?.node) {
-      this.gesture = { kind: 'node', x: e.offsetX, y: e.offsetY, id: hit.id, moved: false, before: zoneToText(this.z) };
+    if (hit?.kind === 'node') {
+      // ручка выбранного (выбраны линии или грани) — поедет только выбранное; иначе — сама точка и всё, что к ней сходится
+      const grip = this.parts().nodes.has(hit.id) && !this.sel.has(`n:${hit.id}`);
+      this.gesture = { kind: 'node', x: e.offsetX, y: e.offsetY, id: hit.id, grip, moved: false, before: zoneToText(this.z), from: toView(this.frame(), this.sc.p(hit.id)) };
     } else this.gesture = { kind: 'press', x: e.offsetX, y: e.offsetY, moved: false };
   }
 
@@ -564,11 +582,12 @@ export class App {
       g.x = x; g.y = y; this.render(); return;
     }
     if (g?.kind === 'node' && g.moved) {
-      // тащим узел в плоскости вида на его глубине; связи прилипания узла при этом снимаются
-      const B = this.B(); const f = this.frame(); const id = g.id!;
-      const d = dot(toView(f, this.sc.p(id)), B.f);
-      const s = snapPoint(this.cam, B, [], x, y, d, { step: sceneCfg.snapStepMm, nodePx: 0, orthoPx: 0, grid: true })!;
-      this.sc.moveNode(id, fromView(f, s.q)); this.snap = s; this.render(); return;
+      if (!g.started) { g.started = true; this.startDrag(g); }
+      // плоский вид — в плоскости вида на глубине точки; 3D — по осям от прежнего места, по граням, на его уровне
+      const f = this.frame(), B = this.B();
+      const s = this.snapAt(x, y, g.id, g.from, dot(g.from!, B.f));
+      if (s) { this.sc.moveNode(g.id!, fromView(f, s.q)); this.snap = s; g.onto = s.kind === 'node' ? s.node : undefined; }
+      this.render(); return;
     }
     if (this.tool && !this.anim && (!g || g.kind === 'press')) { this.snap = this.tool === 'wall' && !isPlan(this.look) ? null : this.snapAt(x, y); if (this.snap && this.chain) this.aim = this.snap.q; this.render(); }
   }
@@ -580,24 +599,38 @@ export class App {
     if (!g) return;
     if (g.kind === 'node') {
       if (g.moved) {                                               // всё движение — один шаг отмены
+        if (g.onto && mergeNodes(this.sc, g.onto, g.id!)) {        // бросил на точку — соединились
+          for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
+          if (this.sc.nodes.has(g.onto) && g.onto !== this.sc.zero?.node && !g.grip) this.sel = new Set([`n:${g.onto}`]);
+        }
         this.z.walls = pruneWalls(this.sc, this.z.walls);                  // дёрнули узел стены — она уже просто линии и грани
         if (zoneToText(this.z) !== g.before) { this.hist.push(g.before!); this.save(); }
         this.snap = null; this.render(); return;
       }
     }
     if (g.kind === 'pan' || g.kind === 'orbit' || g.moved) return;
-    const hit = this.pickAt(e.offsetX, e.offsetY);
-    // в 3D свободных точек нет: инструмент берёт узлы, а касание грани или линии выбирает её — «Орто» встанет на неё
-    if (this.tool && !this.look && hit?.kind !== 'node') {
-      this.sel = hit ? new Set([`${hit.kind[0]}:${hit.id}`]) : new Set(); this.selFrom = this.turn(); this.notice = ''; this.render(); return;
-    }
     if (this.tool === 'line') { this.lineClick(e.offsetX, e.offsetY); return; }
     if (this.tool === 'wall') { this.wallClick(e.offsetX, e.offsetY); return; }
+    const hit = this.pickAt(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) this.sel.clear();                // Shift или ⌘ — добавить к выбору или убрать из него
     if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (this.sel.has(k)) this.sel.delete(k); else this.sel.add(k); }
     this.selFrom = this.turn();
 
     this.notice = ''; this.render();
+  }
+
+  /**
+   * Начало перетаскивания точки. Ручка выбранного: едут только выбранные линии и грани, а то невыбранное, что сходилось в
+   * этой точке, остаётся на месте (точка расщепляется). Сама точка: она и выбрана, всё, что к ней сходится, тянется за ней.
+   */
+  private startDrag(g: NonNullable<App['gesture']>): void {
+    const id = g.id!;
+    if (!g.grip) { this.sel = new Set([`n:${id}`]); this.selFrom = this.turn(); return; }
+    const parts = this.parts();
+    const lines = [...this.sc.lines.values()].filter(l => l.a === id || l.b === id), faces = [...this.sc.faces.values()].filter(f => f.loop.includes(id));
+    const selLines = lines.filter(l => parts.lines.has(l.id)).map(l => l.id), selFaces = faces.filter(f => this.sel.has(`f:${f.id}`)).map(f => f.id);
+    if (selLines.length + selFaces.length === lines.length + faces.length) return;      // всё, что здесь сходится, выбрано
+    const nid = detachNode(this.sc, id, selLines, selFaces); if (nid) g.id = nid;
   }
 
   // ---------- кадр ----------
@@ -619,7 +652,8 @@ export class App {
     }
     const from = this.chain && snap ? this.chainFrom() : null;
     const workD = this.workDepth(B);
-    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev: from,
+    const g = this.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
+    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev,
       start: this.chain && !this.chain.node ? this.chain.q : null, cut: this.look ? workD : undefined, grips: this.parts().nodes, mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.renderTop(); this.renderMenu();
   }
@@ -635,7 +669,7 @@ export class App {
   renderMenu(): void {
     const info: string[] = [];
     if (this.notice) info.push(`<div class="notice">${this.notice}</div>`);
-    else if (this.tool === 'line') info.push(`<div>${!this.shown() ? 'Узел — линия к нему, грань — выбор' : this.chain ? 'Касание или длина — следующий узел' : 'Касание — первый узел линии'}</div>`);
+    else if (this.tool === 'line') info.push(`<div>${this.chain ? 'Касание или длина — следующий узел' : 'Касание — первый узел линии'}</div>`);
     else if (this.tool === 'wall') info.push(`<div>${!isPlan(this.shown()) ? 'Стена рисуется на плане — вид сверху' : this.chain ? 'Касание или длина — следующий угол' : 'Касание — первый угол стены'}</div>`);
     else info.push(`<div class="m">${!this.shown() ? 'Тянуть по пустому месту — повернуть' : 'Касание — выделить, узел можно тянуть'}</div>`);
     if (this.snap) { const q = this.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
@@ -652,7 +686,7 @@ export class App {
     else if (one && lines.length) hdr('Линия');
     else if (one && faces.length) {
       const w = this.wallOfFace(faces[0]!);
-      if (w) { hdr('Стена'); props.push(fld(`wall:${w.id}`)); } else hdr('Грань');
+      if (w) { hdr('Стена'); if (byKey.has(`wall:${w.id}`)) props.push(fld(`wall:${w.id}`)); } else hdr('Грань');
     } else if (!one && (nodes.length || lines.length || faces.length)) props.push(`<div class="m">Выбрано: граней ${faces.length}, линий ${lines.length}, узлов ${nodes.length}</div>`);
     if (this.selLoop()) props.push('<button class="finish" data-act="fill">Затянуть в грань</button>');
     this.menu.innerHTML =

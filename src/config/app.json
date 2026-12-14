@@ -5,6 +5,7 @@
   "phoneViewportWidth": 1180,
   "snapNodePx": 12,
   "snapOrthoPx": 8,
+  "snapAxisPx": 10,
   "pickNodePx": 10,
   "pickLinePx": 6,
   "touchHitPt": 20,

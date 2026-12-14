@@ -1,26 +1,48 @@
-// Прилипание и выбор под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
-import { dot, type V3 } from '../engine/vec.ts';
+// Куда встанет точка и что под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
+import { add, dot, scale, type V3 } from '../engine/vec.ts';
 import { newell, project, unproject, type Basis, type Cam } from './camera.ts';
 
 export interface Pt { id: string; q: V3 }
 export interface Seg { id: string; a: V3; b: V3 }
-
-export interface Snap { q: V3; node?: string; kind: 'node' | 'ortho' | 'grid' | 'free' }
+export interface Poly { id: string; pts: V3[] }
 
 /**
- * Куда встанет новый узел. Сначала — к стоящему узлу (если узлы на экране совпали — к тому, что ближе к рабочей
- * плоскости); потом — к ортогонали от предыдущего узла; потом — к шагу сетки. В 3D — только к узлам.
- * workD — глубина рабочей плоскости вдоль f.
+ * Точка для рисования и перетаскивания. node — стоящий узел (соединиться с ним); proj — проекция узла с другой глубины
+ * на рабочую плоскость (новая точка, с тем узлом не соединена); axis — по оси от предыдущей точки (axis: 0 вдоль,
+ * 1 вглубь, 2 высота); ortho — по ортогонали от предыдущей; face — на грани; grid — по шагу сетки; free — как есть.
  */
-export function snapPoint(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, workD: number, opts: { prev?: V3; step: number; nodePx: number; orthoPx: number; grid: boolean; prefer?: Set<string> }): Snap | null {
-  let best: { p: Pt; d: number; z: number; own: boolean } | null = null;
+export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'ortho' | 'face' | 'grid' | 'free'; axis?: 0 | 1 | 2; of?: string }
+
+/** Точка на луче взгляда под курсором, где он пересекает плоскость n·p = c (null — луч вдоль плоскости). */
+export function rayPlane(cam: Cam, B: Basis, x: number, y: number, n: V3, c: number): V3 | null {
+  const a = (x - cam.cx) / cam.s, b = (cam.cy - y) / cam.s, nf = dot(n, B.f);
+  if (Math.abs(nf) < 1e-9) return null;
+  const d = (c - a * dot(n, B.r) - b * dot(n, B.u)) / nf;
+  return [0, 1, 2].map(k => a * B.r[k]! + b * B.u[k]! + d * B.f[k]!) as V3;
+}
+
+/** Узел под курсором: ближе всех на экране; совпали на экране (в пределах пикселя) — ближе к глубине pref. */
+function nearNode(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, px: number, pref: number): { p: Pt; d: number; z: number } | null {
+  let best: { p: Pt; d: number; z: number } | null = null;
   for (const p of nodes) {
-    const s = project(cam, B, p.q); const d = Math.hypot(s.x - x, s.y - y); if (d > opts.nodePx) continue;
-    const z = Math.abs(s.d - workD), own = !!opts.prefer?.has(p.id);
-    // узлы выбранного — первыми; потом ближе на экране; совпали на экране — ближе к рабочей плоскости
-    if (!best || (own && !best.own) || (own === best.own && (d < best.d - 1 || (Math.abs(d - best.d) <= 1 && z < best.z)))) best = { p, d, z, own };
+    const s = project(cam, B, p.q); const d = Math.hypot(s.x - x, s.y - y); if (d > px) continue;
+    const z = Math.abs(s.d - pref);
+    if (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && z < best.z)) best = { p, d, z };
   }
-  if (best) return { q: best.p.q, node: best.p.id, kind: 'node' };
+  return best;
+}
+
+/**
+ * Плоский вид: новая точка всегда в рабочей плоскости (глубина workD), как набросок на плоскости. Узел на этой плоскости
+ * — соединиться с ним; узел с другой глубины — его проекция на плоскость (линия не уходит из плоскости, а точка
+ * совпадает с узлом на экране). Иначе — ортогональ от предыдущей точки, потом шаг сетки.
+ */
+export function snapPoint(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, workD: number, opts: { prev?: V3; step: number; nodePx: number; orthoPx: number; grid: boolean }): Snap | null {
+  const onPlane = nodes.filter(p => Math.abs(dot(p.q, B.f) - workD) <= 1);
+  const own = nearNode(cam, B, onPlane, x, y, opts.nodePx, workD);
+  if (own) return { q: own.p.q, node: own.p.id, kind: 'node' };
+  const other = nearNode(cam, B, nodes, x, y, opts.nodePx, workD);
+  if (other) return { q: add(other.p.q, scale(B.f, workD - dot(other.p.q, B.f))), kind: 'proj', of: other.p.id };
   if (!opts.grid) return null;
   const raw = unproject(cam, B, x, y, workD);
   let a = dot(raw, B.r), b = dot(raw, B.u); let kind: Snap['kind'] = 'free';
@@ -33,26 +55,58 @@ export function snapPoint(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number,
   return { q: [0, 1, 2].map(k => B.r[k]! * a + B.u[k]! * b + B.f[k]! * workD) as V3, kind };
 }
 
+const AX: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+/** Глубина «у самого зрителя»: при совпадении на экране выигрывает ближний к тебе. */
+export const NEAR = -1e9;
+
+/**
+ * 3D: стоящий узел; от предыдущей точки — по оси (вдоль, вглубь, высота), если курсор у её следа на экране, длина — по
+ * шагу сетки; иначе — на грани под курсором; иначе — на уровне предыдущей точки (горизонталь через неё, по шагу сетки;
+ * если смотришь почти горизонтально — вертикаль лицом к тебе).
+ */
+export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number, y: number, opts: { from?: V3; step: number; nodePx: number; axisPx: number }): Snap | null {
+  const n = nearNode(cam, B, nodes, x, y, opts.nodePx, NEAR);  // совпали на экране — ближний к тебе
+  if (n) return { q: n.p.q, node: n.p.id, kind: 'node' };
+  const from = opts.from, step = opts.step;
+  if (from) {
+    const P0 = project(cam, B, from); let best: { k: 0 | 1 | 2; d: number; t: number } | null = null;
+    AX.forEach((e, k) => {
+      const sx = cam.s * dot(e, B.r), sy = -cam.s * dot(e, B.u), L2 = sx * sx + sy * sy; if (L2 < (0.05 * cam.s) ** 2) return;   // ось смотрит на тебя
+      const t = ((x - P0.x) * sx + (y - P0.y) * sy) / L2, d = Math.abs((x - P0.x) * sy - (y - P0.y) * sx) / Math.sqrt(L2);
+      if (d <= opts.axisPx && (!best || d < best.d)) best = { k: k as 0 | 1 | 2, d, t };
+    });
+    if (best) { const b = best as { k: 0 | 1 | 2; t: number }; const t = step > 0 ? Math.round(b.t / step) * step : b.t; return { q: add(from, scale(AX[b.k]!, t)), kind: 'axis', axis: b.k }; }
+  }
+  const f = pickFace(cam, B, faces, x, y);
+  if (f) { const pts = faces.find(p => p.id === f)!.pts; const nn = newell(pts); const q = rayPlane(cam, B, x, y, nn, dot(nn, pts[0]!)); if (q) return { q, kind: 'face' }; }
+  const o = from ?? [0, 0, 0];
+  if (Math.abs(B.f[2]) > 0.1) {                               // горизонталь на уровне предыдущей точки
+    const q = rayPlane(cam, B, x, y, [0, 0, 1], o[2]); if (!q) return null;
+    return { q: step > 0 ? [Math.round(q[0] / step) * step, Math.round(q[1] / step) * step, o[2]] : q, kind: step > 0 ? 'grid' : 'free' };
+  }
+  const h: V3 = [B.f[0], B.f[1], 0]; const q = rayPlane(cam, B, x, y, h, dot(h, o)); if (!q) return null;
+  return { q: [q[0], q[1], step > 0 ? Math.round(q[2] / step) * step : q[2]], kind: 'free' };
+}
+
 /** Что выбрано и его части: узлы выбранного (у линии — концы, у грани — углы) и линии (у грани — её рёбра). */
 export interface Parts { nodes: Set<string>; lines: Set<string> }
 
 /**
- * Что под курсором: узел (ближе nodePx) или линия (ближе linePx), ближайшее на экране. Части выбранного (prefer) —
- * первыми: сначала его узлы, потом его линии, потом всё остальное. Так в месте, где на экране сошлось много узлов
- * и линий, берётся то, с чем работаешь.
+ * Что под курсором: узел (ближе nodePx) или линия (ближе linePx), ближайшее на экране; совпали на экране — ближе к
+ * глубине pref (в плоском виде — к рабочей плоскости). Части выбранного (prefer) — первыми: его узлы, потом его линии,
+ * потом всё остальное.
  */
-export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y: number, nodePx = 10, linePx = 6, prefer?: Parts): { kind: 'node' | 'line'; id: string } | null {
+export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y: number, nodePx = 10, linePx = 6, prefer?: Parts, pref = NEAR): { kind: 'node' | 'line'; id: string } | null {
   const near = (ns: Pt[], ls: Seg[]) => {
-    let best: { kind: 'node' | 'line'; id: string; d: number } | null = null;
-    for (const p of ns) { const s = project(cam, B, p.q); const d = Math.hypot(s.x - x, s.y - y); if (d <= nodePx && (!best || d < best.d)) best = { kind: 'node', id: p.id, d }; }
-    if (best) return { kind: best.kind, id: best.id };
+    const n = nearNode(cam, B, ns, x, y, nodePx, pref); if (n) return { kind: 'node' as const, id: n.p.id };
+    let best: { id: string; d: number; z: number } | null = null;
     for (const l of ls) {
       const a = project(cam, B, l.a), b = project(cam, B, l.b); const ex = b.x - a.x, ey = b.y - a.y; const L2 = ex * ex + ey * ey;
       const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / L2)) : 0;
-      const d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y);
-      if (d <= linePx && (!best || d < best.d)) best = { kind: 'line', id: l.id, d };
+      const d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y), z = Math.abs((a.d + b.d) / 2 - pref);
+      if (d <= linePx && (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && z < best.z))) best = { id: l.id, d, z };
     }
-    return best ? { kind: best.kind, id: best.id } : null;
+    return best ? { kind: 'line' as const, id: best.id } : null;
   };
   if (prefer) { const own = near(nodes.filter(p => prefer.nodes.has(p.id)), segs.filter(l => prefer.lines.has(l.id))); if (own) return own; }
   return near(nodes, segs);
@@ -63,7 +117,7 @@ export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y:
  * cutDepth — плоский вид как разрез по рабочей плоскости: грани между зрителем и плоскостью (стена позади, потолок
  * на виде сверху) уступают тем, что на ней и за ней; если под курсором только они — берутся они.
  */
-export function pickFace(cam: Cam, B: Basis, faces: { id: string; pts: V3[] }[], x: number, y: number, cutDepth?: number): string | null {
+export function pickFace(cam: Cam, B: Basis, faces: Poly[], x: number, y: number, cutDepth?: number): string | null {
   let best: { id: string; d: number; back: boolean; ar: number } | null = null;
   for (const f of faces) {
     const P = f.pts.map(q => project(cam, B, q));

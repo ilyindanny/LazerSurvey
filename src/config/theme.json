@@ -23,7 +23,8 @@
     "laserBody": "#2B2A27",
     "gridMajor": "rgba(120, 128, 138, 0.28)",
     "gridMinor": "rgba(120, 128, 138, 0.14)",
-    "gridDot": "rgba(120, 128, 138, 0.35)"
+    "gridDot": "rgba(120, 128, 138, 0.35)",
+    "warnLine": "#E0793C"
   },
   "dark": {
     "canvasBg": "#14171A",
@@ -49,6 +50,7 @@
     "laserBody": "#ECEBE6",
     "gridMajor": "rgba(170, 178, 188, 0.24)",
     "gridMinor": "rgba(170, 178, 188, 0.11)",
-    "gridDot": "rgba(170, 178, 188, 0.30)"
+    "gridDot": "rgba(170, 178, 188, 0.30)",
+    "warnLine": "#F29A5E"
   }
 }

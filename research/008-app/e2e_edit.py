@@ -34,7 +34,8 @@ with sync_playwright() as p:
     check(len(walls) == 4, 'комната из четырёх стен')
 
     # --- «Орто»: из 3D сразу на план — второе нажатие спереди, третье — снова план ---
-    S("window.__app.go3d(); Object.assign(window.__app.cam, { yaw: 0.2, pitch: 1.3 })")
+    check(S("window.__app.sel.size") == 4, 'нарисованные стены выбраны')
+    S("window.__app.sel.clear(); window.__app.go3d(); Object.assign(window.__app.cam, { yaw: 0.2, pitch: 1.3 })")
     seq = []
     for _ in range(3): pg.click('button[data-act="ortho"]'); seq.append(name())
     check(seq == ['Сверху', 'Спереди', 'Сверху'], f'с плана, на который пришёл из 3D, — спереди и обратно: {seq}')

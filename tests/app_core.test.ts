@@ -192,7 +192,7 @@ test('выбор грани: фигура, нарисованная на сте�
   assert.equal(pickFace(c2, B2, [big, near1], p2.x, p2.y), 'near');
 });
 
-test('выбор: части выбранного — первыми; узлы совпали на экране — берётся узел выбранного, линии совпали — его линия', () => {
+test('выбор: части выбранного — первыми; прилипание в плоском виде — к узлам этой плоскости, остальное — проекцией', () => {
   // две линии одна над другой на виде спереди: ближняя (y = 500) и дальняя (y = -500) — на экране совпадают
   const c = cam(FRONT, { s: 0.2 }); const B = basis(c);
   const nodes = [{ id: 'a1', q: [0, 500, 0] as V3 }, { id: 'b1', q: [1000, 500, 0] as V3 }, { id: 'a2', q: [0, -500, 0] as V3 }, { id: 'b2', q: [1000, -500, 0] as V3 }];
@@ -202,8 +202,12 @@ test('выбор: части выбранного — первыми; узлы �
   const far = { nodes: new Set(['a2', 'b2']), lines: new Set(['far']) };
   assert.equal(pick(c, B, nodes, segs, mid.x, mid.y, 10, 6, far)!.id, 'far', 'выбрана дальняя — её линия');
   assert.equal(pick(c, B, nodes, segs, end.x, end.y, 10, 6, far)!.id, 'a2', 'и её узел — ручка');
-  const s = snapPoint(c, B, nodes, end.x, end.y, 600, { step: 100, nodePx: 12, orthoPx: 8, grid: true, prefer: far.nodes });
-  assert.equal(s!.node, 'a2', 'прилипание — к узлу выбранного, хоть он и дальше от рабочей плоскости');
+  // прилипание в плоском виде: узел на рабочей плоскости — соединиться; узел с другой глубины — только его проекция
+  const on = snapPoint(c, B, nodes, end.x, end.y, -500, { step: 100, nodePx: 12, orthoPx: 8, grid: true });
+  assert.equal(on!.node, 'a1', 'на плоскости (глубина −500 — это y = 500) — тот узел, что на ней');
+  const off = snapPoint(c, B, nodes, end.x, end.y, -200, { step: 100, nodePx: 12, orthoPx: 8, grid: true });
+  assert.equal(off!.node, undefined, 'на другой глубине узла нет — не соединяемся'); assert.equal(off!.kind, 'proj');
+  nearV(off!.q, [0, 200, 0], 1e-9, 'точка — проекция угла на рабочую плоскость: линия не уходит из плоскости');
 });
 
 test('колесо: на Windows и Linux мышью приближает, на Mac и iPad — двигает (там это трекпад); строки Firefox — всегда колесо', () => {

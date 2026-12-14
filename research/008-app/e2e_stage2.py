@@ -23,8 +23,9 @@ with sync_playwright() as p:
     check(S("window.__app.sc.faces.size") == 4 and S("window.__app.z.walls.length") == 1, 'четыре грани стены, одна змейка')
     tops = S("[...window.__app.sc.nodes.values()].filter(n => Math.round(n.p[2]) === 2900).length")
     check(tops == 4, f'верх на 2900: {tops} узла')
+    check(S("window.__app.sel.size") == 4, 'нарисованная змейка выбрана')
     pg.screenshot(path=f'{OUT}/s2_top.png')
-    pg.keyboard.press('Escape')
+    pg.click('button[data-act="finish"]'); S("window.__app.sel.clear(); window.__app.render()")
     # 3D: выбрать грань фронтальной стены
     pg.click('button[data-act="view3d"]'); pg.click('button[data-act="view3d"]')
     click([1000, 0, 1450])

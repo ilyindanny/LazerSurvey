@@ -154,3 +154,40 @@ export function deleteFace(sc: Scene, id: string): boolean {
   for (const o of sc.objs.values()) if (o.attach && 'face' in o.attach.parent && o.attach.parent.face === id) { o.attach = undefined; o.turn = 'yaw'; }
   return true;
 }
+
+/**
+ * Отделить: новый узел в той же точке, указанные линии и грани переходят на него, остальное остаётся на старом.
+ * Так тянется только выбранное, а то, что с ним сходилось, стоит на месте. Узлы объектов не отделяются.
+ */
+export function detachNode(sc: Scene, id: string, lines: string[], faces: string[]): string | null {
+  const n = sc.nodes.get(id); if (!n || [...sc.objs.values()].some(o => o.nodes.includes(id))) return null;
+  const nid = sc.newId('n'); sc.nodes.set(nid, { id: nid, p: [...n.p] as V3 });
+  for (const lid of lines) { const l = sc.lines.get(lid); if (!l) continue; if (l.a === id) l.a = nid; if (l.b === id) l.b = nid; }
+  for (const fid of faces) { const f = sc.faces.get(fid); if (!f || f.obj) continue; f.loop = f.loop.map(x => (x === id ? nid : x)); f.inner = f.inner.map(x => (x === id ? nid : x)); }
+  // ребро, общее с гранью, что осталась, у каждой теперь своё
+  for (const f of sc.faces.values()) for (let i = 0; i < f.loop.length; i++) sc.line(f.loop[i]!, f.loop[(i + 1) % f.loop.length]!);
+  return nid;
+}
+
+/**
+ * Свести узел drop в keep (бросил точку на точку — соединились): линии, грани, связи и замеры переходят на keep,
+ * линия, сжавшаяся в точку, и повтор линии уходят, грань без площади — тоже.
+ */
+export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
+  if (sc.zero?.node === drop) [keep, drop] = [drop, keep];                  // ноль остаётся нулём
+  if (keep === drop || !sc.nodes.has(keep) || !sc.nodes.has(drop) || [...sc.objs.values()].some(o => o.nodes.includes(drop))) return false;
+  const re = (x: string) => (x === drop ? keep : x);
+  const seen = new Set<string>();
+  for (const l of [...sc.lines.values()]) {
+    l.a = re(l.a); l.b = re(l.b); const k = [l.a, l.b].sort().join('|');
+    if (l.a === l.b || seen.has(k)) sc.lines.delete(l.id); else seen.add(k);
+  }
+  for (const f of [...sc.faces.values()]) {
+    const loop = f.loop.map(re).filter((x, i, a) => x !== a[(i + 1) % a.length]);
+    if (loop.length < 3) sc.faces.delete(f.id); else { f.loop = loop; f.inner = f.inner.map(re); }
+  }
+  sc.rels = sc.rels.map(r => (r.kind === 'on' ? { ...r, a: re(r.a), from: re(r.from), to: re(r.to) } : { ...r, a: re(r.a), b: re(r.b) }));
+  sc.meas = sc.meas.map(m => (m.kind === 'coord' ? { ...m, node: re(m.node) } : { ...m, from: re(m.from), to: re(m.to) }));
+  sc.nodes.delete(drop);
+  return true;
+}

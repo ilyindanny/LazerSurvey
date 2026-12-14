@@ -78,7 +78,7 @@ with sync_playwright() as p:
     # ноль не удаляется
     click([0, 0, 0]); pg.keyboard.press('Delete')
     check(S("window.__app.sc.nodes.has('zero')"), 'ноль не удаляется')
-    check('Ноль' in pg.inner_text('#info'), 'сообщение про ноль')
+    check(S("window.__app.sel.has('n:zero')") is False, 'ноль не выбирается: это неподвижный знак')
     # перезагрузка: всё на месте
     pg.wait_for_timeout(500); n_lines = S("window.__app.sc.lines.size"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(install)
     check(S("window.__app.sc.lines.size") == n_lines, 'после перезагрузки чертёж на месте')
