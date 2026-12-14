@@ -36,20 +36,24 @@ with sync_playwright() as p:
     check(tops == 4, 'вся змейка поднялась до 3000')
     pg.keyboard.press('Meta+z'); check(S("[...window.__app.sc.nodes.values()].filter(n => Math.round(n.p[2]) === 2900).length") == 4, 'отмена возвращает высоту')
     # вид по грани
-    pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.kind : '3d')") == 'face', '«Орто» с выбранной гранью — вид по грани')
+    pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'По грани', '«Орто» с выбранной гранью — вид по грани')
     check('По грани' in pg.inner_text('#info'), 'в меню написано «По грани»')
     pg.screenshot(path=f'{OUT}/s2_face.png')
-    # в 3D ближе к зрителю задняя стена, её и выбрали; смотреть на неё надо изнутри комнаты (центр комнаты — за спиной)
-    look = S("""(() => { const a = window.__app, B = a.B(), fc = a.sc.faces.get(a.look.id), p = window.__v(fc.loop[0]);
-      return (1000 - p[0]) * B.f[0] + (750 - p[1]) * B.f[1]; })()""")
-    check(look < 0, f'на выбранную стену смотрим изнутри комнаты ({look:.0f})')
-    # стена через сам ноль (лазер ещё не поставлен — он в нуле): смотреть всё равно изнутри
+    # смотрим на выбранную стену с той стороны, откуда её выбрали
+    side = S("""(() => { const a = window.__app, B = a.B(), t = a.selFrom, c = Math.cos(t.pitch), s = Math.sin(t.pitch);
+      const F = [c * Math.sin(t.yaw), -c * Math.cos(t.yaw), -s], H = [Math.sin(t.yaw), -Math.cos(t.yaw), 0];
+      const d = B.f[0] * F[0] + B.f[1] * F[1] + B.f[2] * F[2]; return Math.abs(d) > 1e-6 ? d : B.f[0] * H[0] + B.f[1] * H[1]; })()""")
+    check(side > 0, f'на выбранную стену смотрим с той стороны, откуда выбрали ({side:.2f})')
+    # стена через сам ноль: ноль и лазер на сторону не влияют — тоже с той стороны, откуда выбирали
     fid = S("""[...window.__app.sc.faces.values()].find(f => f.loop.every(id => Math.abs(window.__v(id)[1]) < 1)).id""")
     S(f"window.__app.sel = new Set(['f:{fid}']); window.__app.render()"); pg.click('button[data-act="ortho"]')
-    B = S("window.__app.B()"); check(abs(B['f'][1] + 1) < 1e-6, f'стена через ноль — тоже изнутри: f={B["f"]}')
+    side = S("""(() => { const a = window.__app, B = a.B(), t = a.selFrom, c = Math.cos(t.pitch), s = Math.sin(t.pitch);
+      const F = [c * Math.sin(t.yaw), -c * Math.cos(t.yaw), -s], H = [Math.sin(t.yaw), -Math.cos(t.yaw), 0];
+      const d = B.f[0] * F[0] + B.f[1] * F[1] + B.f[2] * F[2]; return Math.abs(d) > 1e-6 ? d : B.f[0] * H[0] + B.f[1] * H[1]; })()""")
+    check(side > 0, f'стена через ноль — тоже с той стороны, откуда выбирали ({side:.2f})')
     pg.screenshot(path=f'{OUT}/s2_face0.png')
     # затянуть пол: линиями по углам на полу
-    S("window.__app.go({ kind: 'top' })"); pg.keyboard.press('Escape'); pg.click('button[data-tool="line"]')
+    S("window.__app.show('top')"); pg.keyboard.press('Escape'); pg.click('button[data-tool="line"]')
     # пол нарисовать сверху нельзя по рёбрам стен — они уже есть; выделяем нижние рёбра стен рамкой… выбираем по одному с Shift
     pg.click('button[data-tool="line"]')
     pg.click('button[data-act="view3d"]'); S("Object.assign(window.__app.cam, window.__app.std); window.__app.go3d()")   # обычный 3D, вписан
@@ -66,18 +70,18 @@ with sync_playwright() as p:
     n_lines = S("window.__app.sc.lines.size"); pg.keyboard.press('Delete')
     check(S("window.__app.sc.faces.size") == 4 and S("window.__app.sc.lines.size") == n_lines, 'удалили грань — линии остались')
     # дёрнули узел верха — змейка уже не стена
-    S("window.__app.go({ kind: 'front' })"); pg.keyboard.press('Escape')
+    S("window.__app.show('front')"); pg.keyboard.press('Escape')
     x0, y0 = pg.evaluate("window.__scr([2000, 0, 2900])"); x1, y1 = pg.evaluate("window.__scr([2000, 0, 2700])")
     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x1, (y0 + y1) / 2, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
     check(S("window.__app.z.walls.length") == 0, 'дёрнули узел стены — запись стены пропала, остались линии и грани')
     check(S("window.__app.sc.faces.size") == 4, 'грани на месте')
     # замкнутая цепочка линий сразу выделена и затягивается
-    S("window.__app.go({ kind: 'front' })"); pg.click('button[data-tool="line"]')
+    S("window.__app.show('front')"); pg.click('button[data-tool="line"]')
     for q in [[300, 0, 500], [800, 0, 500], [800, 0, 1200], [300, 0, 1200], [300, 0, 500]]: click(q)
     check('Затянуть в грань' in pg.inner_text('#menu'), 'замкнули линию — сразу можно затянуть')
     pg.click('button[data-act="fill"]'); check(S("window.__app.sc.faces.size") == 5, 'затянуто')
     # змейку из одного отрезка назад не замкнуть
-    pg.keyboard.press('Escape'); S("window.__app.go({ kind: 'top' })"); pg.click('button[data-tool="wall"]')
+    pg.keyboard.press('Escape'); S("window.__app.show('top')"); pg.click('button[data-tool="wall"]')
     pg.mouse.move(500, 500); pg.keyboard.down('Control'); pg.mouse.wheel(0, 100); pg.keyboard.up('Control')
     nf = S("window.__app.sc.faces.size")
     for q in [[3000, 0, 0], [4000, 0, 0], [3000, 0, 0]]: click(q)

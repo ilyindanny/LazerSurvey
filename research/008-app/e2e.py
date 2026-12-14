@@ -23,7 +23,7 @@ with sync_playwright() as p:
     at = lambda q: pg.evaluate(f"window.__scr({json.dumps(q)})")
     def click(q, dbl=False):
         x, y = at(q); pg.mouse.click(x, y, click_count=2 if dbl else 1)
-    check(S("(window.__app.look ? window.__app.look.kind : '3d')") == 'top', 'открывается вид сверху')
+    check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Сверху', 'открывается вид сверху')
     pg.click('button[data-tool="line"]')
     # П: (0,0) → (2000,0) → (2000,-1500) в виде сверху; вглубь = −y
     for q in [[0, 0, 0], [2000, 0, 0], [2000, -1500, 0]]: click(q)
@@ -34,8 +34,8 @@ with sync_playwright() as p:
     check([0, 2000, 0] in pts or [0, 2000, 0] in [list(x) for x in pts], f'узел встал на сетку: {pts}')
     pg.screenshot(path=f'{OUT}/app_top.png')
     # спереди: вертикаль от узла (2000,0,0) вверх на 2000
-    S("window.__app.go({ kind: 'front' })")
-    check(S("(window.__app.look ? window.__app.look.kind : '3d')") == 'front', 'вид спереди')
+    S("window.__app.show('front')")
+    check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Спереди', 'вид спереди')
     # чертёж плоский — вписан узко по высоте; отдалиться, чтобы было куда тянуть вверх
     pg.mouse.move(500, 500); pg.keyboard.down('Control'); pg.mouse.wheel(0, 100); pg.keyboard.up('Control')
     click([2000, 0, 0]); click([2000, 0, 2000]); pg.keyboard.press('Escape')
@@ -59,13 +59,13 @@ with sync_playwright() as p:
     pg.keyboard.press('Meta+z'); check(S("window.__app.sc.lines.size") == 3, 'Cmd+Z отменяет')
     pg.keyboard.press('Meta+Shift+z'); check(S("window.__app.sc.lines.size") == 4, 'Cmd+Shift+Z возвращает')
     # вид по линии: выбрать линию сверху и открыть вид вдоль неё
-    S("window.__app.go({ kind: 'top' })")
+    S("window.__app.show('top')")
     click([1000, 0, 0])
     check(S("[...window.__app.sel][0]?.startsWith('l:')"), 'касание линии выделяет её')
-    pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.kind : '3d')") == 'line', 'вид по выбранной линии')
+    pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'По линии', 'вид по выбранной линии')
     pg.screenshot(path=f'{OUT}/app_line.png')
     # тащить узел сверху: (2000,-1500) → (2500,-1500)
-    S("window.__app.go({ kind: 'top' })"); pg.keyboard.press('Escape')
+    S("window.__app.show('top')"); pg.keyboard.press('Escape')
     x0, y0 = at([2000, -1500, 0]); x1, y1 = at([2500, -1500, 0])
     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, y0, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
     moved = S("[...window.__app.sc.nodes.values()].map(n => n.p.map(Math.round)).find(p => p[0] === -1500 || p[0] === 1500)")

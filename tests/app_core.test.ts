@@ -1,7 +1,7 @@
 // Приложение: камера видов, прилипание, выбор под курсором, документ зоны и отмена, удаление узла.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basis, fit, hint3d, lookTurn, project, turnAlong, unproject, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
+import { AXES, axisView, basis, faceView, fit, hint3d, lineView, project, turnAlong, unproject, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
 import { History, newScene, newZone, pruneWalls, setWallHeight, wallRegular, zoneFromText, zoneToText, type WallRec } from '../src/app/doc.ts';
 import { fillLoop, loopOf, wallSegment } from '../src/app/tools.ts';
 import { pick, pickFace, snapPoint } from '../src/app/snap.ts';
@@ -14,31 +14,39 @@ import { near, nearV } from './engine_util.ts';
 const STD: Turn = { yaw: -0.5, pitch: 0.4 }, TOP: Turn = { yaw: 0, pitch: Math.PI / 2 }, FRONT: Turn = { yaw: 0, pitch: 0 };
 const cam = (t: Turn, extra: Partial<Cam> = {}): Cam => ({ ...t, s: 0.1, cx: 400, cy: 300, ...extra });
 
-test('камера: одна на все виды; экран → вид → экран без потерь; сверху фронт наверху, спереди высота вверх, по линии — со стороны лазера', () => {
+test('камера: одна на все виды; экран → вид → экран без потерь; сверху фронт наверху, спереди высота вверх', () => {
   const sc = newScene(); const a = sc.node([1000, -800, 0]), b = sc.node([1300, 900, 0]); const l = sc.line(a, b);
-  const f = viewFrame(sc); const line = lookTurn({ kind: 'line', id: l }, sc, f, STD)!.turn;
+  const f = viewFrame(sc); const line = lineView(sc, f, l, FRONT)!.turn;
   for (const [name, t] of [['top', TOP], ['front', FRONT], ['line', line], ['3d', STD]] as const) {
     const c = cam(t); const B = basis(c);
     const q: V3 = [123, -456, 789]; const s = project(c, B, q);
     nearV(unproject(c, B, s.x, s.y, s.d), q, 1e-9, name);
   }
-  nearV(basis(lookTurn({ kind: 'top' }, sc, f, STD)!.turn).f, [0, 0, -1], 1e-12, 'сверху — вниз');
+  nearV(basis(AXES.top).f, [0, 0, -1], 1e-12, 'сверху — вниз');
   const top = basis(TOP), front = basis(FRONT);
   assert.ok(project(cam(TOP), top, toView(f, [1000, 0, 0])).y < project(cam(TOP), top, toView(f, [0, 0, 0])).y, 'сверху: фронт (дальше от лазера) выше на экране');
   assert.ok(project(cam(FRONT), front, [0, 0, 2000]).y < project(cam(FRONT), front, [0, 0, 0]).y, 'спереди: высота вверх');
-  const Bl = basis(line); const laser = toView(f, [0, 0, 0]);
-  assert.ok(project(cam(line), Bl, laser).d < project(cam(line), Bl, toView(f, sc.p(a))).d, 'лазер ближе к зрителю, чем линия');
-  near(Bl.u[2], 1, 1e-9, 'по линии высота вверх');
+  near(basis(line).u[2], 1, 1e-9, 'по линии высота вверх');
   for (const t of [TOP, FRONT, line, STD]) { const back = turnAlong(basis(t).f); nearV(basis(back).f, basis(t).f, 1e-9, 'поворот по направлению взгляда'); }
 });
 
-test('по линии через сам лазер: куда бы ни шла линия, вид один — с той стороны, откуда смотрит обычный 3D', () => {
-  // как в чертеже автора: верх и низ стены в плоскости нуля, лазер ещё в нуле, весь чертёж в той же плоскости
+test('«Орто» без выбора: ближайший прямой вид вдоль осей, поворот выровнен к 90°', () => {
+  const name = (t: Turn) => axisView(t).name;
+  assert.equal(name(STD), 'Спереди'); assert.equal(name(TOP), 'Сверху');
+  assert.equal(name({ yaw: 1.3, pitch: -1.0 }), 'Снизу'); assert.equal(name({ yaw: 2.9, pitch: 0.3 }), 'Сзади');
+  assert.equal(name({ yaw: 1.5, pitch: 0.2 }), 'Слева'); assert.equal(name({ yaw: -1.4, pitch: 0.1 }), 'Справа');
+  const v = axisView({ yaw: 1.3, pitch: -1.0 }).turn; near(v.yaw, Math.PI / 2, 1e-12, 'поворот к 90°'); near(v.pitch, -Math.PI / 2, 1e-12, 'снизу');
+  nearV(basis(axisView({ yaw: 0.2, pitch: 0.3 }).turn).f, [0, -1, 0], 1e-12, 'спереди — от лазера на фронт');
+});
+
+test('«Орто» на линию: с той стороны, откуда её выбрали; на плане — вверх по экрану; направление линии роли не играет', () => {
+  // как в чертеже автора: верх и низ стены, нарисованные в разные стороны
   const sc = newScene(); const p = (x: number, z: number) => sc.node(fromViewPt(viewFrame(sc), [x, 0, z]));
   const lo = sc.line(p(1000, 0), p(2000, 0)), hi = sc.line(p(2000, 900), p(1000, 900));
-  const f = viewFrame(sc);
-  const a = basis(lookTurn({ kind: 'line', id: lo }, sc, f, STD)!.turn), b = basis(lookTurn({ kind: 'line', id: hi }, sc, f, STD)!.turn);
-  nearV(a.f, b.f, 1e-9, 'нижняя и верхняя — один вид'); nearV(a.f, [0, -1, 0], 1e-9, 'как спереди');
+  const f = viewFrame(sc); const fOf = (id: string, from: Turn) => basis(lineView(sc, f, id, from)!.turn).f;
+  nearV(fOf(lo, TOP), fOf(hi, TOP), 1e-9, 'нижняя и верхняя — один вид'); nearV(fOf(lo, TOP), [0, -1, 0], 1e-9, 'с плана — как спереди');
+  nearV(fOf(hi, STD), [0, -1, 0], 1e-9, 'из обычного 3D — тоже спереди');
+  nearV(fOf(lo, { yaw: 3, pitch: 0.4 }), [0, 1, 0], 1e-9, 'выбрал сзади — сзади и покажет');
 });
 
 test('из плоского вида в 3D: тот же взгляд, чуть подкрученный к обычному 3D', () => {
@@ -52,7 +60,7 @@ test('из плоского вида в 3D: тот же взгляд, чуть �
 });
 
 test('камера: приближение к курсору не сдвигает точку под курсором; кадрирование вмещает чертёж', () => {
-  const sc = newScene(); const f = viewFrame(sc); const c = cam(TOP); const B = basis(c);
+  const c = cam(TOP); const B = basis(c);
   const q = unproject(c, B, 250, 180, 0); zoomAt(c, 2.5, 250, 180); const s = project(c, B, q); near(s.x, 250, 1e-9, 'x'); near(s.y, 180, 1e-9, 'y');
   const qs: V3[] = [[-3000, -2000, 0], [4000, 1500, 0]]; fit(c, B, qs, 0, 0, 800, 600);
   for (const v of qs) { const p = project(c, B, v); assert.ok(p.x >= 0 && p.x <= 800 && p.y >= 0 && p.y <= 600); }
@@ -124,7 +132,7 @@ test('удаление узла: уносит его линии, грань с �
   assert.ok(!deleteNode(sc, BR).ok, 'ноль'); assert.ok(!deleteNode(sc, sc.objs.get(box)!.nodes[0]!).ok, 'узел объекта');
 });
 
-test('грань: вид прямо на грань изнутри (и когда стена идёт через ноль), горизонтальная — как сверху; выбор ближней; удаление оставляет линии', () => {
+test('грань: прямо на неё с той стороны, откуда выбрали (изнутри, снаружи, снизу); выбор в плоском виде — по разрезу; удаление оставляет линии', () => {
   const sc = newScene(); const w = { id: 'w1', bottom: [] as string[], top: [] as string[], faces: [] as string[], height: 2900, closed: false };
   // комната в координатах вида: x 0..2000, y 0..1500 (к лазеру), передняя стена y=0 проходит через ноль
   const fr0 = viewFrame(sc); const at = (x: number, y: number) => sc.node(fromViewPt(fr0, [x, y, 0]));
@@ -132,20 +140,23 @@ test('грань: вид прямо на грань изнутри (и когд�
   for (let i = 0; i < 4; i++) { sc.line(p[i]!, p[(i + 1) % 4]!); wallSegment(sc, w, p[i]!, p[(i + 1) % 4]!); }
   const fr = viewFrame(sc); const centre: V3 = [1000, 750, 1450];
   for (const fid of w.faces) {
-    const B = basis(lookTurn({ kind: 'face', id: fid }, sc, fr, STD)!.turn); const q0 = toView(fr, sc.p(sc.faces.get(fid)!.loop[0]!));
-    assert.ok((centre[0] - q0[0]) * B.f[0] + (centre[1] - q0[1]) * B.f[1] < 0, `на ${fid} смотрим изнутри`);
-    near(B.u[2], 1, 1e-9, 'высота вверх');
+    const q0 = toView(fr, sc.p(sc.faces.get(fid)!.loop[0]!)), q1 = toView(fr, sc.p(sc.faces.get(fid)!.loop[2]!));
+    const mid: V3 = [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2, 1450]; const out: V3 = [mid[0] - centre[0], mid[1] - centre[1], 0];
+    const inside = basis(faceView(sc, fr, fid, turnAlong(out))!.turn), outside = basis(faceView(sc, fr, fid, turnAlong([-out[0], -out[1], 0]))!.turn);
+    assert.ok(inside.f[0] * out[0] + inside.f[1] * out[1] > 0, `на ${fid} изнутри: выбрал изнутри — изнутри и смотрим`);
+    assert.ok(outside.f[0] * out[0] + outside.f[1] * out[1] < 0, `на ${fid} снаружи: выбрал снаружи — снаружи и смотрим`);
+    near(inside.u[2], 1, 1e-9, 'высота вверх');
   }
   const floor = fillLoop(sc, p)!;
-  const Bf = basis(lookTurn({ kind: 'face', id: floor }, sc, fr, STD)!.turn); nearV(Bf.f, [0, 0, -1], 1e-9, 'пол — как сверху');
-  // выбор спереди: без глаза лазера — ближняя к зрителю (задняя, y=1500); глазами лазера (он в нуле) — передняя, что перед ним
+  nearV(basis(faceView(sc, fr, floor, STD)!.turn).f, [0, 0, -1], 1e-9, 'пол сверху — сверху');
+  nearV(basis(faceView(sc, fr, floor, { yaw: 0.3, pitch: -0.4 })!.turn).f, [0, 0, 1], 1e-9, 'пол выбрал снизу — снизу');
+  // выбор спереди: без разреза — ближняя к зрителю (задняя, y=1500); разрез по рабочей плоскости (через ноль) — передняя
   const cam: Cam = { ...FRONT, s: 0.2, cx: 500, cy: 400 }; const B = basis(cam);
   const faces = [...sc.faces.values()].map(f => ({ id: f.id, pts: f.loop.map(id => toView(fr, sc.p(id))) }));
   const yOf = (fid: string) => toView(fr, sc.p(sc.faces.get(fid)!.loop[0]!))[1];
   const m = project(cam, B, [1000, 0, 1000]);
   near(yOf(pickFace(cam, B, faces, m.x, m.y)!), 1500, 1e-6, 'ближняя к зрителю — задняя стена');
-  const eye = toView(fr, [0, 0, 0])[0] * B.f[0] + toView(fr, [0, 0, 0])[1] * B.f[1] + toView(fr, [0, 0, 0])[2] * B.f[2];
-  const got = pickFace(cam, B, faces, m.x, m.y, eye)!; near(yOf(got), 0, 1e-6, 'глазами лазера — передняя стена');
+  const got = pickFace(cam, B, faces, m.x, m.y, 0)!; near(yOf(got), 0, 1e-6, 'разрез по плоскости через ноль — передняя стена');
   const nl = sc.lines.size; assert.ok(deleteFace(sc, got)); assert.equal(sc.lines.size, nl, 'линии остались'); assert.ok(!sc.faces.has(got));
 });
 

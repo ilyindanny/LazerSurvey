@@ -241,6 +241,18 @@
       ],
       "done_when": "npm test, typecheck, e2e.py и e2e_touch.py проходят до и после; app.ts меньше 400 строк.",
       "notes": "app.ts 235 строк; модули ui/plan-view, front-view, menu, input, selection, zones, types. e2e.py + e2e_touch.py: 54 из 54 до и после; 78 тестов, typecheck, build."
+    },
+    {
+      "id": "T018",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub",
+      "do": "В папке проекта: git status (должно быть чисто), git push --follow-tags origin main. Дождаться GitHub Actions (Pages): typecheck, test, build — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "git status -sb показывает main без «ahead»; метка old-ui есть на GitHub; сайт https://ilyindanny.github.io/LazerSurvey/ открывается с кнопками «Орто» и «3D». Строка в plan/progress.md.",
+      "notes": "Ведущий не может пушить сам (SSH из его окружения недоступен). Задание поставлено по просьбе автора 2026-12-14."
     }
   ]
 }

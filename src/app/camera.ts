@@ -2,7 +2,7 @@
 // перспективы. Плоские виды («Орто») — та же камера, повёрнутая точно на плоскость; 3D — та же камера, повёрнутая
 // свободно. Поэтому переход между видами — просто плавный поворот этой камеры.
 import type { Scene } from '../engine/scene.ts';
-import { dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
+import { dot, norm, scale, unit, type V3 } from '../engine/vec.ts';
 import { toView, type ViewFrame } from '../engine/view.ts';
 
 /** Поворот камеры. */
@@ -28,44 +28,55 @@ export function turnAlong(f: V3): Turn {
   return { yaw: Math.atan2(n[0], -n[1]), pitch: Math.asin(-n[2]) };
 }
 
-/** Что показывает плоский вид: план, фронт, вертикальная плоскость вдоль линии или плоскость грани. */
-export type Look = { kind: 'top' } | { kind: 'front' } | { kind: 'line'; id: string } | { kind: 'face'; id: string };
-export const LOOK_NAME = { top: 'Сверху', front: 'Спереди', line: 'По линии', face: 'По грани' } as const;
+/** Плоский вид: как повёрнута камера, как он называется и точка плоскости, в которой рисуем. */
+export interface View { name: string; turn: Turn; at: V3 }
+
+const Q = Math.PI / 2;
+/** Прямые виды вдоль осей. Спереди — от лазера на фронт; слева — с левой стороны вправо и т. д. */
+export const AXES = {
+  top: { yaw: 0, pitch: Q }, bottom: { yaw: 0, pitch: -Q }, front: { yaw: 0, pitch: 0 },
+  back: { yaw: 2 * Q, pitch: 0 }, left: { yaw: Q, pitch: 0 }, right: { yaw: -Q, pitch: 0 },
+} as const satisfies Record<string, Turn>;
+const AXIS_NAME = ['Спереди', 'Слева', 'Сзади', 'Справа'];
+/** Горизонтальное направление взгляда: куда смотришь, если опустить или поднять голову (на плане — вверх по экрану). */
+const ahead = (t: Turn): V3 => rotZ([0, -1, 0], t.yaw);
+const yaw90 = (yaw: number) => Math.round(yaw / Q) * Q;
+
+/** Ближайший прямой вид вдоль осей: наклон — к 0 или ±90°, поворот вокруг вертикали — к ближайшим 90°. */
+export function axisView(t: Turn): View {
+  const yaw = yaw90(t.yaw), pitch = Math.abs(t.pitch) >= Q / 2 ? Math.sign(t.pitch) * Q : 0;
+  const name = pitch > 0 ? 'Сверху' : pitch < 0 ? 'Снизу' : AXIS_NAME[(((Math.round(yaw / Q)) % 4) + 4) % 4]!;
+  return { name, turn: { yaw, pitch }, at: [0, 0, 0] };
+}
 
 /**
- * С какой стороны плоскости смотреть (n — её нормаль, p0 — точка на ней). По порядку, пока не станет ясно:
- * со стороны лазера; со стороны, где больше чертежа (изнутри комнаты); с той стороны, откуда смотрит обычный 3D.
- * Возвращает направление взгляда f.
+ * Прямо на плоскость с нормалью n, с той стороны, откуда на неё смотрели (from). Если плоскость была видна ребром
+ * (стена на плане) — со стороны горизонтального взгляда: на плане это вверх по экрану.
  */
-export function facing(n: V3, p0: V3, sc: Scene, frame: ViewFrame, std: Turn): V3 {
-  const f = unit(n);
-  const side = (eye: V3) => dot(sub(eye, p0), f);
-  const laser = side(toView(frame, [0, 0, 0]));
-  if (Math.abs(laser) > 1) return laser > 0 ? scale(f, -1) : f;
-  const qs = [...sc.nodes.values()].map(x => toView(frame, x.p)); const c: V3 = [0, 0, 0];
-  for (const q of qs) for (let k = 0; k < 3; k++) c[k] += q[k]! / qs.length;
-  const mid = side(c);
-  if (Math.abs(mid) > 1) return mid > 0 ? scale(f, -1) : f;
-  return dot(f, basis(std).f) < 0 ? scale(f, -1) : f;
+function planeView(n: V3, at: V3, from: Turn, name: string): View {
+  let f = unit(n); const side = dot(f, basis(from).f);
+  if ((Math.abs(side) > 1e-6 ? side : dot(f, ahead(from))) < 0) f = scale(f, -1);
+  const turn = Math.abs(f[2]) > 0.999 ? { yaw: yaw90(from.yaw), pitch: f[2] < 0 ? Q : -Q } : turnAlong(f);
+  return { name, turn, at };
 }
 
-/** Плоский вид: поворот камеры и точка плоскости, в которой рисуем. null — того, на что смотреть, уже нет. */
-export function lookTurn(look: Look, sc: Scene, frame: ViewFrame, std: Turn): { turn: Turn; at: V3 } | null {
-  if (look.kind === 'top') return { turn: { yaw: 0, pitch: Math.PI / 2 }, at: [0, 0, 0] };
-  if (look.kind === 'front') return { turn: { yaw: 0, pitch: 0 }, at: [0, 0, 0] };
-  if (look.kind === 'line') {
-    const l = sc.lines.get(look.id); if (!l) return null;
-    const a = toView(frame, sc.p(l.a)), b = toView(frame, sc.p(l.b)); const d: V3 = [b[0] - a[0], b[1] - a[1], 0];
-    const n: V3 = norm(d) > 1e-6 ? [d[1], -d[0], 0] : [0, -1, 0];           // вертикальная плоскость вдоль линии
-    return { turn: turnAlong(facing(n, a, sc, frame, std)), at: a };
-  }
-  const fc = sc.faces.get(look.id); if (!fc) return null;
-  const P = fc.loop.map(id => toView(frame, sc.p(id))); const n: V3 = [0, 0, 0];
+/** Выбранная грань: прямо на её плоскость, с той стороны, откуда её выбрали. */
+export function faceView(sc: Scene, frame: ViewFrame, id: string, from: Turn): View | null {
+  const fc = sc.faces.get(id); if (!fc) return null;
+  const P = fc.loop.map(x => toView(frame, sc.p(x))); const n: V3 = [0, 0, 0];
   for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); }
-  if (norm(n) < 1e-9) return null;
-  if (Math.abs(unit(n)[2]) > 0.9) return { turn: { yaw: 0, pitch: Math.PI / 2 }, at: P[0]! };   // пол, потолок — как сверху
-  return { turn: turnAlong(facing(n, P[0]!, sc, frame, std)), at: P[0]! };
+  return norm(n) < 1e-9 ? null : planeView(n, P[0]!, from, 'По грани');
 }
+
+/** Выбранная линия: прямо на вертикальную плоскость вдоль неё, с той стороны, откуда её выбрали. */
+export function lineView(sc: Scene, frame: ViewFrame, id: string, from: Turn): View | null {
+  const l = sc.lines.get(id); if (!l) return null;
+  const a = toView(frame, sc.p(l.a)), b = toView(frame, sc.p(l.b)); const d: V3 = [b[0] - a[0], b[1] - a[1], 0];
+  return planeView(norm(d) > 1e-6 ? [d[1], -d[0], 0] : ahead(from), a, from, 'По линии');
+}
+
+/** Вид на плане: смотрим сверху (на нём рисуется стена). */
+export const isPlan = (v: View | null): boolean => !!v && Math.abs(v.turn.pitch - Q) < 1e-9;
 
 /** Из плоского вида в 3D: тот же взгляд, чуть подкрученный к обычному 3D (k — доля пути, 0 — без поворота). */
 export function hint3d(from: Turn, std: Turn, k: number): Turn {
