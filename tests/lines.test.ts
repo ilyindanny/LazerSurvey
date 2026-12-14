@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basis, type Cam } from '../src/app/camera.ts';
 import { project } from '../src/app/camera.ts';
-import { snap3d } from '../src/app/snap.ts';
+import { pieces, snap3d } from '../src/app/snap.ts';
+import { fillLoop, flatCells } from '../src/app/tools.ts';
 import { detachNode, mergeNodes, weldNodes } from '../src/engine/edit.ts';
 import { FLAT_MM, flatness, Scene } from '../src/engine/scene.ts';
 import type { V3 } from '../src/engine/vec.ts';
@@ -70,4 +71,39 @@ test('плоскость грани: нарисованное по привяз�
   assert.ok(flatness(sq) < 1e-9);
   const bent = sq.map((p, i) => (i === 2 ? [p[0], p[1] + 3, p[2]] : p) as V3);
   assert.ok(Math.abs(flatness(bent) - 3) < 1e-6 && flatness(bent) > FLAT_MM, `угол сдвинут на 3 мм — так и видно: ${flatness(bent).toFixed(2)}`);
+});
+
+test('«Затянуть» — только плоские ячейки: контур по сгибу режется стоящей линией, без неё — не затягивается', () => {
+  const L = (fold: boolean) => {
+    const sc = new Scene(); const n = (p: V3) => sc.node(p);
+    const a = n([0, 0, 0]), b = n([2000, 0, 0]), c = n([2000, 500, 0]), d = n([0, 500, 0]), e = n([0, 500, 300]), f = n([2000, 500, 300]);
+    const contour = [sc.line(a, b), sc.line(b, c), sc.line(c, f), sc.line(f, e), sc.line(e, d), sc.line(d, a)];
+    const crease = fold ? sc.line(c, d) : null; return { sc, contour, crease };
+  };
+  const { sc, contour, crease } = L(true);
+  const cells = flatCells(sc, contour);
+  assert.equal(cells.length, 2, 'пол и бортик'); assert.ok(cells.every(c => c.length === 4 && flatness(c.map(id => sc.p(id))) === 0));
+  assert.equal(flatCells(sc, [...contour, crease!]).length, 2, 'и сгиб выбран вместе с контуром — то же');
+  const bare = L(false); assert.equal(flatCells(bare.sc, bare.contour).length, 0, 'сгиба нет — неплоскую грань не делает');
+  for (const c of cells) fillLoop(sc, c);
+  assert.equal(flatCells(sc, contour).length, 0, 'затянутое не повторяется');
+});
+
+test('«Затянуть»: плоская ячейка — без линий внутри (общая сторона и диагональ режут), один контур — одна грань', () => {
+  const sc = new Scene(); const n = (p: V3) => sc.node(p);
+  const a = n([0, 0, 0]), b = n([1000, 0, 0]), c = n([1000, 0, 1000]), d = n([0, 0, 1000]), e = n([2000, 0, 0]), f = n([2000, 0, 1000]);
+  const one = [sc.line(a, b), sc.line(b, c), sc.line(c, d), sc.line(d, a)];
+  assert.equal(flatCells(sc, one).length, 1, 'прямоугольник — одна грань');
+  const two = [...one, sc.line(b, e), sc.line(e, f), sc.line(f, c)];
+  const cells = flatCells(sc, two); assert.equal(cells.length, 2, 'два прямоугольника с общей стороной — две грани, не одна большая');
+  const outer = [one[0]!, two[4]!, two[5]!, two[6]!, one[2]!, one[3]!];
+  assert.equal(flatCells(sc, outer).length, 2, 'выбран внешний контур — общая сторона внутри режет его');
+  sc.line(a, c); assert.equal(flatCells(sc, one).length, 2, 'диагональ внутри — два треугольника');
+});
+
+test('неплоская грань рисуется и выбирается треугольниками, плоская — целиком', () => {
+  const flat: V3[] = [[0, 0, 0], [1000, 0, 0], [1000, 0, 1000], [0, 0, 1000]];
+  assert.equal(pieces(flat).length, 1);
+  const bentL: V3[] = [[0, 0, 0], [2000, 0, 0], [2000, 500, 0], [2000, 500, 300], [0, 500, 300], [0, 500, 0]];
+  const t = pieces(bentL); assert.equal(t.length, 4); assert.ok(t.every(x => x.length === 3));
 });

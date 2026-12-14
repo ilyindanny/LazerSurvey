@@ -1,6 +1,8 @@
 // Куда встанет точка и что под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
 import { add, dot, scale, type V3 } from '../engine/vec.ts';
 import { newell, project, unproject, type Basis, type Cam } from './camera.ts';
+import { triangulate } from '../engine/field.ts';
+import { FLAT_MM, faceFrame, flatness, to2 } from '../engine/scene.ts';
 
 export interface Pt { id: string; q: V3 }
 export interface Seg { id: string; a: V3; b: V3 }
@@ -119,9 +121,15 @@ export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y:
  * cutDepth — плоский вид как разрез по рабочей плоскости: грани между зрителем и плоскостью (стена позади, потолок
  * на виде сверху) уступают тем, что на ней и за ней; если под курсором только они — берутся они.
  */
+/** Плоские куски грани: плоская — она сама; неплоская — треугольниками, как в DXF (видна и выбирается с любой стороны). */
+export function pieces(P: V3[]): V3[][] {
+  if (flatness(P) <= FLAT_MM) return [P];
+  const fr = faceFrame(P); return triangulate(P.map(p => to2(fr, p)), []).map(t => t.map(i => P[i]!));
+}
+
 export function pickFace(cam: Cam, B: Basis, faces: Poly[], x: number, y: number, cutDepth?: number): string | null {
   let best: { id: string; d: number; back: boolean; ar: number } | null = null;
-  for (const f of faces) {
+  for (const f of faces.flatMap(f => pieces(f.pts).map(pts => ({ id: f.id, pts })))) {
     const P = f.pts.map(q => project(cam, B, q));
     let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
     if (Math.abs(area) / 2 < 20) continue;

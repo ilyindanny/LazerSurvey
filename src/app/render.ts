@@ -4,7 +4,7 @@ import type { V3 } from '../engine/vec.ts';
 import { toView, type ViewFrame } from '../engine/view.ts';
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import { project, type Basis, type Cam } from './camera.ts';
-import type { Snap } from './snap.ts';
+import { pieces, type Snap } from './snap.ts';
 
 export type Colors = Record<string, string>;
 /** Цвета осей вида — как у лазера: вдоль (x) — зелёная, вглубь (y) — синяя, высота (z) — сиреневая. */
@@ -44,10 +44,14 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     .map(x => ({ ...x, d: x.pts.reduce((s, p) => s + p.d, 0) / x.pts.length })).sort((a, b) => b.d - a.d);
   for (const { f, pts } of faces) {
     const sel = st.sel.has(`f:${f.id}`), cut = front(pts.map(p => p.d)); if (cut && !sel) continue;
-    ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath();
-    if (!cut) { ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill(); }
-    if (sel) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
-    if (!cut && flatness(f.loop.map(id => q.get(id)!)) > FLAT_MM) { ctx.globalAlpha = 0.3; ctx.fillStyle = c.warnLine!; ctx.fill(); ctx.globalAlpha = 1; }   // грань не плоская — оранжевый тон
+    const path = (ps: { x: number; y: number }[]) => { ctx.beginPath(); ps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); };
+    const V = f.loop.map(id => q.get(id)!), bent = flatness(V) > FLAT_MM;
+    // неплоская — треугольниками, каждый отдельно (как в DXF): одним контуром с какой-то стороны она «пропадала»
+    if (!cut) for (const t of bent ? pieces(V) : [V]) {
+      path(bent ? t.map(P) : pts); ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
+      if (bent) { ctx.globalAlpha = 0.3; ctx.fillStyle = c.warnLine!; ctx.fill(); ctx.globalAlpha = 1; }   // грань не плоская — оранжевый тон
+    }
+    if (sel) { path(pts); ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
   }
   // линии: сначала подсветка выделенных, потом сами; перед разрезом — бледнее (выбрать их можно)
   for (const l of sc.lines.values()) {

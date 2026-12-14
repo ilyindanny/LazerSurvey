@@ -1,6 +1,6 @@
 // Сценарии инструментов над примитивами движка (правило чистоты, решение 036): движок о стенах и затяжке не знает.
-import type { Scene } from '../engine/scene.ts';
-import { add, type V3 } from '../engine/vec.ts';
+import { FLAT_MM, faceFrame, flatness, to2, type Scene } from '../engine/scene.ts';
+import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import type { WallRec } from './doc.ts';
 
 /** Выбранные линии образуют ровно один замкнутый обход — узлы по порядку; иначе null. */
@@ -18,6 +18,61 @@ export function loopOf(sc: Scene, lineIds: string[]): string[] | null {
     loop.push(nx); prev = cur; cur = nx;
   }
   return loop.length === adj.size ? loop : null;
+}
+
+/**
+ * Что затянется из выбранных линий: каждая плоская ячейка — замкнутый обход в одной плоскости, внутри которого нет
+ * других линий. Обход идёт по выбранным линиям и по стоящим линиям между их точками (сгиб, проведённый поперёк, режет
+ * контур на плоские части). Неплоских граней «Затянуть» не делает; уже затянутое не повторяет. Узлы ячеек — по порядку.
+ */
+export function flatCells(sc: Scene, lineIds: string[]): string[][] {
+  const sel = new Set(lineIds.filter(id => sc.lines.has(id)));
+  if (sel.size < 3 || sel.size > 80) return [];
+  const nodes = new Set([...sel].flatMap(id => { const l = sc.lines.get(id)!; return [l.a, l.b]; }));
+  const edges = [...sc.lines.values()].filter(l => nodes.has(l.a) && nodes.has(l.b));
+  const adj = new Map<string, string[]>(); for (const l of edges) for (const [a, b] of [[l.a, l.b], [l.b, l.a]]) adj.set(a!, [...(adj.get(a!) ?? []), b!]);
+  const order = new Map([...nodes].map((id, i) => [id, i])), P = (id: string) => sc.p(id);
+  const isSel = (a: string, b: string) => edges.some(l => sel.has(l.id) && ((l.a === a && l.b === b) || (l.a === b && l.b === a)));
+  const done = new Set([...sc.faces.values()].map(f => [...f.loop].sort().join('|')));
+  const found = new Map<string, string[]>(); let budget = 50000;
+  // обходы в одной плоскости: плоскость задают первые три точки не на одной прямой, дальше — только точки на ней
+  const walk = (path: string[], plane: { n: V3; d: number } | null): void => {
+    if (--budget < 0) return;
+    const cur = path[path.length - 1]!, s = path[0]!;
+    for (const nb of adj.get(cur) ?? []) {
+      if (nb === s && path.length >= 3 && plane) { const k = [...path].sort().join('|'); if (!found.has(k)) found.set(k, [...path]); continue; }
+      if (order.get(nb)! <= order.get(s)! || path.includes(nb) || path.length >= 24) continue;
+      let pl = plane;
+      if (pl) { if (Math.abs(dot(P(nb), pl.n) - pl.d) > FLAT_MM) continue; }
+      else if (path.length >= 2) {
+        const u = sub(P(path[1]!), P(s)), v = sub(P(nb), P(s)), c = cross(u, v);
+        if (norm(c) > 1e-3 * norm(u) * norm(v)) { const n = unit(c); pl = { n, d: dot(P(s), n) }; }
+      }
+      walk([...path, nb], pl);
+    }
+  };
+  for (const s of nodes) walk([s], null);
+  const inside = (pts2: [number, number][], q: [number, number]) => {
+    let inn = false;
+    for (let i = 0, j = pts2.length - 1; i < pts2.length; j = i++) {
+      const a = pts2[i]!, b = pts2[j]!;
+      const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1)));
+      if (Math.hypot(q[0] - a[0] - t * (b[0] - a[0]), q[1] - a[1] - t * (b[1] - a[1])) <= FLAT_MM) return false;   // на границе — не внутри
+      if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0]) inn = !inn;
+    }
+    return inn;
+  };
+  const cells: string[][] = [];
+  for (const [k, loop] of found) {
+    const pts = loop.map(P);
+    if (done.has(k) || flatness(pts) > FLAT_MM || !loop.some((a, i) => isSel(a, loop[(i + 1) % loop.length]!))) continue;
+    const fr = faceFrame(pts), on = (v: V3) => Math.abs(dot(sub(v, fr.o), fr.n)) <= FLAT_MM, pts2 = pts.map(v => to2(fr, v));
+    const inLoop = (a: string, b: string) => loop.some((x, i) => (x === a && loop[(i + 1) % loop.length] === b) || (x === b && loop[(i + 1) % loop.length] === a));
+    const cut = edges.some(l => !inLoop(l.a, l.b) && on(P(l.a)) && on(P(l.b)) && inside(pts2, to2(fr, scale(add(P(l.a), P(l.b)), 0.5))))
+      || [...nodes].some(id => !loop.includes(id) && on(P(id)) && inside(pts2, to2(fr, P(id))));
+    if (!cut) cells.push(loop);
+  }
+  return cells;
 }
 
 /** Затянуть обход в грань (если такой грани ещё нет). */

@@ -15,7 +15,7 @@ import { History, newZone, pruneWalls, setWallHeight, zoneFromText, zoneToText, 
 import { Calc, FieldEdit, fmtNum } from './field.ts';
 import { draw, type Colors } from './render.ts';
 import { pick, pickFace, snap3d, snapPoint, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
-import { fillLoop, loopOf, wallSegment } from './tools.ts';
+import { fillLoop, flatCells, loopOf, wallSegment } from './tools.ts';
 
 type Tool = 'line' | 'wall' | null;
 const TOOL_NAME = { line: 'Линия', wall: 'Стена' };
@@ -439,13 +439,11 @@ export class App {
   }
   /** Ровная стена, которой принадлежит грань. */
   wallOfFace(fid: string): WallRec | undefined { return this.z.walls.find(w => w.faces.includes(fid)); }
-  /** Выделенные линии образуют замкнутый обход, ещё не затянутый в грань. */
-  selLoop(): string[] | null {
-    const ls = [...this.sel].filter(k => k.startsWith('l:')).map(k => k.slice(2));
-    if ([...this.sel].some(k => !k.startsWith('l:'))) return null;
-    const loop = loopOf(this.sc, ls); if (!loop) return null;
-    const key = [...loop].sort().join('|');
-    return [...this.sc.faces.values()].some(f => [...f.loop].sort().join('|') === key) ? null : loop;
+  /** Выбраны только линии: что из них затянется (плоские ячейки) и не выбран ли один контур, лежащий не в плоскости. */
+  selCells(): { cells: string[][]; bent: boolean } {
+    if (!this.sel.size || [...this.sel].some(k => !k.startsWith('l:'))) return { cells: [], bent: false };
+    const ls = [...this.sel].map(k => k.slice(2)), loop = loopOf(this.sc, ls);
+    return { cells: flatCells(this.sc, ls), bent: !!loop && flatness(loop.map(id => this.sc.p(id))) > FLAT_MM };
   }
 
   /** Есть что удалить: что-то выбрано, кроме нуля (ноль не удаляется). */
@@ -519,7 +517,11 @@ export class App {
     else if (a === 'undo') this.undo();
     else if (a === 'redo') this.redo();
     else if (a === 'dxf') this.dxf();
-    else if (a === 'fill') { const loop = this.selLoop(); if (loop) { let fid: string | null = null; this.change(() => { fid = fillLoop(this.sc, loop); return !!fid; }); if (fid) { this.sel = new Set([`f:${fid}`]); this.render(); } } }
+    else if (a === 'fill') {
+      const { cells } = this.selCells(); if (!cells.length) return;
+      const made: string[] = []; this.change(() => { for (const c of cells) { const f = fillLoop(this.sc, c); if (f) made.push(f); } return made.length > 0; });
+      if (made.length) { this.sel = new Set(made.map(f => `f:${f}`)); this.render(); }
+    }
   }
 
   private key(e: KeyboardEvent): void {
@@ -696,7 +698,9 @@ export class App {
       const bent = dev > FLAT_MM ? ` — не плоская: угол отходит на ${fmtNum(dev)} мм` : '';     // так видно микросмещения
       if (w) { hdr('Стена' + bent); if (byKey.has(`wall:${w.id}`)) props.push(fld(`wall:${w.id}`)); } else hdr('Грань' + bent);
     } else if (!one && (nodes.length || lines.length || faces.length)) props.push(`<div class="m">Выбрано: граней ${faces.length}, линий ${lines.length}, узлов ${nodes.length}</div>`);
-    if (this.selLoop()) props.push('<button class="finish" data-act="fill">Затянуть в грань</button>');
+    const fill = this.selCells();
+    if (fill.cells.length) props.push(`<button class="finish" data-act="fill">${fill.cells.length > 1 ? `Затянуть в грани: ${fill.cells.length}` : 'Затянуть в грань'}</button>`);
+    else if (fill.bent) props.push('<div class="m">Контур не в одной плоскости. Проведи линию по сгибу — затянется по частям.</div>');
     this.menu.innerHTML =
       `<div id="info">${info.join('')}</div>` +
       (this.tool ? `<button class="finish" data-act="finish">Закончить — ${TOOL_NAME[this.tool]}</button>` : '') +
