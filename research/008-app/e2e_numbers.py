@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
-INSTALL = """() => { window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
+INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
   const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; };
   window.__v = (id) => { const a = window.__app, f = a.frame(), p = a.sc.p(id), r = [0,1,2].map(k => p[k] - f.origin[k]);
     const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)].map(x => Math.round(x * 10) / 10); }; }"""
@@ -19,6 +19,8 @@ with sync_playwright() as p:
     at = lambda q: pg.evaluate(f"window.__scr({json.dumps(q)})")
     def click(q): x, y = at(q); pg.mouse.click(x, y)
     def hover(q): x, y = at(q); pg.mouse.move(x, y)
+    def center(q):                                                # поставить точку чертежа в середину поля (тест не зависит от кадра)
+        S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.render(); }})()")
     def zoom_out(): pg.mouse.move(500, 500); pg.keyboard.down('Control'); pg.mouse.wheel(0, 100); pg.keyboard.up('Control')
     views = lambda: [n['q'] for n in S("[...window.__app.sc.nodes.keys()].map(id => ({ q: window.__v(id) }))")]
     fld = lambda key: pg.inner_text(f'button.fld[data-key="{key}"] .pv')
@@ -41,34 +43,17 @@ with sync_playwright() as p:
     check(S("window.__app.chain") is None and S("window.__app.sc.lines.size") == 3, 'Esc — конец цепочки, три линии')
     pg.screenshot(path=f'{OUT}/n_lines.png')
 
-    # --- координаты узла ---
+    # --- у узла и линии полей нет: их поведение ещё не решено ---
     pg.keyboard.press('Escape')                                   # отжать инструмент
     click([1200, -800, 0])
-    check(fld('n0:' + S("[...window.__app.sel][0].slice(2)")) == '1200', 'у узла поля вдоль, вглубь, высота')
-    nid = S("[...window.__app.sel][0].slice(2)")
-    pg.click(f'button.fld[data-key="n2:{nid}"]'); pg.keyboard.type('9'); pg.keyboard.press('Escape')
-    check(fld(f'n2:{nid}') != '9' and S("window.__app.edit.key") == f'n2:{nid}', 'первый Esc отменяет набор, курсор в поле')
-    pg.keyboard.press('Backspace')
-    check(S("window.__app.sel.size") == 1 and S("window.__app.sc.nodes.has('" + nid + "')"), 'Backspace в поле правит поле, узел не удаляется')
-    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
-    check(S("window.__app.edit.key") is None, 'второй Esc выходит из поля')
-    pg.click(f'button.fld[data-key="n2:{nid}"]'); pg.keyboard.type('1000'); pg.keyboard.press('Enter')
-    check(S(f"window.__v('{nid}')") == [1200, -800, 1000], 'высота узла числом')
-    check(S("window.__app.edit.key") == f'n2:{nid}', 'последнее поле — курсор остаётся')
-    pg.click(f'button.fld[data-key="n0:{nid}"]'); pg.keyboard.type('1500'); pg.keyboard.press('Enter')
-    check(S("window.__app.edit.key") == f'n1:{nid}', 'Enter ведёт к следующему полю')
-    pg.keyboard.type('900'); pg.click('#keys button[data-key="enter"]')
-    check(S(f"window.__v('{nid}')") == [1500, -900, 1000], 'вдоль и вглубь числом')
-    pg.keyboard.press('Meta+z'); check(S(f"window.__v('{nid}')") == [1500, -800, 1000], 'отмена — по шагу на каждое число')
-    pg.keyboard.press('Meta+Shift+z')
-
-    # --- длина линии: с конца, ближнего к касанию ---
-    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
-    click([900, 0, 0])                                              # первая линия 0 → 1200, у конца 1200
-    lid = S("[...window.__app.sel][0].slice(2)")
-    pg.click(f'button.fld[data-key="len:{lid}"]'); pg.keyboard.type('2000'); pg.keyboard.press('Enter')
-    vs = views()
-    check([2000, 0, 0] in vs and [0, 0, 0] in vs, f'длина линии 2000: двинулся ближний конец, ноль на месте')
+    check(S("[...window.__app.sel][0]").startswith('n:') and 'Узел' in pg.inner_text('#props') and pg.locator('#props button.fld').count() == 0, 'узел: только заголовок, полей нет')
+    pg.keyboard.press('Escape'); click([600, 0, 0])
+    check(S("[...window.__app.sel][0]").startswith('l:') and 'Линия' in pg.inner_text('#props') and pg.locator('#props button.fld').count() == 0, 'линия: только заголовок, полей нет')
+    pg.keyboard.type('5'); check(S("window.__app.edit.key") is None, 'набор без полей никуда не идёт')
+    pg.keyboard.press('Backspace'); check(S("window.__app.sel.size") == 0, 'Backspace без поля удаляет выделенное (как и было)')
+    pg.keyboard.press('Meta+z')
+    ok_esc = S("""(() => { const e = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()""")
+    check(ok_esc, 'Esc поглощается страницей — Safari не выходит из полноэкранного режима')
 
     # --- табло: обычный калькулятор ---
     pg.click('#disp'); [pg.click(f'#keys button[data-key="{k}"]') for k in ['2', '×', '3']]; pg.click('#keys button[data-key="enter"]')
@@ -76,11 +61,11 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); check(not S("window.__app.calc.on"), 'Esc — выход из табло')
 
     # --- стена: с вида спереди сама уходит на план; высота с прошлого раза; длины числом ---
-    S("window.__app.sel.clear(); window.__app.setView('front')")
-    pg.click('button[data-tool="wall"]'); check(S("window.__app.view") == 'top', '«Стена» сама открывает вид сверху')
+    S("window.__app.sel.clear(); window.__app.go({ kind: 'front' })")
+    pg.click('button[data-tool="wall"]'); check(S("(window.__app.look ? window.__app.look.kind : '3d')") == 'top', '«Стена» сама открывает вид сверху')
     check(fld('wallh') == '2900', 'высота стены по умолчанию 2900')
     pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2750'); pg.keyboard.press('Enter')
-    zoom_out(); click([2500, 0, 0]); pg.keyboard.type('1000'); pg.keyboard.press('Enter')
+    zoom_out(); center([3000, -500, 0]); click([2500, 0, 0]); pg.keyboard.type('1000'); pg.keyboard.press('Enter')
     check('Покажите курсором' in pg.inner_text('#info'), 'без направления длина не ставится — просит показать курсором')
     hover([3200, 0, 0]); pg.keyboard.press('Enter')
     hover([3500, -1500, 0]); pg.keyboard.type('600'); pg.keyboard.press('Enter')
@@ -94,28 +79,68 @@ with sync_playwright() as p:
     pg.click('button[data-tool="wall"]'); check(fld('wallh') == '3000', 'после перезагрузки высота стены — с прошлого раза')
     pg.keyboard.press('Escape')
 
+    # --- стена от стены: стык остаётся за старой, наклон — на первом отрезке новой ---
+    S("window.__app.go({ kind: 'top' })"); pg.click('button[data-tool="wall"]')
+    pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2000'); pg.keyboard.press('Enter')
+    center([3500, -2000, 0]); click([2500, -2000, 0]); click([3500, -2000, 0]); pg.keyboard.press('Escape')        # стена А, закончена
+    click([3500, -2000, 0]); click([4500, -2000, 0])                                     # стена Б от её конца
+    pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
+    hs = S("""(() => { const a = window.__app, w = a.z.walls.slice(-2); return w.map(x => x.top.map(t => Math.round(a.sc.p(t)[2]))); })()""")
+    check(hs == [[2000, 2000], [2000, 2400]], f'старая стена цела, у новой первый отрезок наклонный: {hs}')
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+
     # --- «Орто» ---
-    S("window.__app.sel.clear(); window.__app.setView('3d')")
-    pg.click('button[data-act="ortho"]'); v1 = S("window.__app.view")
-    pg.click('button[data-act="ortho"]'); v2 = S("window.__app.view")
-    pg.click('button[data-act="ortho"]'); v3 = S("window.__app.view")
+    if S("window.__app.tool"): pg.click('button[data-act="finish"]')
+    S("window.__app.sel.clear(); window.__app.go3d()")
+    pg.click('button[data-act="ortho"]'); v1 = S("(window.__app.look ? window.__app.look.kind : '3d')")
+    pg.click('button[data-act="ortho"]'); v2 = S("(window.__app.look ? window.__app.look.kind : '3d')")
+    pg.click('button[data-act="ortho"]'); v3 = S("(window.__app.look ? window.__app.look.kind : '3d')")
     check((v1, v2, v3) == ('top', 'front', 'top'), f'«Орто» без выбора: сверху → спереди → сверху ({v1}, {v2}, {v3})')
     click([1000, 0, 0]); pg.click('button[data-act="ortho"]')
-    check(S("window.__app.view") == 'line' and 'По линии' in pg.inner_text('#info'), '«Орто» с выбранной линией — вид по линии')
+    check(S("(window.__app.look ? window.__app.look.kind : '3d')") == 'line' and 'По линии' in pg.inner_text('#info'), '«Орто» с выбранной линией — вид по линии')
+
+    # --- инструмент не теряется: 3D, касание грани, «Орто» на неё — и линия продолжается в её плоскости ---
+    S("window.__app.sel.clear(); window.__app.go({ kind: 'top' })"); pg.click('button[data-tool="line"]')
+    center([2500, -2000, 0]); click([2500, -2000, 0]); S("window.__app.go3d()")
+    check(S("window.__app.tool") == 'line' and S("window.__app.chain") is not None, 'в 3D инструмент и начатая цепочка на месте')
+    fid = S("window.__app.z.walls.slice(-2)[0].faces[0]")
+    click(S(f"(() => {{ const a = window.__app, f = a.sc.faces.get('{fid}'); const q = f.loop.map(id => window.__v(id)); return [0,1,2].map(k => q.reduce((s, p) => s + p[k], 0) / q.length); }})()"))
+    check(S("[...window.__app.sel][0]") == f'f:{fid}', 'в 3D с инструментом касание грани выбирает её')
+    pg.click('button[data-act="ortho"]')
+    check(S("window.__app.look && window.__app.look.kind") == 'face' and S("window.__app.chain") is not None, '«Орто» — на грань, цепочка жива')
+    click([2500, -2000, 1500]); pg.keyboard.press('Escape')
+    check([2500, -2000, 1500] in views(), 'линия продолжилась вверх по плоскости стены')
+    pg.keyboard.press('Escape')
+
+    # --- плавный переход: плоский вид отъезжает в 3D, чуть подкрученный; середина и масштаб на месте ---
+    S("window.__app.sel.clear(); window.__app.go({ kind: 'top' })"); S(f"window.__app.turnMs = 450")
+    s0 = S("window.__app.cam.s"); piv = S("window.__app.pivot()"); c0 = at(piv)
+    pg.click('button[data-act="view3d"]'); pg.wait_for_timeout(200)
+    mid = S("({ anim: !!window.__app.anim, look: window.__app.look, pitch: window.__app.cam.pitch })")
+    check(mid['anim'] and mid['look'] is None and 1.25 < mid['pitch'] < 1.57, f'посреди перехода — уже объём, поворот идёт: {mid["pitch"]:.2f}')
+    pg.wait_for_function('!window.__app.anim')
+    import math
+    yaw, pitch = S("window.__app.cam.yaw"), S("window.__app.cam.pitch")
+    check(abs(math.degrees(pitch) - (90 + 0.3 * (28 - 90))) < 0.5 and abs(math.degrees(yaw) + 9) < 0.5, f'в конце — сверху, подкрученный к обычному 3D: наклон {math.degrees(pitch):.1f}°, поворот {math.degrees(yaw):.1f}°')
+    c1 = at(piv); check(abs(S("window.__app.cam.s") - s0) < 1e-9 and abs(c1[0] - c0[0]) < 1 and abs(c1[1] - c0[1]) < 1, 'масштаб и середина чертежа на экране не сдвинулись')
+    pg.screenshot(path=f'{OUT}/n_hint3d.png')
+    pg.click('button[data-act="ortho"]'); pg.wait_for_function('!window.__app.anim')
+    check(S("window.__app.look.kind") == 'top' and abs(S("window.__app.cam.pitch") - math.pi / 2) < 1e-9, 'из 3D «Орто» плавно возвращает план')
+    S("window.__app.turnMs = 0")
 
     # --- 3D: модель идёт за курсором, середина стоит на месте ---
-    S("window.__app.sel.clear(); window.__app.setView('3d')")
+    S("window.__app.sel.clear(); window.__app.go3d()")
     piv = S("window.__app.pivot()"); near_pt = S("(() => { const a = window.__app, B = a.B(); return [...a.sc.nodes.keys()].map(id => window.__v(id)).sort((p, q) => (p[0]*B.f[0]+p[1]*B.f[1]+p[2]*B.f[2]) - (q[0]*B.f[0]+q[1]*B.f[1]+q[2]*B.f[2]))[0]; })()")
     x0 = at(near_pt)[0]; c0 = at(piv)
     pg.mouse.move(250, 750); pg.mouse.down(); pg.mouse.move(290, 750, steps=4); pg.mouse.up()
     x1 = at(near_pt)[0]; c1 = at(piv)
     check(x1 > x0, f'тянешь вправо — ближняя к тебе сторона едет вправо ({x0:.0f} → {x1:.0f})')
     check(abs(c1[0] - c0[0]) < 1 and abs(c1[1] - c0[1]) < 1, 'середина чертежа стоит на экране на месте')
-    S("window.__app.sel = new Set(['n:' + [...window.__app.sc.nodes.keys()].find(id => window.__v(id)[0] === 2000)]); window.__app.render()")
+    S("window.__app.sel = new Set(['n:' + [...window.__app.sc.nodes.keys()].find(id => window.__v(id)[0] === 1200 && window.__v(id)[1] === 0)]); window.__app.render()")
     pv = S("window.__app.pivot()"); s0 = at(pv)
     pg.mouse.move(250, 750); pg.mouse.down(); pg.mouse.move(250, 700, steps=4); pg.mouse.move(300, 700, steps=4); pg.mouse.up()
     s1 = at(pv)
-    check(abs(s1[0] - s0[0]) < 1 and abs(s1[1] - s0[1]) < 1 and pv[0] == 2000, 'выбран узел — вращается вокруг него')
+    check(abs(s1[0] - s0[0]) < 1 and abs(s1[1] - s0[1]) < 1 and pv[0] == 1200, 'выбран узел — вращается вокруг него')
     pg.screenshot(path=f'{OUT}/n_3d.png')
     check(not errors, f'ошибок нет {errors}')
     b.close()

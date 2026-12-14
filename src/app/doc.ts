@@ -37,19 +37,34 @@ export function zoneFromText(text: string | null): Zone | null {
   } catch { return null; }
 }
 
-/** Стена ещё ровная: все узлы и грани на месте, верх точно над низом на высоте стены. */
-export function wallRegular(sc: Scene, w: WallRec): boolean {
+/**
+ * Чей узел верха: стены, которая завела его первой. Новая стена, начатая от старой на той же высоте, делит с ней узел
+ * верха на стыке — он остаётся за старой стеной.
+ */
+const ownTop = (walls: WallRec[], w: WallRec, t: string): boolean => walls.find(x => x.top.includes(t)) === w;
+
+/** Стена ещё ровная: все узлы и грани на месте, свой верх точно над низом на высоте стены (стык со старой — её). */
+export function wallRegular(sc: Scene, w: WallRec, walls: WallRec[] = [w]): boolean {
   if (w.top.length !== w.bottom.length || w.faces.length !== w.bottom.length - (w.closed ? 0 : 1)) return false;
   for (let i = 0; i < w.bottom.length; i++) {
     const b = w.bottom[i]!, t = w.top[i]!; if (!sc.nodes.has(b) || !sc.nodes.has(t)) return false;
-    if (dist(add(sc.p(b), [0, 0, w.height]), sc.p(t)) > 0.01) return false;
+    if (ownTop(walls, w, t) && dist(add(sc.p(b), [0, 0, w.height]), sc.p(t)) > 0.01) return false;
   }
   return w.faces.every(f => sc.faces.has(f));
 }
 
-/** Поднять или опустить ровную стену целиком: верх встаёт на новую высоту над низом. */
-export function setWallHeight(sc: Scene, w: WallRec, h: number): void {
-  for (let i = 0; i < w.bottom.length; i++) sc.moveNode(w.top[i]!, add(sc.p(w.bottom[i]!), [0, 0, h]) as V3);
+/** Сломанные стены — уже просто линии и грани. По кругу: со сломанной стеной её стык переходит к следующей. */
+export function pruneWalls(sc: Scene, walls: WallRec[]): WallRec[] {
+  let cur = walls;
+  for (;;) { const next = cur.filter(w => wallRegular(sc, w, cur)); if (next.length === cur.length) return next; cur = next; }
+}
+
+/**
+ * Поднять или опустить ровную стену целиком: свой верх встаёт на новую высоту над низом. Стык со старой стеной
+ * остаётся на её высоте — первый отрезок новой стены идёт к нему наклонно.
+ */
+export function setWallHeight(sc: Scene, w: WallRec, h: number, walls: WallRec[] = [w]): void {
+  for (let i = 0; i < w.bottom.length; i++) if (ownTop(walls, w, w.top[i]!)) sc.moveNode(w.top[i]!, add(sc.p(w.bottom[i]!), [0, 0, h]) as V3);
   w.height = h;
 }
 

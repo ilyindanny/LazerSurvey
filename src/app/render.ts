@@ -10,6 +10,8 @@ export type Colors = Record<string, string>;
 
 export interface DrawState {
   sc: Scene; frame: ViewFrame; cam: Cam; B: Basis; c: Colors; w: number; h: number;
+  /** Плоский вид: сетка рабочей плоскости; иначе (3D) — пол метровой сеткой. */
+  ortho: boolean;
   sel: Set<string>;
   workD: number;
   snap: Snap | null;
@@ -23,7 +25,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   ctx.fillStyle = c.canvasBg!; ctx.fillRect(0, 0, st.w, st.h);
   const q = new Map<string, V3>(); for (const n of sc.nodes.values()) q.set(n.id, toView(frame, n.p));
   const P = (v: V3) => project(cam, B, v);
-  if (cam.kind === '3d') floor3d(ctx, st, [...q.values()]); else grid(ctx, st);
+  if (st.ortho) grid(ctx, st); else floor3d(ctx, st, [...q.values()]);
 
   // грани: от дальних к ближним
   const faces = [...sc.faces.values()].map(f => ({ f, pts: f.loop.map(id => P(q.get(id)!)) }))

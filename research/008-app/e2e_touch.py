@@ -11,7 +11,7 @@ with sync_playwright() as p:
     ctx.add_init_script("Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 })")
     pg = ctx.new_page(); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
-    pg.evaluate("() => { window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; }; }")
+    pg.evaluate("() => { window.__app.turnMs = 0; window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; }; }")
     check(pg.evaluate("document.querySelector('meta[name=viewport]').content").startswith('width=1180'), 'на телефоне — раскладка планшета')
     pg.tap('button[data-tool="line"]')
     n0 = pg.evaluate("window.__app.sc.lines.size")
