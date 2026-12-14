@@ -269,14 +269,14 @@
     {
       "id": "T020",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub",
       "do": "Как T018: git status (чисто; файлы .git/stale-* — остатки замков ведущего, их можно удалить), git push --follow-tags origin main, дождаться GitHub Actions (Pages) — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Решение 047 (линии) и всё, что накопилось после T018."
+      "notes": "Решение 047 (линии) и всё, что накопилось после T018. Сделано: запушено 9b2f8c9, Actions №23 зелёный; остатки замков .git/stale-* удалены."
     }
   ]
 }
