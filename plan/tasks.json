@@ -341,14 +341,14 @@
     {
       "id": "T026",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub",
       "do": "Как T025: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "С инструментом отпустил — точка встала (051)."
+      "notes": "С инструментом отпустил — точка встала (051). Сделано: запушено 1053788, Actions №35 зелёный."
     }
   ]
 }
