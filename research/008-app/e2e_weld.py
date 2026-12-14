@@ -1,0 +1,48 @@
+"""Одна точка на одно место и честная выгрузка (после «зеркального DXF»). Сервер разработки на 5173, затем
+python3 e2e_weld.py [папка]. Стена 2900, поверх линия на 2400; стену опускают до 2400 — её верх ложится на концы линии."""
+import sys, json, re
+from playwright.sync_api import sync_playwright
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+ok = []
+def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
+INSTALL = open(__file__.replace('e2e_weld.py', 'e2e_lines.py')).read().split('INSTALL = """')[1].split('"""')[0]
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1366, 'height': 900})
+    errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+    S = lambda js: pg.evaluate(js)
+    pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
+    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(INSTALL)
+    at = lambda q: S(f"window.__scr({json.dumps(q)})")
+    def click(q): x, y = at(q); pg.mouse.click(x, y)
+    def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.render(); }})()")
+    twins = lambda: S("(() => { const ks = [...window.__app.sc.nodes.values()].map(n => n.p.map(v => Math.round(v * 10)).join()); return ks.length - new Set(ks).size; })()")
+
+    # стена 2900 по фронту
+    pg.click('button[data-tool="wall"]'); pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2900'); pg.keyboard.press('Enter')
+    center([500, 0, 0]); click([0, 0, 0]); click([1000, 0, 0]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    wf = S("window.__app.z.walls[0].faces[0]")
+    # спереди — линия на 2400 от угла до угла
+    S("window.__app.sel.clear(); window.__app.show('front')"); center([500, 0, 1500])
+    pg.click('button[data-tool="line"]'); click([0, 0, 2400]); click([1000, 0, 2400]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    n0 = S("window.__app.sc.nodes.size"); l0 = S("window.__app.sc.lines.size")
+    # выбрать стену и опустить до 2400
+    S(f"window.__app.sel = new Set(['f:{wf}']); window.__app.render()")
+    pg.click(f'button.fld[data-key="wall:{S("window.__app.z.walls[0].id")}"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
+    check(twins() == 0, 'верх стены лёг на концы линии — двух точек в одном месте нет')
+    check(S("window.__app.sc.nodes.size") == n0 - 2 and S("window.__app.sc.lines.size") == l0 - 1, 'узлов на два меньше, линия-двойник ушла')
+    pg.keyboard.press('Meta+z'); check(S("window.__app.sc.nodes.size") == n0, 'отмена — как было')
+    pg.keyboard.press('Meta+Shift+z')
+
+    # неплоская грань: угол стены отходит на 3 мм — видно в меню
+    S(f"""(() => {{ const a = window.__app, sc = a.sc, f = sc.faces.get('{wf}'); a.change(() => {{ const id = f.loop[2], p = sc.p(id); sc.moveNode(id, [p[0] + 3, p[1], p[2]]); }}); a.sel = new Set(['f:{wf}']); a.render(); }})()""")
+    hdr = S("document.querySelector('.hdr .lbl')?.textContent || ''")
+    check('не плоская' in hdr and '3' in hdr, f'грань не плоская — в меню видно, на сколько: «{hdr}»')
+    pg.screenshot(path=f'{OUT}/w_bent.png')
+
+    # DXF: оси без зеркала, каждая грань — один объект
+    with pg.expect_download() as d: pg.click('button[data-act="dxf"]')
+    txt = open(d.value.path()).read()
+    check(txt.count('\n0\nPOLYLINE\n') + txt.count('\n0\n3DFACE\n') == S("window.__app.sc.faces.size"), 'DXF: каждая грань — один объект')
+    check(not errors, f'ошибок нет {errors}')
+    b.close()
+print(f"\n{sum(ok)} из {len(ok)}"); sys.exit(0 if all(ok) else 1)

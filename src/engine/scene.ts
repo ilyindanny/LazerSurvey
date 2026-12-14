@@ -4,7 +4,7 @@
  * затянутая полилиния). Ровный объект — группа узлов, линий и граней, которая живёт как одно тело (кубик, окно, розетка).
  * Заготовки (стена, комната, кубик) — только способ создать много узлов и линий за раз.
  */
-import { add, cols, cross, dist, dot, norm, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
+import { add, cols, cross, dist, dot, mean, norm, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
 
 export type Axis = 0 | 1 | 2;
 
@@ -242,6 +242,25 @@ export class Scene {
     const mid = opts.id ?? this.newId('v'); this.meas.push({ kind: 'vector', id: mid, from, to, length, axis, setter: opts.setter }); return mid;
   }
   setLength(id: string, length: number | null): void { const m = this.meas.find(x => x.id === id); if (m && m.kind === 'vector') m.length = length; }
+}
+
+/** Грань считается плоской, если углы отходят от её средней плоскости не больше чем на столько (мм) — как допуск точки. */
+export const FLAT_MM = 0.5;
+
+/**
+ * Насколько многоугольник не плоский: на сколько мм пришлось бы сдвинуть угол, чтобы он лёг в плоскость остальных
+ * (наибольшее по углам; плоскость остальных — по Ньюэллу через их середину). У четырёхугольника — ровно сдвиг угла.
+ */
+export function flatness(P: V3[]): number {
+  if (P.length < 4) return 0;
+  let worst = 0;
+  for (let i = 0; i < P.length; i++) {
+    const R = P.filter((_, k) => k !== i), n: V3 = [0, 0, 0];
+    for (let k = 0; k < R.length; k++) { const a = R[k]!, b = R[(k + 1) % R.length]!; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); }
+    if (norm(n) < 1e-9) continue;
+    worst = Math.max(worst, Math.abs(dot(sub(P[i]!, mean(R)), unit(n))));
+  }
+  return worst;
 }
 
 /**

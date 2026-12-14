@@ -82,9 +82,29 @@ test('DXF: трёхмерные линии, грани (многоугольни
   const { text, counts } = exportDxf3d(s);
   assert.ok(text.startsWith('0\nSECTION\n2\nHEADER')); assert.ok(text.trimEnd().endsWith('EOF'));
   assert.equal(counts.lines, s.lines.size); assert.equal(counts.points, 1);
-  // 6 стен-четырёхугольников (одна — с точкой внутри: 4 треугольника) + пол-шестиугольник (4 треугольника)
-  assert.equal(counts.faces, 5 + 4 + 4);
-  assert.equal(text.split('\n0\n3DFACE\n').length - 1, counts.faces);
+  // каждая грань — один объект: 5 стен-четырёхугольников — 3DFACE; стена с точкой внутри и пол-шестиугольник — сетью
+  assert.equal(counts.faces, s.faces.size);
+  assert.equal(text.split('\n0\n3DFACE\n').length - 1, 5); assert.equal(text.split('\n0\nPOLYLINE\n').length - 1, 2);
   assert.ok(text.includes('\n8\nLASER\n'));
-  const f = viewFrame(s); const v = toView(f, s.p(P)); assert.ok(text.includes(`10\n${v[0].toFixed(3)}\n20\n${v[1].toFixed(3)}\n30\n${v[2].toFixed(3)}`), 'точка в координатах вида');
+  const f = viewFrame(s); const v = toView(f, s.p(P)); assert.ok(text.includes(`10\n${v[0].toFixed(3)}\n20\n${(-v[1]).toFixed(3)}\n30\n${v[2].toFixed(3)}`), 'точка: X вдоль, Y вглубь (−y вида), Z высота');
+});
+
+test('DXF без зеркала: X вдоль, Y вглубь, Z вверх — правая тройка, как в AutoCAD (план — фронт наверху, «спереди» — от лазера)', () => {
+  // фронт — на 1000 впереди лазера, правая стена справа; в DXF фронт должен быть при Y > 0, правая стена — при X > 0
+  const s = new Scene(); const z = s.node([1000, 0, 0]); s.zero = { node: z, dir: z };
+  const f = viewFrame(s); const front = s.node(fromView(f, [0, -800, 0])), right = s.node(fromView(f, [600, 0, 0])); s.line(front, right);
+  const t = exportDxf3d(s, f).text; const vals = t.split('\nLINE\n8\nARCH\n')[1]!.split('\n');
+  const c = (code: number) => Number(vals[vals.indexOf(String(code)) + 1]);
+  assert.equal(c(20), 800, 'точка на 800 вглубь (к фронту) — Y = +800'); assert.equal(c(11), 600, 'справа — X > 0');
+  // тройка правая: вдоль × вглубь = вверх
+  const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0]; assert.deepEqual([X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]], [0, 0, 1]);
+});
+
+test('DXF: плоский четырёхугольник — 3DFACE, неплоский — одной сетью из двух треугольников с невидимой диагональю', () => {
+  const mk = (dx: number) => { const s = new Scene(); const z = s.node([1000, 0, 0]); s.zero = { node: z, dir: z };
+    s.face([s.node([0, 0, 0]), s.node([0, 1000, 0]), s.node([0, 1000, 1000]), s.node([dx, 0, 1000])]); return exportDxf3d(s); };
+  const flat = mk(0); assert.equal(flat.counts.faces, 1); assert.ok(flat.text.includes('\n0\n3DFACE\n'));
+  const bent = mk(5); assert.equal(bent.counts.faces, 1); assert.ok(!bent.text.includes('3DFACE'));
+  assert.ok(bent.text.includes('\n0\nPOLYLINE\n') && bent.text.includes('\n70\n64\n') && bent.text.includes('\n72\n2\n'), 'сеть: 4 вершины, 2 треугольника');
+  assert.equal(bent.text.match(/\n7[123]\n-\d+\n/g)?.length, 2, 'диагональ невидима с обеих сторон, края видны');
 });

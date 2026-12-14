@@ -191,3 +191,24 @@ export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
   sc.nodes.delete(drop);
   return true;
 }
+
+/**
+ * Одна точка на одно место: узлы ближе snapTol (как при постановке, `node()`) сводятся в один — старший остаётся
+ * (ноль и узел объекта — всегда). Так не бывает двух несоединённых точек в одном месте и линий-двойников.
+ */
+export function weldNodes(sc: Scene): number {
+  const tol = sc.snapTol, cell = (v: number) => Math.floor(v / tol), key = (c: number[]) => c.join(',');
+  const grid = new Map<string, string[]>(); let merged = 0;
+  for (const id of [...sc.nodes.keys()]) {                    // по порядку появления: старший остаётся
+    const n = sc.nodes.get(id); if (!n) continue;
+    const c = n.p.map(cell); let target: string | null = null;
+    search: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const o of grid.get(key([c[0]! + dx, c[1]! + dy, c[2]! + dz])) ?? []) {
+        const m = sc.nodes.get(o); if (m && Math.hypot(m.p[0] - n.p[0], m.p[1] - n.p[1], m.p[2] - n.p[2]) <= tol) { target = o; break search; }
+      }
+    }
+    if (target && (mergeNodes(sc, target, id) || mergeNodes(sc, id, target))) merged++;   // узел объекта остаётся, сводится другой
+    if (sc.nodes.has(id)) { const k = key(c); grid.set(k, [...(grid.get(k) ?? []), id]); }   // остался (или он — ноль)
+  }
+  return merged;
+}

@@ -4,8 +4,8 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { deleteFace, deleteLine, deleteNode, detachNode, mergeNodes } from '../engine/edit.ts';
-import type { Scene } from '../engine/scene.ts';
+import { deleteFace, deleteLine, deleteNode, detachNode, mergeNodes, weldNodes } from '../engine/edit.ts';
+import { FLAT_MM, flatness, type Scene } from '../engine/scene.ts';
 import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
@@ -97,11 +97,17 @@ export class App {
 
   // ---------- чертёж, отмена, хранение ----------
 
+  /** После каждой правки: одна точка на одно место (совпавшие узлы сводятся), сломанная стена — уже просто линии и грани. */
+  private tidy(): void {
+    weldNodes(this.sc); for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
+    this.z.walls = pruneWalls(this.sc, this.z.walls);
+  }
+
   /** Правка чертежа одним шагом отмены. fn возвращает false — ничего не поменялось. */
   change(fn: () => boolean | void): void {
     const before = zoneToText(this.z);
     if (fn() === false) return;
-    this.z.walls = pruneWalls(this.sc, this.z.walls);                      // сломанная стена — уже просто линии и грани
+    this.tidy();
     if (zoneToText(this.z) === before) return;
     this.hist.push(before); this.save(); this.render();
   }
@@ -603,7 +609,7 @@ export class App {
           for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
           if (this.sc.nodes.has(g.onto) && g.onto !== this.sc.zero?.node && !g.grip) this.sel = new Set([`n:${g.onto}`]);
         }
-        this.z.walls = pruneWalls(this.sc, this.z.walls);                  // дёрнули узел стены — она уже просто линии и грани
+        this.tidy();
         if (zoneToText(this.z) !== g.before) { this.hist.push(g.before!); this.save(); }
         this.snap = null; this.render(); return;
       }
@@ -686,8 +692,9 @@ export class App {
     if (one && nodes.length) hdr(nodes[0] === this.sc.zero?.node ? 'Ноль' : 'Узел');
     else if (one && lines.length) hdr('Линия');
     else if (one && faces.length) {
-      const w = this.wallOfFace(faces[0]!);
-      if (w) { hdr('Стена'); if (byKey.has(`wall:${w.id}`)) props.push(fld(`wall:${w.id}`)); } else hdr('Грань');
+      const w = this.wallOfFace(faces[0]!), fr = this.frame(), dev = flatness(this.sc.faces.get(faces[0]!)!.loop.map(id => toView(fr, this.sc.p(id))));
+      const bent = dev > FLAT_MM ? ` — не плоская: угол отходит на ${fmtNum(dev)} мм` : '';     // так видно микросмещения
+      if (w) { hdr('Стена' + bent); if (byKey.has(`wall:${w.id}`)) props.push(fld(`wall:${w.id}`)); } else hdr('Грань' + bent);
     } else if (!one && (nodes.length || lines.length || faces.length)) props.push(`<div class="m">Выбрано: граней ${faces.length}, линий ${lines.length}, узлов ${nodes.length}</div>`);
     if (this.selLoop()) props.push('<button class="finish" data-act="fill">Затянуть в грань</button>');
     this.menu.innerHTML =

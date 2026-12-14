@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { basis, type Cam } from '../src/app/camera.ts';
 import { project } from '../src/app/camera.ts';
 import { snap3d } from '../src/app/snap.ts';
-import { detachNode, mergeNodes } from '../src/engine/edit.ts';
-import { Scene } from '../src/engine/scene.ts';
+import { detachNode, mergeNodes, weldNodes } from '../src/engine/edit.ts';
+import { FLAT_MM, flatness, Scene } from '../src/engine/scene.ts';
 import type { V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
 
@@ -52,4 +52,22 @@ test('3D: над точкой — ось высоты по шагу; вдоль 
   assert.equal(s4.kind, 'grid'); nearV(s4.q, [2300, 700, 0], 1e-6, 'на уровне точки, по шагу');
   const nodes = [{ id: 'n', q: [2000, 0, 900] as V3 }]; const pn = sc([2000, 0, 900]);
   assert.equal(snap3d(cam, B, nodes, [wall], pn.x, pn.y, { from, step: 100, nodePx: 12, axisPx: 10 })!.node, 'n', 'стоящий узел — первым');
+});
+
+test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят; ноль остаётся нулём', () => {
+  const sc = new Scene(); const z = sc.node([0, 0, 0], 'zero'); sc.zero = { node: z, dir: z };
+  const a = sc.node([1000, 0, 0]), c = sc.node([1000, 1000, 0]); sc.line(z, a); sc.line(a, c);
+  const twin = sc.newId('n'); sc.nodes.set(twin, { id: twin, p: [1000, 0, 0.2] }); sc.lines.set('lt', { id: 'lt', a: twin, b: c } as never);
+  const zt = sc.newId('n'); sc.nodes.set(zt, { id: zt, p: [0, 0, 0] }); sc.lines.set('lz', { id: 'lz', a: zt, b: c } as never);
+  assert.equal(weldNodes(sc), 2);
+  assert.ok(!sc.nodes.has(twin) && !sc.nodes.has(zt) && sc.nodes.has('zero'));
+  assert.equal(sc.lines.size, 3, 'a–c и двойник свелись в одну; z–c осталась своя');
+  assert.equal(weldNodes(sc), 0, 'второй раз сводить нечего');
+});
+
+test('плоскость грани: нарисованное по привязкам — ровно плоское; сдвинутый угол — видно, на сколько', () => {
+  const sq: V3[] = [[0, 0, 0], [1000, 0, 0], [1000, 0, 2000], [0, 0, 2000]];
+  assert.ok(flatness(sq) < 1e-9);
+  const bent = sq.map((p, i) => (i === 2 ? [p[0], p[1] + 3, p[2]] : p) as V3);
+  assert.ok(Math.abs(flatness(bent) - 3) < 1e-6 && flatness(bent) > FLAT_MM, `угол сдвинут на 3 мм — так и видно: ${flatness(bent).toFixed(2)}`);
 });
