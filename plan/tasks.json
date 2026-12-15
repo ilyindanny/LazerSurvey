@@ -377,14 +377,14 @@
     {
       "id": "T029",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub",
       "do": "Как T028: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Решение 053: ревизия."
+      "notes": "Решение 053: ревизия. Сделано: запушено 7fdd0de, Actions №41 зелёный."
     }
   ]
 }
