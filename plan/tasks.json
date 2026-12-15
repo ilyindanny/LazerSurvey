@@ -361,6 +361,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Перебор наложенного пальцем (050, 051). Сделано: запушено 641de56, Actions №37 зелёный."
+    },
+    {
+      "id": "T028",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub",
+      "do": "Как T027: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Решение 052: рисование как шаг."
     }
   ]
 }

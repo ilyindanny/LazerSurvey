@@ -15,14 +15,14 @@ export const lineTool: Tool = {
     if (!app.chain) { app.startChain(s); return; }
     if (s.node && s.node === app.chain.node) { app.endChain(); return; }
     const f = app.frame(), ch = app.chain; let b = '', lid = '';
-    app.change(() => {
+    const done = app.change(() => {
       const a = ch.node ?? app.sc.node(fromView(f, ch.q));
       b = s.node ?? app.sc.node(fromView(f, s.q));
-      if (a === b) return false;
+      if (a === b) return false;                                      // в ту же точку — отрезка нет
       lid = app.sc.line(a, b);
       if (!ch.first) ch.first = a;
     });
-    if (!b) return;
+    if (!done) return;
     app.sel.add(`l:${lid}`);                                          // что рисуешь — то и выбрано
     const closed = b === ch.first && ch.count >= 1;                   // замкнули — обход выбран, его можно затянуть
     app.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [...ch.lines, lid] };

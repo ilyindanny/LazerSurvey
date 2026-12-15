@@ -35,19 +35,21 @@ class WallTool implements Tool {
   at(app: App, s: Snap): void {
     if (!app.chain) { app.startChain(s); return; }
     if (s.node && s.node === app.chain.node) { app.endChain(); return; }
-    const f = app.frame(), ch = app.chain; let b = '', closed = false, made = false, early = false, lid = '';
-    app.change(() => {
+    const f = app.frame(), ch = app.chain; let b = '', closed = false, early = false, lid = '', face = '', fresh: string[] = [];
+    const done = app.change(() => {
       const a = ch.node ?? app.sc.node(fromView(f, ch.q));
       b = s.node ?? app.sc.node(fromView(f, s.q));
       if (a === b) return false;
       let w = app.z.walls.find(x => x.id === ch.wall);
       if (!w) { w = { id: app.sc.newId('w'), bottom: [], top: [], faces: [], height: this.height, closed: false } as WallRec; app.z.walls.push(w); ch.wall = w.id; }
       if (b === w.bottom[0] && w.bottom.length < 3) { early = true; return false; }   // назад по той же линии змейку не замкнуть
-      lid = app.sc.line(a, b); wallSegment(app.sc, w, a, b); closed = w.closed; made = true;
+      const had = new Set(app.sc.lines.keys());
+      lid = app.sc.line(a, b); face = wallSegment(app.sc, w, a, b); closed = w.closed;
+      fresh = [...app.sc.lines.keys()].filter(id => !had.has(id));
       if (!ch.first) ch.first = a;
     });
-    if (!made) { if (early) app.note('Замкнуть можно, когда углов хотя бы три'); return; }
-    const w = app.z.walls.find(x => x.id === ch.wall); if (w) app.sel.add(`f:${w.faces[w.faces.length - 1]}`);
+    if (!done) { if (early) app.note('Замкнуть можно, когда углов хотя бы три'); return; }
+    for (const id of fresh) app.sel.add(`l:${id}`); if (face) app.sel.add(`f:${face}`);   // что рисуешь — выбрано: всё, что построил отрезок
     app.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [...ch.lines, lid], wall: ch.wall };
     app.render();
   }

@@ -94,9 +94,6 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.fillStyle = c.canvasBg!; ctx.fillRect(p.x - g, p.y - g, 2 * g, 2 * g);
     ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5; ctx.strokeRect(p.x - g, p.y - g, 2 * g, 2 * g);
   }
-  if (st.start) {                                                    // начало цепочки
-    const p = P(st.start); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * st.mark, 0, Math.PI * 2); ctx.stroke();
-  }
   // ноль — неподвижный знак: три тонкие черты осей в цветах лазера (вдоль — зелёная, вглубь — синяя, высота — сиреневая)
   const z = P([0, 0, 0]); ctx.lineWidth = 1.5; ctx.lineCap = 'round';
   AXIS_COLOR.forEach((k, i) => {
@@ -125,6 +122,9 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     // к узлу — соединится (сплошное кольцо); проекция узла с другой глубины — не соединится (пунктирное)
     ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5; if (st.snap.kind === 'proj') ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (st.start) {                                                    // начало цепочки — поверх нуля, чтобы видно было и на нём
+    const p = P(st.start); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * st.mark, 0, Math.PI * 2); ctx.stroke();
   }
   if (st.box) {                                                    // рамка выбора
     const b = st.box, crossing = b.x1 < b.x0;

@@ -89,22 +89,23 @@ export class App {
 
   /** После каждой правки: одна точка на одно место (совпавшие узлы сводятся), сломанная стена — уже просто линии и грани. */
   tidy(): void {
-    // узлы начатой цепочки могли свестись с совпавшими — цепочка идёт дальше от того узла, что остался на их месте
+    // узлы начатой цепочки могли свестись с совпавшими — цепочка идёт дальше от того узла, что остался на их месте;
+    // нарисованное удалили — продолжать не от чего, цепочка кончается
     const ch = this.chain, at = (id: string | null) => (id && this.sc.nodes.has(id) ? this.sc.p(id) : null), pn = at(ch?.node ?? null), pf = at(ch?.first ?? null);
     weldNodes(this.sc); for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
     const near = (p: V3 | null) => (p ? [...this.sc.nodes.values()].find(n => norm(sub(n.p, p)) <= this.sc.snapTol)?.id ?? null : null);
-    if (ch && pn && !this.sc.nodes.has(ch.node!)) ch.node = near(pn);
-    if (ch && pf && !this.sc.nodes.has(ch.first!)) ch.first = near(pf);
+    if (ch?.node && !this.sc.nodes.has(ch.node)) { ch.node = near(pn); if (!ch.node) this.chain = null; }
+    if (ch?.first && !this.sc.nodes.has(ch.first)) ch.first = near(pf);
     this.z.walls = pruneWalls(this.sc, this.z.walls);
   }
 
-  /** Правка чертежа одним шагом отмены. fn возвращает false — ничего не поменялось. */
-  change(fn: () => boolean | void): void {
+  /** Правка одним шагом отмены. Вернула false — отказ: чертёж как был. Ответ — правка случилась. */
+  change(fn: () => boolean | void): boolean {
     const before = zoneToText(this.z);
-    if (fn() === false) return;
+    if (fn() === false) { if (zoneToText(this.z) !== before) this.z = zoneFromText(before)!; return false; }
     this.tidy();
-    if (zoneToText(this.z) === before) return;
-    this.hist.push(before); this.save(); this.render();
+    if (zoneToText(this.z) === before) return false;
+    this.hist.push(before); this.save(); this.render(); return true;
   }
   undo(): void { const t = this.hist.undo(zoneToText(this.z)); if (t) this.restore(t); }
   redo(): void { const t = this.hist.redo(zoneToText(this.z)); if (t) this.restore(t); }
@@ -191,9 +192,22 @@ export class App {
     this.current()?.activate?.(this); this.render();
   }
 
+  /** Начало цепочки, пока первого отрезка нет (кольцо): его можно поправить — нажать на кольцо и повести (решение 052). */
+  chainStart(): V3 | null {
+    const ch = this.chain; if (!ch || ch.count) return null;
+    return ch.node && this.sc.nodes.has(ch.node) ? toView(this.frame(), this.sc.p(ch.node)) : ch.q;
+  }
+  /**
+   * Ровная стена на плане (решение 052): угол — вертикальное ребро. Для узла низа или верха ровной змейки — узлы над
+   * или под ним; тянешь угол на плане — едут вместе, стена остаётся ровной.
+   */
+  wallPairs(id: string): string[] {
+    const out: string[] = [];
+    for (const w of this.z.walls) w.bottom.forEach((b, i) => { const t = w.top[i]; if (b === id && t) out.push(t); if (t === id) out.push(b); });
+    return [...new Set(out)].filter(x => x !== id);
+  }
   endChain(): void { this.chain = null; this.aim = null; if (this.edit.key === 'len') this.edit.close(); this.render(); }
 
-  /** Следующий узел цепочки линий — там, куда показали курсором или куда легла набранная длина. */
   /** Начало цепочки: выбор сбрасывается — дальше выбрано то, что рисуешь. */
   startChain(s: Snap): void {
     this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.aim = null;
@@ -304,7 +318,7 @@ export class App {
     const workD = this.workDepth(B);
     const g = this.input.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev,
-      start: this.chain && !this.chain.node ? this.chain.q : null, cut: this.cutDepth(B), box: this.input.box, grips: this.parts().nodes, mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
+      start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: this.parts().nodes, mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();
   }
 
