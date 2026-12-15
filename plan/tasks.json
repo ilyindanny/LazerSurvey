@@ -389,14 +389,14 @@
     {
       "id": "T030",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub",
       "do": "Как T029: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Если сборка упала — не чинить, записать причину в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Документы приведены в порядок (архитектура приложения, as-built, этапы, карта, STATUS); код не менялся."
+      "notes": "Документы приведены в порядок (архитектура приложения, as-built, этапы, карта, STATUS); код не менялся. Сделано: запушено e9ee5d4, Actions №43 зелёный."
     }
   ]
 }
