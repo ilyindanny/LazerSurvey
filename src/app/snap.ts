@@ -93,6 +93,14 @@ export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number
 /** Что выбрано и его части: узлы выбранного (у линии — концы, у грани — углы) и линии (у грани — её рёбра). */
 export interface Parts { nodes: Set<string>; lines: Set<string> }
 
+/**
+ * Шаг сетки, к которому прилипает точка (решение 053): самый мелкий из шагов сетки, который на экране не мельче minPx.
+ * Тот же шаг рисуется сеткой — к чему видно, к тому и липнет. s — пикселей на мм.
+ */
+export function gridStep(s: number, minPx: number, steps: number[]): number {
+  return steps.find(st => st * s >= minPx) ?? steps[steps.length - 1]!;
+}
+
 /** Что под курсором. */
 export type Hit = { kind: 'node' | 'line' | 'face'; id: string };
 
@@ -136,12 +144,12 @@ export function pickList(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], faces: Po
 
 /**
  * Рамка выбора (решение 051), как в AutoCAD и SketchUp: тянешь слева направо — берётся то, что целиком внутри; справа
- * налево — всё, что рамка задела. Берёт линии и грани (их узлы — ручки); что целиком перед разрезом cut — не берёт.
+ * налево — всё, что рамка задела. Берёт линии и грани (их узлы — ручки) — всё, что в ней, и срезанное тоже: разрез
+ * решает, что видно и что касание берёт первым, но не прячет от рамки (иначе «выбрал всё и удалил» оставляло части).
  */
-export function boxPick(cam: Cam, B: Basis, segs: Seg[], faces: Poly[], x0: number, y0: number, x1: number, y1: number, cut?: number): Hit[] {
+export function boxPick(cam: Cam, B: Basis, segs: Seg[], faces: Poly[], x0: number, y0: number, x1: number, y1: number): Hit[] {
   const crossing = x1 < x0, l = Math.min(x0, x1), r = Math.max(x0, x1), t = Math.min(y0, y1), b = Math.max(y0, y1);
   const inR = (p: { x: number; y: number }) => p.x >= l && p.x <= r && p.y >= t && p.y <= b;
-  const away = (ds: number[]) => cut !== undefined && ds.every(d => d < cut - 1);
   const cross = (p: { x: number; y: number }, q: { x: number; y: number }, a: { x: number; y: number }, c: { x: number; y: number }) => {
     const o = (u: typeof p, v: typeof p, w: typeof p) => Math.sign((v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x));
     return o(p, q, a) * o(p, q, c) <= 0 && o(a, c, p) * o(a, c, q) <= 0;
@@ -150,11 +158,11 @@ export function boxPick(cam: Cam, B: Basis, segs: Seg[], faces: Poly[], x0: numb
   const segHits = (p: { x: number; y: number }, q: { x: number; y: number }) => inR(p) || inR(q) || corners.some((c, i) => cross(p, q, c, corners[(i + 1) % 4]!));
   const out: Hit[] = [];
   for (const s of segs) {
-    const p = project(cam, B, s.a), q = project(cam, B, s.b); if (away([p.d, q.d])) continue;
+    const p = project(cam, B, s.a), q = project(cam, B, s.b);
     if (crossing ? segHits(p, q) : inR(p) && inR(q)) out.push({ kind: 'line', id: s.id });
   }
   for (const f of faces) {
-    const P = f.pts.map(q => project(cam, B, q)); if (away(P.map(p => p.d))) continue;
+    const P = f.pts.map(q => project(cam, B, q));
     const inside = (x: number, y: number) => { let k = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i]!, c = P[j]!; if ((a.y > y) !== (c.y > y) && x < ((c.x - a.x) * (y - a.y)) / (c.y - a.y) + a.x) k = !k; } return k; };
     const hit = crossing ? P.some((p, i) => segHits(p, P[(i + 1) % P.length]!)) || inside((l + r) / 2, (t + b) / 2) : P.every(inR);
     if (hit) out.push({ kind: 'face', id: f.id });

@@ -1,5 +1,4 @@
-// Ввод: мышь, касание, колесо, клавиши, кнопки меню. Жесты — поворот 3D, сдвиг, щипок, перетаскивание ручек;
-// касание без движения — шаг инструмента или выбор.
+// Ввод: мышь, касание, колесо, клавиши, кнопки меню. Жесты — одна схема для мыши и пальца (см. down).
 import appCfg from '../config/app.json' with { type: 'json' };
 import { mergeNodes, detachNode } from '../engine/edit.ts';
 import { dot, type V3 } from '../engine/vec.ts';
@@ -15,7 +14,7 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start'; x0?: number; y0?: number; pairs?: string[]; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start'; x0?: number; y0?: number; pairs?: string[]; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string } | null = null;
 
@@ -89,107 +88,121 @@ export class Input {
     if (k) { e.preventDefault(); this.app.numbers.pressKey(k); }
   }
 
+  /*
+   * Жесты (решения 050–053) — одна схема для мыши и пальца:
+   *   нажал → что под ним: два пальца — щипок; правая или средняя кнопка — сдвиг; кольцо начала цепочки — прицел;
+   *           ручка (узел выбранного; с инструментом — только у того, что рисуешь) — точка; иначе — нажатие.
+   *   повёл (больше 4 экранных пунктов) → точка — тянется; кольцо — переезжает; нажатие: с инструментом — прицел (видно,
+   *           куда встанет точка), без инструмента — в 3D поворот (с Shift — рамка), в плоском виде рамка.
+   *   отпустил → тянул — один шаг отмены; рамка — выбор; с инструментом — точка встаёт там, где отпустил;
+   *           без инструмента и без движения — выбор касанием (ещё раз туда же — следующее под ним).
+   */
   down(e: PointerEvent): void {
-    this.app.canvas.setPointerCapture(e.pointerId); this.app.views.finishAnim(); this.app.touch = e.pointerType === 'touch';
-    if (this.app.edit.key || this.app.calc.on) { this.app.numbers.commitPending(); this.app.calc.on = false; this.app.panel.renderMenu(); }
-    this.ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    const app = this.app, x = e.offsetX, y = e.offsetY;
+    app.canvas.setPointerCapture(e.pointerId); app.views.finishAnim(); app.touch = e.pointerType === 'touch';
+    if (app.edit.key || app.calc.on) { app.numbers.commitPending(); app.calc.on = false; app.panel.renderMenu(); }
+    this.ptrs.set(e.pointerId, { x, y });
     if (this.ptrs.size === 2) {                                  // два пальца: двигать и приближать сцену
       this.box = null;
       const [a, b] = [...this.ptrs.values()] as [{ x: number; y: number }, { x: number; y: number }];
       this.gesture = { kind: 'pinch', x: 0, y: 0, d0: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, moved: true };
       return;
     }
-    if (e.button === 1 || e.button === 2) { this.gesture = { kind: 'pan', x: e.offsetX, y: e.offsetY, moved: false }; return; }
-    // тянется только выбранное (решение 051): ручка — узел выбранного (и с инструментом: что рисуешь — выбрано, 050);
-    // нажал на невыбранное и повёл — как по пустому месту: в 3D поворот, в плоском виде рамка выбора
-    const pk = this.app.pickAt(e.offsetX, e.offsetY), hit = pk?.kind === 'node' && this.app.parts().nodes.has(pk.id) ? pk : null;
-    // начало цепочки до первого отрезка — ещё не точка чертежа, а прицел (кольцо): нажал на него — поправляешь (052)
-    const st = this.app.tool ? this.app.chainStart() : null;
-    if (st) { const p = project(this.app.cam, this.app.B(), st); if (Math.hypot(p.x - e.offsetX, p.y - e.offsetY) <= this.app.hitPx(appCfg.pickNodePx)) { this.gesture = { kind: 'start', x: e.offsetX, y: e.offsetY, moved: false }; return; } }
-    if (hit) {
-      // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
-      const grip = !this.app.sel.has(`n:${hit.id}`);
-      this.gesture = { kind: 'node', x: e.offsetX, y: e.offsetY, id: hit.id, grip, moved: false, before: zoneToText(this.app.z), from: toView(this.app.frame(), this.app.sc.p(hit.id)) };
-    } else this.gesture = { kind: 'press', x: e.offsetX, y: e.offsetY, moved: false };
+    if (e.button === 1 || e.button === 2) { this.gesture = { kind: 'pan', x, y, moved: false }; return; }
+    const st = app.tool ? app.chainStart() : null;               // начало цепочки до первого отрезка — прицел (кольцо)
+    if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false }; return; } }
+    const id = app.grabAt(x, y);
+    // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
+    if (id) this.gesture = { kind: 'node', x, y, id, grip: !app.sel.has(`n:${id}`), moved: false, before: zoneToText(app.z), from: toView(app.frame(), app.sc.p(id)) };
+    else this.gesture = { kind: 'press', x, y, moved: false, shift: e.shiftKey || e.metaKey };
   }
 
   move(e: PointerEvent): void {
-    const x = e.offsetX, y = e.offsetY; const g = this.gesture;
+    const app = this.app, x = e.offsetX, y = e.offsetY, g = this.gesture;
     if (this.ptrs.has(e.pointerId)) this.ptrs.set(e.pointerId, { x, y });
-    if (g?.kind === 'pinch' && this.ptrs.size >= 2) {
+    if (g?.kind === 'pinch') {
+      if (this.ptrs.size < 2) return;
       const [a, b] = [...this.ptrs.values()] as [{ x: number; y: number }, { x: number; y: number }];
       const d = Math.hypot(a.x - b.x, a.y - b.y); const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      this.app.cam.cx += mid.x - g.mid!.x; this.app.cam.cy += mid.y - g.mid!.y; zoomAt(this.app.cam, d / g.d0!, mid.x, mid.y);
-      g.d0 = d; g.mid = mid; this.app.render(); return;
+      app.cam.cx += mid.x - g.mid!.x; app.cam.cy += mid.y - g.mid!.y; zoomAt(app.cam, d / g.d0!, mid.x, mid.y);
+      g.d0 = d; g.mid = mid; app.render(); return;
     }
     // сдвинулся — уже не касание: 4 экранных пункта (на телефоне раскладка уменьшена — в её точках это втрое больше)
-    if (g && !g.moved && Math.hypot(x - g.x, y - g.y) > (this.app.touch ? 4 / this.app.screenK() : 4)) g.moved = true;
-    if (g?.kind === 'pan') { this.app.cam.cx += x - g.x; this.app.cam.cy += y - g.y; g.x = x; g.y = y; this.app.render(); return; }
-    if (g?.kind === 'press' && g.moved && !this.app.look) { g.kind = 'orbit'; g.pivot = this.app.views.pivot(); this.app.snap = null; }   // в 3D тянуть — повернуть
-    if (g?.kind === 'press' && g.moved && this.app.look && !this.app.tool) { g.kind = 'box'; g.x0 = g.x; g.y0 = g.y; this.app.snap = null; }   // в плоском — рамка
-    if (g?.kind === 'box') { this.box = { x0: g.x0!, y0: g.y0!, x1: x, y1: y }; this.app.render(); return; }
-    if (g?.kind === 'orbit') {
+    if (g && !g.moved && Math.hypot(x - g.x, y - g.y) > (app.touch ? 4 / app.screenK() : 4)) {
+      g.moved = true;
+      if (g.kind === 'press' && !app.tool) {                        // повёл без инструмента: в плоском виде и с Shift — рамка, в 3D — поворот
+        if (app.look || g.shift) { g.kind = 'box'; g.x0 = g.x; g.y0 = g.y; } else { g.kind = 'orbit'; g.pivot = app.views.pivot(); }
+        app.snap = null;
+      } else if (g.kind === 'press' && !app.look) { g.kind = 'orbit'; g.pivot = app.views.pivot(); app.snap = null; }   // с инструментом в 3D — поворот
+    }
+    if (!g) { this.hover(x, y); return; }
+    if (g.kind === 'pan') { app.cam.cx += x - g.x; app.cam.cy += y - g.y; g.x = x; g.y = y; app.render(); return; }
+    if (g.kind === 'box') { this.box = { x0: g.x0!, y0: g.y0!, x1: x, y1: y }; app.render(); return; }
+    if (g.kind === 'orbit') {
       // модель идёт за пальцем; середина выбранного (или всего чертежа) стоит на экране на месте
-      const c = this.app.cam, P = g.pivot!, B0 = this.app.B(); const sx = c.cx + c.s * dot(P, B0.r), sy = c.cy - c.s * dot(P, B0.u);
+      const c = app.cam, P = g.pivot!, B0 = app.B(); const sx = c.cx + c.s * dot(P, B0.r), sy = c.cy - c.s * dot(P, B0.u);
       c.yaw += (x - g.x) * 0.008; c.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, c.pitch + (y - g.y) * 0.008));   // от прямо снизу до прямо сверху
-      const B1 = this.app.B(); c.cx = sx - c.s * dot(P, B1.r); c.cy = sy + c.s * dot(P, B1.u);
-      g.x = x; g.y = y; this.app.render(); return;
+      const B1 = app.B(); c.cx = sx - c.s * dot(P, B1.r); c.cy = sy + c.s * dot(P, B1.u);
+      g.x = x; g.y = y; app.render(); return;
     }
-    if (g?.kind === 'start' && g.moved && this.app.chain) {         // кольцо начала едет за пальцем с тем же прилипанием
-      const s = this.app.snapAt(x, y); if (s) { this.app.chain.q = s.q; this.app.chain.node = s.node ?? null; this.app.chain.first = s.node ?? null; this.app.snap = s; }
-      this.app.render(); return;
+    if (g.kind === 'start') {                                       // кольцо начала едет с тем же прилипанием
+      const s = g.moved && app.chain ? app.snapAt(x, y) : null;
+      if (s && app.chain) { app.chain.q = s.q; app.chain.node = s.node ?? null; app.chain.first = s.node ?? null; app.snap = s; app.render(); }
+      return;
     }
-    if (g?.kind === 'node' && g.moved) {
+    if (g.kind === 'node') {
+      if (!g.moved) return;
       if (!g.started) { g.started = true; this.startDrag(g); }
       // плоский вид — в плоскости вида на глубине точки; 3D — по осям от прежнего места, по граням, на его уровне
-      const f = this.app.frame(), B = this.app.B();
-      const s = this.app.snapAt(x, y, g.id, g.from, dot(g.from!, B.f));
+      const f = app.frame(), B = app.B(), s = app.snapAt(x, y, g.id, g.from, dot(g.from!, B.f));
       if (s) {
-        this.app.sc.moveNode(g.id!, fromView(f, s.q)); this.app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined;
-        for (const p of g.pairs ?? []) { const v = toView(f, this.app.sc.p(p)); this.app.sc.moveNode(p, fromView(f, [s.q[0], s.q[1], v[2]])); }   // угол ровной стены на плане — ребром
+        app.sc.moveNode(g.id!, fromView(f, s.q)); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined;
+        for (const p of g.pairs ?? []) { const v = toView(f, app.sc.p(p)); app.sc.moveNode(p, fromView(f, [s.q[0], s.q[1], v[2]])); }   // угол ровной стены на плане — ребром
       }
-      this.app.render(); return;
+      app.render(); return;
     }
-    const tool = this.app.current();
-    if (tool && !this.app.anim && (!g || g.kind === 'press')) { this.app.snap = tool.ready && !tool.ready(this.app) ? null : this.app.snapAt(x, y); if (this.app.snap && this.app.chain) this.app.aim = this.app.snap.q; this.app.render(); }
+    this.hover(x, y);                                                 // нажатие с инструментом — прицел
+  }
+
+  /** Курсор (или палец с инструментом) над чертежом: куда встанет точка и резинка от последней. */
+  hover(x: number, y: number): void {
+    const app = this.app, tool = app.current(); if (!tool || app.anim) return;
+    app.snap = tool.ready && !tool.ready(app) ? null : app.snapAt(x, y); if (app.snap && app.chain) app.aim = app.snap.q; app.render();
   }
 
   up(e: PointerEvent): void {
-    const g = this.gesture; this.ptrs.delete(e.pointerId);
+    const app = this.app, g = this.gesture; this.ptrs.delete(e.pointerId);
     if (g?.kind === 'pinch') { if (this.ptrs.size === 0) this.gesture = null; return; }
     this.gesture = null;
     if (!g) return;
-    if (g.kind === 'node') {
-      if (g.moved) {                                               // всё движение — один шаг отмены
-        if (g.onto && mergeNodes(this.app.sc, g.onto, g.id!)) {        // бросил на точку — соединились
-          const ch = this.app.chain, kept = this.app.sc.nodes.has(g.onto) ? g.onto : g.id!;
-          if (ch && ch.node === g.id) ch.node = kept;
-          if (ch && ch.first === g.id) ch.first = kept;
-          for (const k of [...this.app.sel]) if (!this.app.exists(k)) this.app.sel.delete(k);
-          if (this.app.sc.nodes.has(g.onto) && g.onto !== this.app.sc.zero?.node && !g.grip) this.app.sel = new Set([`n:${g.onto}`]);
-        }
-        this.app.tidy();
-        if (zoneToText(this.app.z) !== g.before) { this.app.hist.push(g.before!); this.app.save(); }
-        this.app.snap = null; this.app.render(); return;
-      }
-    }
+    if (g.kind === 'node' && g.moved) { this.endDrag(g); return; }
     if (g.kind === 'box') {                                        // рамка: слева направо — что целиком внутри, справа налево — что задела
       const b = this.box; this.box = null;
-      if (b) {
-        const hits = this.app.boxHits(b.x0, b.y0, b.x1, b.y1);
-        if (!e.shiftKey && !e.metaKey) this.app.sel.clear();
-        for (const h of hits) this.app.sel.add(`${h.kind[0]}:${h.id}`);
-      }
-      this.app.notice = ''; this.app.render(); return;
+      if (b) { const hits = app.boxHits(b.x0, b.y0, b.x1, b.y1); if (!e.shiftKey && !e.metaKey) app.sel.clear(); for (const h of hits) app.sel.add(`${h.kind[0]}:${h.id}`); }
+      app.notice = ''; app.render(); return;
     }
     if (g.kind === 'pan' || g.kind === 'orbit' || (g.kind === 'start' && g.moved)) return;
-    // с инструментом палец (и мышь) — курсор: ведёшь — видно, куда встанет точка, отпустил — она там и встала
-    const tool = this.app.current(); if (tool) { tool.click(this.app, e.offsetX, e.offsetY); return; }
+    const tool = app.current(); if (tool) { tool.click(app, e.offsetX, e.offsetY); return; }   // с инструментом — точка там, где отпустил
     if (g.moved) return;
-    const hit = this.app.clickPick(e.offsetX, e.offsetY);
-    if (!e.shiftKey && !e.metaKey) this.app.sel.clear();                // Shift или ⌘ — добавить к выбору или убрать из него
-    if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (this.app.sel.has(k)) this.app.sel.delete(k); else this.app.sel.add(k); }
-    this.app.notice = ''; this.app.render();
+    const hit = app.clickPick(e.offsetX, e.offsetY);
+    if (!e.shiftKey && !e.metaKey) app.sel.clear();                 // Shift или ⌘ — добавить к выбору или убрать из него
+    if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (app.sel.has(k)) app.sel.delete(k); else app.sel.add(k); }
+    app.notice = ''; app.render();
+  }
+
+  /** Конец перетаскивания: бросил на точку — соединились; всё движение — один шаг отмены. */
+  endDrag(g: NonNullable<Input['gesture']>): void {
+    const app = this.app;
+    if (g.onto && mergeNodes(app.sc, g.onto, g.id!)) {
+      const ch = app.chain, kept = app.sc.nodes.has(g.onto) ? g.onto : g.id!;
+      if (ch && ch.node === g.id) ch.node = kept;
+      if (ch && ch.first === g.id) ch.first = kept;
+      for (const k of [...app.sel]) if (!app.exists(k)) app.sel.delete(k);
+      if (app.sc.nodes.has(g.onto) && g.onto !== app.sc.zero?.node && !g.grip) app.sel = new Set([`n:${g.onto}`]);
+    }
+    app.tidy();
+    if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
+    app.snap = null; app.render();
   }
 
   /**

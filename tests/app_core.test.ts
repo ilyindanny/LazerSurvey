@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { AXES, axisView, basis, fit, hint3d, lookCandidates, orthoView, project, spanOf, turnAlong, unproject, wheelPx, wheelZooms, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
 import { History, newScene, newZone, pruneWalls, setWallHeight, wallRegular, zoneFromText, zoneToText, type WallRec } from '../src/app/doc.ts';
 import { fillLoop, loopOf, wallSegment } from '../src/app/tools/ops.ts';
-import { pick, pickFace, pickList, snapPoint } from '../src/app/snap.ts';
+import { gridStep, pick, pickFace, pickList, snapPoint } from '../src/app/snap.ts';
 import { deleteFace, deleteNode } from '../src/engine/edit.ts';
 import { Scene } from '../src/engine/scene.ts';
 import { toView, viewFrame } from '../src/engine/view.ts';
@@ -250,3 +250,11 @@ test('колесо: на Windows и Linux мышью приближает, на 
 
 const newellV = (P: V3[]): V3 => { const n: V3 = [0, 0, 0]; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); } return n; };
 const unitV = (v: V3): V3 => { const L = Math.hypot(...v); return [v[0] / L, v[1] / L, v[2] / L]; };
+
+test('шаг сетки (053): самый мелкий видимый — к нему липнет точка и его рисует сетка', () => {
+  const steps = [100, 500, 1000];
+  assert.equal(gridStep(0.2, 10, steps), 100, '100 мм — 20 пикселей: видно, липнет к 100');
+  assert.equal(gridStep(0.05, 10, steps), 500, '100 мм — 5 пикселей, мелко: липнет к 500');
+  assert.equal(gridStep(0.005, 10, steps), 1000, 'совсем мелко — к 1000');
+  assert.equal(gridStep(0.2, 30, steps), 500, 'пальцем порог крупнее — 500');
+});

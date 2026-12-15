@@ -28,6 +28,8 @@ export interface DrawState {
   grips: Set<string>;
   /** Во сколько раз крупнее рисовать ручки и начало цепочки (пальцем на уменьшенной раскладке телефона — крупнее). */
   mark: number;
+  /** Шаг сетки, к которому липнет точка: точки сетки видны, только когда он 100; линии 500 — когда не крупнее 500. */
+  step: number;
   /** Рамка выбора, пока её тянут: слева направо — сплошная (целиком внутри), справа налево — пунктир (задела). */
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
 }
@@ -145,9 +147,10 @@ function grid(ctx: CanvasRenderingContext2D, st: DrawState): void {
     for (let b = Math.ceil(b0 / step) * step; b <= b1; b += step) { const y = cam.cy - b * cam.s; ctx.moveTo(0, y); ctx.lineTo(st.w, y); }
     ctx.stroke();
   };
-  lines(sceneCfg.gridMinorMm, c.gridMinor!); lines(sceneCfg.gridMajorMm, c.gridMajor!);
+  if (st.step <= sceneCfg.gridMinorMm) lines(sceneCfg.gridMinorMm, c.gridMinor!);
+  lines(sceneCfg.gridMajorMm, c.gridMajor!);
   const step = sceneCfg.snapStepMm;
-  if (step * cam.s >= sceneCfg.gridDotsMinPx) {
+  if (st.step === step) {                                          // точки — те места, куда липнет точка
     ctx.fillStyle = c.gridDot!;
     for (let a = Math.ceil(a0 / step) * step; a <= a1; a += step) for (let b = Math.ceil(b0 / step) * step; b <= b1; b += step) {
       ctx.fillRect(cam.cx + a * cam.s - 0.75, cam.cy - b * cam.s - 0.75, 1.5, 1.5);

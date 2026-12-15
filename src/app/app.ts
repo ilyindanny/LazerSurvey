@@ -11,14 +11,14 @@ import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
-import { AXES, axisView, basis, newell, type Basis, type Cam, type Turn, type View } from './camera.ts';
+import { AXES, axisView, basis, newell, project, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit } from './field.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
 import { draw, type Colors } from './render.ts';
-import { boxPick, pickList, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
+import { boxPick, gridStep, pickList, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
 import { flatCells, loopOf } from './tools/ops.ts';
 import type { Tool } from './tools/tool.ts';
@@ -104,8 +104,8 @@ export class App {
     const before = zoneToText(this.z);
     if (fn() === false) { if (zoneToText(this.z) !== before) this.z = zoneFromText(before)!; return false; }
     this.tidy();
-    if (zoneToText(this.z) === before) return false;
-    this.hist.push(before); this.save(); this.render(); return true;
+    if (zoneToText(this.z) !== before) { this.hist.push(before); this.save(); }   // линия по стоящей — правки нет, но шаг принят
+    this.render(); return true;
   }
   undo(): void { const t = this.hist.undo(zoneToText(this.z)); if (t) this.restore(t); }
   redo(): void { const t = this.hist.redo(zoneToText(this.z)); if (t) this.restore(t); }
@@ -122,7 +122,6 @@ export class App {
   frame(): ViewFrame { return viewFrame(this.sc); }
   B(): Basis { return basis(this.cam); }
   exists(k: string): boolean { const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : this.sc.faces.has(id); }
-  turn(): Turn { return { yaw: this.cam.yaw, pitch: this.cam.pitch }; }
   /** Точки выбранного в координатах вида: узлы, концы линий, углы граней. */
   selPts(): V3[] { const fr = this.frame(); return [...this.parts().nodes].map(id => toView(fr, this.sc.p(id))); }
   /** Плоскости граней (нормаль и точка) — среди них «Орто» ищет плоскость выбранной линии. */
@@ -141,8 +140,28 @@ export class App {
     }
     return { nodes, lines };
   }
-  /** Пальцем — цели крупнее: в экранных пунктах, а не в пикселях раскладки (на телефоне раскладка уменьшена). */
+  /**
+   * Размеры на экране (решение 053), пальцем — в экранных пунктах, а не в пикселях раскладки (на телефоне раскладка
+   * уменьшена). hitPx — выбор касанием (палец крупный); snapPx — прилипание, ручки и шаг сетки: точку видно кольцом,
+   * поэтому мельче.
+   */
   hitPx(mousePx: number): number { return this.touch ? Math.max(mousePx, appCfg.touchHitPt / this.screenK()) : mousePx; }
+  snapPx(mousePx: number): number { return this.touch ? (mousePx * appCfg.touchSnapPt) / appCfg.snapNodePx / this.screenK() : mousePx; }
+  /** Шаг сетки сейчас: самый мелкий видимый (snap.ts, gridStep) — к нему липнет точка, его рисует сетка. */
+  step(): number { return gridStep(this.cam.s, this.snapPx(sceneCfg.gridStepMinPx), [sceneCfg.snapStepMm, sceneCfg.gridMinorMm, sceneCfg.gridMajorMm]); }
+  /**
+   * Ручка под курсором (решение 053): ближайший узел выбранного в радиусе прилипания, из совпавших — ближний к тебе.
+   * С инструментом ручки есть только у того, что рисуешь (у начатой цепочки); до первого касания — нет.
+   */
+  grabAt(x: number, y: number): string | null {
+    if (this.tool && !this.chain) return null;
+    const B = this.B(), f = this.frame(), r = this.snapPx(appCfg.snapNodePx); let best: { id: string; d: number; z: number } | null = null;
+    for (const id of this.parts().nodes) {
+      const p = project(this.cam, B, toView(f, this.sc.p(id))), d = Math.hypot(p.x - x, p.y - y);
+      if (d <= r && (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && p.d < best.z))) best = { id, d, z: p.d };
+    }
+    return best?.id ?? null;
+  }
   /** Во сколько раз экран меньше раскладки: на телефоне страница — раскладка планшета, уменьшенная под экран. */
   screenK(): number {
     const landscape = innerWidth > innerHeight, sw = landscape ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
@@ -179,9 +198,9 @@ export class App {
    */
   snapAt(x: number, y: number, exclude?: string, from?: V3, depth?: number): Snap | null {
     const B = this.B(); const prev = from ?? (this.chain ? this.chainFrom() : undefined);
-    const nodes = this.pts().filter(p => p.id !== exclude), step = sceneCfg.snapStepMm, nodePx = this.hitPx(appCfg.snapNodePx);
-    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { prev, step, nodePx, orthoPx: appCfg.snapOrthoPx, grid: true });
-    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { from: prev, step, nodePx, axisPx: this.hitPx(appCfg.snapAxisPx) });
+    const nodes = this.pts().filter(p => p.id !== exclude), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
+    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { prev, step, nodePx, orthoPx: this.snapPx(appCfg.snapOrthoPx), grid: true });
+    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { from: prev, step, nodePx, axisPx: this.snapPx(appCfg.snapAxisPx) });
   }
 
   /** Нажатый инструмент. */
@@ -236,7 +255,7 @@ export class App {
     return pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
   }
   /** Рамка выбора по экранным точкам (snap.ts, boxPick). */
-  boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] { const B = this.B(); return boxPick(this.cam, B, this.segs(), this.polys(), x0, y0, x1, y1, this.cutDepth(B)); }
+  boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] { return boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1); }
   /** Что под курсором: первое из списка, части выбранного — первыми. */
   pickAt(x: number, y: number): Hit | null { return this.hits(x, y, true)[0] ?? null; }
   /**
@@ -318,7 +337,7 @@ export class App {
     const workD = this.workDepth(B);
     const g = this.input.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev,
-      start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: this.parts().nodes, mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
+      start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: this.tool && !this.chain ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();
   }
 

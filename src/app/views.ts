@@ -88,13 +88,7 @@ export class Views {
 
   /** Вокруг чего вращать 3D: середина выбранного, иначе середина всего чертежа (по его габариту). */
   pivot(): V3 {
-    const ids = new Set<string>();
-    for (const k of this.app.sel) {
-      const id = k.slice(2);
-      if (k[0] === 'n' && this.app.sc.nodes.has(id)) ids.add(id);
-      else if (k[0] === 'l' && this.app.sc.lines.has(id)) { const ln = this.app.sc.lines.get(id)!; ids.add(ln.a); ids.add(ln.b); }
-      else if (k[0] === 'f' && this.app.sc.faces.has(id)) for (const n of this.app.sc.faces.get(id)!.loop) ids.add(n);
-    }
+    const ids = new Set(this.app.parts().nodes);
     if (!ids.size) for (const id of this.app.sc.nodes.keys()) ids.add(id);
     const fr = this.app.frame(); const qs = [...ids].map(id => toView(fr, this.app.sc.p(id)));
     if (!qs.length) return [0, 0, 0];
