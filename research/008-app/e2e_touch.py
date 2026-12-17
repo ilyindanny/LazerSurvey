@@ -26,6 +26,14 @@ with sync_playwright() as p:
     check(pg.evaluate("!!window.__app.chain && !window.__app.chain.node"), 'первое касание линии — начало цепочки (на экране кольцо)')
     pg.screenshot(path=f'{OUT}/app_phone_start.png')
     pg.screenshot(path=f'{OUT}/app_phone.png')
+    # поворот: середина экрана остаётся над тем же местом чертежа
+    mid = lambda: pg.evaluate("(() => { const a = window.__app, B = a.B(), c = a.cam, x = a.w / 2, y = a.h / 2; const u = (x - c.cx) / c.s, v = (c.cy - y) / c.s; return [0,1,2].map(k => Math.round(u * B.r[k] + v * B.u[k])); })()")
+    m0 = mid(); pg.set_viewport_size(p.devices['iPhone 13 landscape']['viewport']); pg.wait_for_timeout(200)
+    check(mid() == m0, f'повернул — середина экрана над тем же местом чертежа: {m0} → {mid()}')
+    # низкий экран: меню не влезает — листается, низ меню достижим
+    pg.set_viewport_size({'width': 844, 'height': 250}); pg.wait_for_timeout(200)
+    sc = pg.evaluate("(() => { const m = document.getElementById('menu'); m.scrollTop = 1e6; const b = document.getElementById('bottom').getBoundingClientRect(), r = m.getBoundingClientRect(); return { over: m.scrollHeight > m.clientHeight, seen: b.bottom <= r.bottom + 1 }; })()")
+    check(sc['over'] and sc['seen'], f'меню не влезло по высоте — листается, «Удалить / Отменить» достижимы: {sc}')
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f"\n{sum(ok)} из {len(ok)}"); sys.exit(0 if all(ok) else 1)

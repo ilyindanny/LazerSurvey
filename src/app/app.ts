@@ -359,8 +359,10 @@ export class App {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  /** Размер окна поменялся (окно, поворот планшета): середина экрана остаётся над тем же местом чертежа. */
   resize(): void {
     const r = this.root.getBoundingClientRect(); const dpr = window.devicePixelRatio || 1;
+    if (this.w && this.h) { this.cam.cx += (r.width - this.w) / 2; this.cam.cy += (r.height - this.h) / 2; }
     this.w = r.width; this.h = r.height;
     this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
