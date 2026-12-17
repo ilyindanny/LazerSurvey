@@ -50,7 +50,11 @@ export function wallRegular(sc: Scene, w: WallRec, walls: WallRec[] = [w]): bool
     const b = w.bottom[i]!, t = w.top[i]!; if (!sc.nodes.has(b) || !sc.nodes.has(t)) return false;
     if (ownTop(walls, w, t) && dist(add(sc.p(b), [0, 0, w.height]), sc.p(t)) > 0.01) return false;
   }
-  return w.faces.every(f => sc.faces.has(f));
+  // грань отрезка — ровно четыре угла змейки: низ i, низ i+1, верх i+1, верх i (точку на ребре дала правка — уже не ровная)
+  return w.faces.every((fid, k) => {
+    const f = sc.faces.get(fid), j = (k + 1) % w.bottom.length, want = [w.bottom[k], w.bottom[j], w.top[j], w.top[k]];
+    return !!f && f.loop.length === 4 && f.loop.every((x, m) => x === want[m]);
+  });
 }
 
 /** Сломанные стены — уже просто линии и грани. По кругу: со сломанной стеной её стык переходит к следующей. */

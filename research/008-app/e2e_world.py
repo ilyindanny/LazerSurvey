@@ -44,10 +44,10 @@ with sync_playwright() as p:
     center([1000, 0, 1350]); click([1000, 0, 1350])
     first = S("[...window.__app.sel][0]"); v1 = S(f"(() => {{ const l = window.__app.sc.lines.get('{first[2:]}'); return l ? [window.__v(l.a)[0], window.__v(l.b)[0]] : null; }})()") if first and first.startswith('l:') else None
     check(v1 == [2000, 2000], f'край стены ближе к тебе (x 2000) — первым: {first} {v1}')
-    click([1000, 0, 1350])
+    pg.wait_for_timeout(400); click([1000, 0, 1350])   # касание ещё раз — не подряд (подряд — двойное, 056)
     second = S("[...window.__app.sel][0]"); v2 = S(f"(() => {{ const l = window.__app.sc.lines.get('{second[2:]}'); return l ? [window.__v(l.a)[0], window.__v(l.b)[0]] : null; }})()") if second and second.startswith('l:') else None
     check(v2 == [0, 0], f'касание ещё раз — тот, что за ним (x 0): {second} {v2}')
-    click([1000, 0, 1350]); third = S("[...window.__app.sel][0]")
+    pg.wait_for_timeout(400); click([1000, 0, 1350]); third = S("[...window.__app.sel][0]")
     check(third == first, f'и ещё раз — снова первый, по кругу (стена ребром не берётся): {third}')
     pg.screenshot(path=f'{OUT}/w_right.png')
 

@@ -18,9 +18,15 @@ export class Input {
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string } | null = null;
 
+  /** Прошлое касание для выбора: где и когда — второе подряд в то же место — двойное. */
+  lastTap: { x: number; y: number; t: number } | null = null;
+
   bind(): void {
     const cv = this.app.canvas;
-    addEventListener('resize', () => { this.app.resize(); this.app.render(); });
+    // размер области чертежа поменялся (окно, поворот, строка состояния) — холст тот же по размеру, иначе точки не под
+    // пальцем и круги сплюснуты; событие окна на экране «Домой» iPhone приходит раньше новой раскладки — смотрим на саму область
+    const fit = () => { this.app.resize(); this.app.render(); };
+    addEventListener('resize', fit); new ResizeObserver(fit).observe(this.app.root);
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.addEventListener('pointerdown', e => this.down(e));
     cv.addEventListener('pointermove', e => this.move(e));
@@ -155,7 +161,7 @@ export class Input {
       if (!g.moved) return;
       if (!g.started) { g.started = true; this.startDrag(g); }
       // плоский вид — в плоскости вида на глубине точки; 3D — по осям от прежнего места, по граням, на его уровне
-      const f = app.frame(), B = app.B(), s = app.snapAt(x, y, g.id, g.from, dot(g.from!, B.f));
+      const f = app.frame(), B = app.B(), s = app.snapAt(x, y, [g.id!, ...(g.pairs ?? [])], g.from, dot(g.from!, B.f));
       if (s) {
         app.sc.moveNode(g.id!, fromView(f, s.q)); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined;
         for (const p of g.pairs ?? []) { const v = toView(f, app.sc.p(p)); app.sc.moveNode(p, fromView(f, [s.q[0], s.q[1], v[2]])); }   // угол ровной стены на плане — ребром
@@ -190,6 +196,10 @@ export class Input {
       tool.click(app, e.offsetX, e.offsetY); app.snap = null; app.aim = null; app.render(); return;
     }
     if (g.moved) return;
+    // двойное касание (быстрее doubleTapMs, в то же место) по линии — точка на ней (056); медленнее — следующее под ним
+    const last = this.lastTap, dbl = !!last && e.timeStamp - last.t <= appCfg.doubleTapMs && Math.hypot(e.offsetX - last.x, e.offsetY - last.y) <= app.hitPx(appCfg.pickLinePx);
+    this.lastTap = dbl ? null : { x: e.offsetX, y: e.offsetY, t: e.timeStamp };
+    if (dbl && app.insertPoint(e.offsetX, e.offsetY)) return;
     const hit = app.clickPick(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) app.sel.clear();                 // Shift или ⌘ — добавить к выбору или убрать из него
     if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (app.sel.has(k)) app.sel.delete(k); else app.sel.add(k); }

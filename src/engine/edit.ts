@@ -4,7 +4,7 @@
  */
 import { triangulate } from './field.ts';
 import { faceFrame, to2, type Scene } from './scene.ts';
-import { add, cols, cross, dot, eigSym, mean, mv, norm, rotVec, rotZ, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
+import { add, cols, cross, dist, dot, eigSym, mean, mv, norm, rotVec, rotZ, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
 
 export type Tri = { face: string; a: V3; b: V3; c: V3 };
 
@@ -125,6 +125,35 @@ export function deleteLine(sc: Scene, id: string): { ok: boolean; facesRemoved: 
   for (const o of sc.objs.values()) if (o.attach && 'face' in o.attach.parent && removed.includes(o.attach.parent.face)) { o.attach = undefined; o.turn = 'yaw'; }
   sc.lines.delete(id);
   return { ok: true, facesRemoved: removed };
+}
+
+/**
+ * Точка на линии (решение 056): новый узел в точке p на отрезке (не у его концов), линия a–b становится двумя: a–n
+ * (прежний id) и n–b. Каждая грань с ребром a–b получает n в обходе между a и b — плоскость тянется и за новой точкой.
+ * Связь «узел на линии» переходит на ту половину, где узел стоит. Линию ровного объекта не разделить. Ответ — id узла.
+ */
+export function splitLine(sc: Scene, id: string, p: V3): string | null {
+  const l = sc.lines.get(id); if (!l) return null;
+  if ([...sc.objs.values()].some(o => o.lines.includes(id))) return null;
+  const A = sc.p(l.a), B = sc.p(l.b), L = dist(A, B), t = L > 1e-9 ? dot(sub(p, A), sub(B, A)) / (L * L) : 0;
+  if (t * L <= sc.snapTol || (1 - t) * L <= sc.snapTol) return null;            // у конца — это уже конец
+  const q = add(A, scale(sub(B, A), t)), a = l.a, b = l.b;
+  const n = sc.newId('n'); sc.nodes.set(n, { id: n, p: q });
+  l.b = n; sc.line(n, b);
+  for (const f of sc.faces.values()) {
+    if (f.obj) continue;
+    for (let i = 0; i < f.loop.length; i++) {
+      const u = f.loop[i]!, v = f.loop[(i + 1) % f.loop.length]!;
+      if ((u === a && v === b) || (u === b && v === a)) { f.loop.splice(i + 1, 0, n); break; }
+    }
+  }
+  const dn = dist(A, q);
+  for (const r of sc.rels) {
+    if (r.kind !== 'on' || !((r.from === a && r.to === b) || (r.from === b && r.to === a))) continue;
+    const fromA = r.from === a, d0 = fromA ? dn : L - dn;                      // от «своего» конца до новой точки
+    if (r.d <= d0) r.to = n; else { r.from = n; r.d -= d0; }
+  }
+  return n;
 }
 
 /**

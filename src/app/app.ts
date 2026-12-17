@@ -5,13 +5,13 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { deleteFace, deleteLine, deleteNode, weldNodes } from '../engine/edit.ts';
+import { deleteFace, deleteLine, deleteNode, splitLine, weldNodes } from '../engine/edit.ts';
 import { FLAT_MM, flatness, type Scene } from '../engine/scene.ts';
 import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
-import { AXES, axisView, basis, newell, project, type Basis, type Cam, type Turn, type View } from './camera.ts';
+import { AXES, axisView, basis, isPlan, newell, project, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit } from './field.ts';
 import { Input } from './input.ts';
@@ -20,7 +20,7 @@ import { Panel } from './panel.ts';
 import { draw, type Colors } from './render.ts';
 import { boxPick, gridStep, pickList, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
-import { flatCells, loopOf } from './tools/ops.ts';
+import { flatCells, loopOf, wallSplit } from './tools/ops.ts';
 import type { Tool } from './tools/tool.ts';
 import { Views } from './views.ts';
 
@@ -191,18 +191,19 @@ export class App {
   pts(): Pt[] { const f = this.frame(); return [...this.sc.nodes.values()].map(n => ({ id: n.id, q: toView(f, n.p) })); }
   segs(): Seg[] { const f = this.frame(); return [...this.sc.lines.values()].map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) })); }
 
-  polys(exclude?: string): Poly[] {
+  polys(exclude: string[] = []): Poly[] {
     const f = this.frame();
-    return [...this.sc.faces.values()].filter(fc => !exclude || !fc.loop.includes(exclude)).map(fc => ({ id: fc.id, pts: fc.loop.map(id => toView(f, this.sc.p(id))) }));
+    return [...this.sc.faces.values()].filter(fc => !fc.loop.some(id => exclude.includes(id))).map(fc => ({ id: fc.id, pts: fc.loop.map(id => toView(f, this.sc.p(id))) }));
   }
   /**
    * Куда встанет точка. Плоский вид — в рабочей плоскости (глубина depth, обычно — через последнюю точку цепочки или
    * через выбранное): узел на плоскости — соединиться, узел с другой глубины — его проекция. 3D — узел, ось от
-   * предыдущей точки (from), грань, уровень предыдущей точки. exclude — узел, который сейчас тянут.
+   * предыдущей точки (from), грань, уровень предыдущей точки. exclude — узлы, которые сейчас тянут (точка и едущие с
+   * ней — угол ровной стены на плане): к ним не прилипают и опорными они не становятся, иначе точка цеплялась бы за себя.
    */
-  snapAt(x: number, y: number, exclude?: string, from?: V3, depth?: number): Snap | null {
+  snapAt(x: number, y: number, exclude: string[] = [], from?: V3, depth?: number): Snap | null {
     const B = this.B(); const prev = from ?? (this.chain ? this.chainFrom() : undefined);
-    const nodes = this.pts().filter(p => p.id !== exclude), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
+    const nodes = this.pts().filter(p => !exclude.includes(p.id)), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
     this.acquire(nodes, x, y);
     const refs = this.refPts(prev, exclude), trackPx = this.snapPx(appCfg.snapTrackPx);
     if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { refs, step, nodePx, trackPx, grid: true });
@@ -218,11 +219,11 @@ export class App {
     if (best && this.refs[0] !== best.id) this.refs = [best.id, ...this.refs.filter(id => id !== best!.id)].slice(0, appCfg.refsMax);
   }
   /** Опорные точки сейчас: предыдущая (от неё — ортогональ), точки начатой цепочки, взятые курсором; без той, что тянут. */
-  refPts(prev?: V3, exclude?: string): V3[] {
+  refPts(prev?: V3, exclude: string[] = []): V3[] {
     const f = this.frame(), ids = new Set<string>(this.refs);
     for (const lid of this.chain?.lines ?? []) { const l = this.sc.lines.get(lid); if (l) { ids.add(l.a); ids.add(l.b); } }
     if (this.chain?.node) ids.add(this.chain.node);
-    const out = [...ids].filter(id => id !== exclude && this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id)));
+    const out = [...ids].filter(id => !exclude.includes(id) && this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id)));
     return prev ? [prev, ...out] : out;
   }
 
@@ -294,6 +295,39 @@ export class App {
   hits(x: number, y: number, own: boolean): Hit[] {
     const B = this.B();
     return pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
+  }
+  /**
+   * Точка на линии (решение 056): двойное касание по линии без инструмента. Встаёт под касанием на линии; линия вдоль
+   * оси мира — её координата по шагу сетки, как у любой точки. Грани с этим ребром получают точку. Ровная стена на
+   * плане — новый угол ребром (низ и верх), стена остаётся ровной; на других видах — точка, стена становится линиями
+   * и гранями (как при перетаскивании, 052). Новая точка выбрана — её сразу можно тянуть. Ответ — точка встала.
+   */
+  insertPoint(x: number, y: number): boolean {
+    const hits = this.hits(x, y, false); if (hits[0]?.kind === 'node') return false;   // по точке — точка уже есть
+    const lines = hits.filter(h => h.kind === 'line').map(h => h.id);
+    const lid = lines.find(id => this.sel.has(`l:${id}`)) ?? lines[0]; if (!lid) return false;
+    const f = this.frame(), B = this.B(), l = this.sc.lines.get(lid)!, A = toView(f, this.sc.p(l.a)), Z = toView(f, this.sc.p(l.b));
+    const pa = project(this.cam, B, A), pz = project(this.cam, B, Z), dx = pz.x - pa.x, dy = pz.y - pa.y, L2 = dx * dx + dy * dy;
+    if (L2 < 1e-9) return false;                                       // линия смотрит на тебя — точки на ней не показать
+    let q = add(A, scale(sub(Z, A), Math.max(0, Math.min(1, ((x - pa.x) * dx + (y - pa.y) * dy) / L2))));
+    const d = sub(Z, A), k = [0, 1, 2].find(i => Math.abs(d[i]!) > norm(d) * (1 - 1e-6));
+    if (k !== undefined) { const st = this.step(), v = Math.round(q[k]! / st) * st; if ((v - A[k]!) * (v - Z[k]!) < 0) { q = [...q] as V3; q[k] = v; } }
+    const plan = isPlan(this.look), wall = plan ? this.z.walls.map(w => ({ w, i: w.bottom.findIndex((b, i) => {
+      const j = (i + 1) % w.bottom.length; if (i >= w.faces.length) return false;
+      const ends = (u: string, v: string) => (l.a === u && l.b === v) || (l.a === v && l.b === u);
+      return ends(b, w.bottom[j]!) || ends(w.top[i]!, w.top[j]!);
+    }) })).find(x => x.i >= 0) : undefined;
+    let nid: string | null = null;
+    const done = this.change(() => {
+      if (wall) {                                                      // доля вдоль отрезка змейки — по плану (верх над низом)
+        const b0 = toView(f, this.sc.p(wall.w.bottom[wall.i]!)), b1 = toView(f, this.sc.p(wall.w.bottom[(wall.i + 1) % wall.w.bottom.length]!));
+        const e = [b1[0] - b0[0], b1[1] - b0[1]], t = ((q[0] - b0[0]) * e[0]! + (q[1] - b0[1]) * e[1]!) / (e[0]! ** 2 + e[1]! ** 2);
+        nid = wallSplit(this.sc, wall.w, wall.i, t);
+      } else nid = splitLine(this.sc, lid, fromView(f, q));
+      return !!nid;
+    });
+    if (!done || !nid || !this.sc.nodes.has(nid)) return false;
+    this.sel = new Set([`n:${nid}`]); this.notice = ''; this.render(); return true;
   }
   /** Рамка выбора по экранным точкам (snap.ts, boxPick). */
   boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] { return boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1); }

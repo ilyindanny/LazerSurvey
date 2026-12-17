@@ -1,5 +1,6 @@
 // Действия инструментов над примитивами движка — чистые функции без экрана (правило чистоты, решение 036): движок
 // о стенах и затяжке не знает. Проверяются тестами без браузера.
+import { splitLine } from '../../engine/edit.ts';
 import { FLAT_MM, faceFrame, flatness, to2, type Scene } from '../../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../../engine/vec.ts';
 import type { WallRec } from '../doc.ts';
@@ -98,4 +99,25 @@ export function wallSegment(sc: Scene, w: WallRec, a: string, b: string): string
   w.faces.push(f);
   if (closing) w.closed = true; else { w.bottom.push(b); w.top.push(tb); }
   return f;
+}
+
+/** Линия между узлами (любым порядком). */
+const lineOf = (sc: Scene, a: string, b: string): string | undefined => [...sc.lines.values()].find(l => (l.a === a && l.b === b) || (l.a === b && l.b === a))?.id;
+
+/**
+ * Точка на ровной стене на плане (решение 056): новый угол змейки — вертикальное ребро, как угол, что тянется ребром
+ * (052). Отрезок i (низ i → i+1) делится на доле t: новый низ и верх над ним, грань отрезка — две; грани с теми же
+ * рёбрами (пол, потолок) получают новые точки (splitLine). Ответ — новый узел низа; стена остаётся ровной.
+ */
+export function wallSplit(sc: Scene, w: WallRec, i: number, t: number): string | null {
+  const n = w.bottom.length, j = (i + 1) % n, f = w.faces[i];
+  const b0 = w.bottom[i]!, b1 = w.bottom[j]!, t0 = w.top[i]!, t1 = w.top[j]!;
+  const lb = lineOf(sc, b0, b1), lt = lineOf(sc, t0, t1); if (!f || !lb || !lt) return null;
+  const at = (a: string, b: string) => add(sc.p(a), scale(sub(sc.p(b), sc.p(a)), t));
+  const nb = splitLine(sc, lb, at(b0, b1)); if (!nb) return null;
+  const nt = splitLine(sc, lt, at(t0, t1)); if (!nt) return null;
+  sc.faces.delete(f);
+  const f1 = sc.face([b0, nb, nt, t0]), f2 = sc.face([nb, b1, t1, nt]);
+  w.bottom.splice(i + 1, 0, nb); w.top.splice(i + 1, 0, nt); w.faces.splice(i, 1, f1, f2);
+  return nb;
 }

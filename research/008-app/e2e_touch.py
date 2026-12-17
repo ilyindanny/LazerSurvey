@@ -34,6 +34,10 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width': 844, 'height': 250}); pg.wait_for_timeout(200)
     sc = pg.evaluate("(() => { const m = document.getElementById('menu'); m.scrollTop = 1e6; const b = document.getElementById('bottom').getBoundingClientRect(), r = m.getBoundingClientRect(); return { over: m.scrollHeight > m.clientHeight, seen: b.bottom <= r.bottom + 1 }; })()")
     check(sc['over'] and sc['seen'], f'меню не влезло по высоте — листается, «Удалить / Отменить» достижимы: {sc}')
+    # область чертежа поменялась без события окна (так бывает на экране «Домой» после поворота) — холст подстроился
+    pg.evaluate("document.getElementById('app').style.bottom = '120px'"); pg.wait_for_timeout(200)
+    fitc = pg.evaluate("(() => { const a = window.__app, r = a.root.getBoundingClientRect(); return { h: a.h, rh: r.height, ch: a.canvas.height, dpr: devicePixelRatio }; })()")
+    check(abs(fitc['h'] - fitc['rh']) < 0.5 and abs(fitc['ch'] - round(fitc['rh'] * fitc['dpr'])) <= 1, f'область стала ниже — холст того же размера, точки под пальцем: {fitc}')
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f"\n{sum(ok)} из {len(ok)}"); sys.exit(0 if all(ok) else 1)
