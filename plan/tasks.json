@@ -425,14 +425,14 @@
     {
       "id": "T033",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub",
       "do": "Как T032: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка упала — не чинить, записать причину в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Решение 056 (точка на линии) и холст по размеру области. Код и проверки сделал ведущий; не переделывать."
+      "notes": "Решение 056 (точка на линии) и холст по размеру области. Код и проверки сделал ведущий; не переделывать. Сделано: запушено c987a0f, Actions №49 зелёный."
     }
   ]
 }
