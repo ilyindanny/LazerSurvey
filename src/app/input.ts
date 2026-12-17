@@ -183,7 +183,12 @@ export class Input {
       app.notice = ''; app.render(); return;
     }
     if (g.kind === 'pan' || g.kind === 'orbit' || (g.kind === 'start' && g.moved)) return;
-    const tool = app.current(); if (tool) { tool.click(app, e.offsetX, e.offsetY); return; }   // с инструментом — точка там, где отпустил
+    const tool = app.current();
+    if (tool) {                                                      // с инструментом — точка там, где отпустил
+      // указатель, поставивший точку, своё направление отдал (055): следующему шагу его показывают заново — мышью
+      // достаточно сдвинуть, пальцем — повести; иначе Enter по набранной длине повторил бы прошлое направление
+      tool.click(app, e.offsetX, e.offsetY); app.snap = null; app.aim = null; app.render(); return;
+    }
     if (g.moved) return;
     const hit = app.clickPick(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) app.sel.clear();                 // Shift или ⌘ — добавить к выбору или убрать из него

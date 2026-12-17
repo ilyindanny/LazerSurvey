@@ -29,7 +29,8 @@ with sync_playwright() as p:
         x0, y0 = at(q0); x1, y1 = at(q1)
         cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': pt(x0, y0)})
         for k in range(1, 11): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pt(x0 + (x1 - x0) * k / 10, y0 + (y1 - y0) * k / 10)}); pg.wait_for_timeout(15)
-        v = snap()
+        for _ in range(3): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pt(x1, y1)}); pg.wait_for_timeout(40)
+        v = snap()                                                 # прицелился — палец стоит (иначе эмулятор считает это броском)
         cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); pg.wait_for_timeout(50)
         return v
     keys = lambda s: [pg.tap(f'button[data-act="key"][data-key="{c}"]') for c in s]
@@ -48,6 +49,11 @@ with sync_playwright() as p:
     pg.keyboard.type('450'); check(held() == 450, 'набрал 450')
     pg.keyboard.press('Escape'); check(held() is None and S("window.__app.chain") is not None, 'Esc — число отпустило, цепочка идёт')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); check(S("window.__app.chain") is None, 'ещё Esc — цепочка кончилась')
+    # мышью, как в AutoCAD: курсор показывает направление, набор и Enter — отрезок за отрезком, курсор не трогаешь
+    click([0, -1000, 0]); hover([3000, -1010, 0])
+    pg.keyboard.type('500'); pg.keyboard.press('Enter'); pg.keyboard.type('300'); pg.keyboard.press('Enter')
+    check(node_at([500, -1000, 0]) is not None and node_at([800, -1000, 0]) is not None, 'мышью: 500 Enter, 300 Enter — два отрезка туда, куда смотрит курсор')
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
 
     # --- палец: набрал на калькуляторе 600, пальцем в стороне показал направление, отпустил — точка на 600 ---
     S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
@@ -58,10 +64,15 @@ with sync_playwright() as p:
     sn = finger([1500, -2600, 0], [30, -4500, 0])                 # в стороне и далеко; почти вниз
     check(sn and sn['kind'] == 'held' and sn['q'] == [0, -2600, 0], f'палец в стороне — длина держится, направление ровно по ортогонали: {sn}')
     check(node_at([0, -2600, 0]) is not None and S("window.__app.sc.lines.size") == n1 + 1, 'отпустил — отрезок 600, а не туда, где палец')
+    # палец, поставивший точку, направление отдал: следующий Enter ждёт, пока покажешь
+    keys('400'); pg.tap('button[data-act="key"][data-key="enter"]')
+    check(S("window.__app.sc.lines.size") == n1 + 1 and held() == 400 and 'Покажи, куда' in pg.inner_text('#info'), 'пальцем: 400 и Enter — ждёт направления, длина держит')
+    finger([700, -2600, 0], [2600, -2620, 0])
+    check(node_at([400, -2600, 0]) is not None and S("window.__app.sc.lines.size") == n1 + 2, 'показал пальцем и отпустил — отрезок 400')
     pg.screenshot(path=f'{OUT}/held_touch.png')
     # без числа — как прежде: точка там, где отпустил
-    finger([800, -2600, 0], [1200, -2600, 0])
-    check(node_at([1200, -2600, 0]) is not None, 'без набранного — точка там, где отпустил')
+    finger([800, -2900, 0], [1200, -2900, 0])
+    check(node_at([1200, -2900, 0]) is not None, 'без набранного — точка там, где отпустил')
     S("window.__app.setTool(null)")
 
     # --- число величины: высота стены записывается, когда коснулся чертежа, и остаётся; длина стены держит шаг ---
