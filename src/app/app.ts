@@ -6,7 +6,7 @@ import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, splitLine, weldNodes } from '../engine/edit.ts';
-import { beamPrints, DEVICE, laserGeom, laserPose, placeLaser } from '../engine/laser.ts';
+import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { FLAT_MM, flatness, inPolygon, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
@@ -18,7 +18,7 @@ import { Calc, FieldEdit } from './field.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
-import { BOX_FACES, draw, type Colors, type LaserDraw } from './render.ts';
+import { BOX_FACES, draw, FLOOR_PRINTS, type Colors, type LaserDraw } from './render.ts';
 import { alongRay, boxPick, gridStep, hitKey, LASER_KEY, pickList, screenDist, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
 import { flatCells, loopOf, wallSplit } from './tools/ops.ts';
@@ -32,13 +32,6 @@ const FOV_KEY = 'laser-survey-app.fov';
 function storedFov(): number {
   try { const v = localStorage.getItem(FOV_KEY); if (v !== null && Number(v) >= 0) return Number(v); } catch { /* нет хранилища */ }
   return appCfg.view3dFovDeg;
-}
-
-const LASER_H_KEY = 'laser-survey-app.laserHeight';
-/** Высота установки лазера — с прошлого раза (настройка этого браузера, как высота стены): с ней открывается новый чертёж. */
-function storedLaserH(): number {
-  try { const v = localStorage.getItem(LASER_H_KEY); if (v !== null && Number(v) >= 0) return Number(v); } catch { /* нет хранилища */ }
-  return appCfg.laserHeightMm;
 }
 
 export class App {
@@ -109,7 +102,7 @@ export class App {
     const lib = new Library(new IdbKv()); await lib.init();
     if (!lib.index.active) await lib.createObject('Объект 1');
     const zoneId = lib.index.active!.zone;
-    const z = zoneFromText(await lib.loadZone(zoneId), storedLaserH()) ?? newZone(storedLaserH());
+    const z = zoneFromText(await lib.loadZone(zoneId)) ?? newZone();
     return new App(root, lib, zoneId, z);
   }
 
@@ -433,14 +426,12 @@ export class App {
   }
 
   /**
-   * Лазер на экране (research/016-laser): перекрестие, корпус и лампы в координатах вида. Прибор мелкий (130 мм) —
-   * на мелком масштабе он рисуется не меньше laserMinPx, раздутым вокруг перекрестия, чтобы его было видно и можно взять.
+   * Лазер на экране (research/016-laser): перекрестие, корпус и лампы в координатах вида — в настоящем размере, как всё
+   * остальное (отдалился — прибор мельче; найти и взять его можно по фонарикам и перекрестию).
    */
   laserShape(): { at: V3; box: V3[]; lamps: V3[] } {
-    const f = this.frame(), g = laserGeom(this.sc), at = toView(f, [0, 0, 0]);
-    const k = Math.max(1, this.snapPx(appCfg.laserMinPx) / ((Math.max(...DEVICE.bodyMm) + DEVICE.gapMm) * this.cam.s));
-    const v = (p: V3) => add(at, scale(sub(toView(f, p), at), k));
-    return { at, box: g.box.map(v), lamps: g.lamps.map(v) };
+    const f = this.frame(), g = laserGeom(this.sc), v = (p: V3) => toView(f, p);
+    return { at: v([0, 0, 0]), box: g.box.map(v), lamps: g.lamps.map(v) };
   }
   /** Касание по лазеру: по корпусу (как он виден) или по перекрестию. */
   laserAt(x: number, y: number): boolean {
@@ -468,29 +459,37 @@ export class App {
     const f = this.frame(), axis = (i: number): V3 => { const e: V3 = [0, 0, 0]; e[i] = 1; return [dot(e, f.x), dot(e, f.y), dot(e, f.z)]; };
     return { ...this.laserShape(), normals: [axis(0), axis(1), axis(2)], prints: this.prints(), sel: this.sel.has(LASER_KEY) };
   }
-  /** Отпечатки лучей в координатах вида, по граням. Считаются заново, только когда поменялся чертёж или лазер. */
+  /**
+   * Отпечатки лучей в координатах вида, по граням; на полу чертежа — под ключом FLOOR_PRINTS. Считаются заново, только
+   * когда поменялся чертёж или лазер.
+   */
   private printsMemo: { key: string; by: Map<string, { beam: number; a: V3; b: V3 }[]> } | null = null;
   prints(): Map<string, { beam: number; a: V3; b: V3 }[]> {
     const sc = this.sc; let key = `${sc.laser.turn}:${sc.zero?.angle}`;
     for (const n of sc.nodes.values()) key += `;${n.p[0]},${n.p[1]},${n.p[2]}`;
     for (const fc of sc.faces.values()) key += `|${fc.loop.join()}/${fc.inner.join()}`;
+    for (const l of sc.lines.values()) key += `-${l.a},${l.b}`;
     if (this.printsMemo?.key === key) return this.printsMemo.by;
-    const f = this.frame(), by = new Map<string, { beam: number; a: V3; b: V3 }[]>();
-    for (const p of beamPrints(sc)) { const l = by.get(p.face) ?? []; l.push({ beam: p.beam, a: toView(f, p.a), b: toView(f, p.b) }); by.set(p.face, l); }
+    const f = this.frame(), by = new Map<string, { beam: number; a: V3; b: V3 }[]>(), floor = this.floorRect();
+    for (const p of beamPrints(sc, undefined, floor ? [{ id: FLOOR_PRINTS, P: floor }] : [])) {
+      const l = by.get(p.face) ?? []; l.push({ beam: p.beam, a: toView(f, p.a), b: toView(f, p.b) }); by.set(p.face, l);
+    }
     this.printsMemo = { key, by }; return by;
   }
   /**
-   * Высота установки лазера (автор, 2026-12-18): горизонт над полом чертежа, мм. На расчёт не влияет — только как
-   * лазер нарисован и куда ложатся лучи. Число величины: записывается сразу и запоминается для новых чертежей.
+   * Пол чертежа там, где нарисовано (автор, 2026-12-18: лучи на полу): прямоугольник на уровне нуля по габариту
+   * нарисованного вместе с лазером, в системе лазера. Луч ложится на него, как на грань, и стены его заслоняют — за
+   * стеной на полу луча нет. Нарисованного нет — нет и пола.
    */
-  setLaserHeight(v: number): string | void {
-    if (v < 0) return 'Высота — не меньше нуля';
-    const p = laserPose(this.sc); this.keepLaserH(v);
-    if (Math.abs(p.at[2] - v) > 1e-9) this.change(() => placeLaser(this.sc, [p.at[0], p.at[1], v], p.psi)); else this.render();
+  floorRect(): V3[] | null {
+    const f = this.frame(), ids = new Set<string>(); for (const l of this.sc.lines.values()) { ids.add(l.a); ids.add(l.b); }
+    if (!ids.size) return null;
+    const qs = [...ids].map(id => toView(f, this.sc.p(id))); qs.push(toView(f, [0, 0, 0]));
+    const xs = qs.map(q => q[0]), ys = qs.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+    return ([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]] as V3[]).map(q => fromView(f, q));
   }
-  /** Запомнить высоту установки для новых чертежей (настройка этого браузера). */
-  keepLaserH(v: number): void { try { localStorage.setItem(LASER_H_KEY, String(v)); } catch { /* не запомнится — не беда */ } }
-  /** Как стоит лазер — для меню: высота установки (горизонт над полом чертежа, мм) и поворот прибора (градусы). */
+  /** Как стоит лазер — для меню (только сведения): высота установки (горизонт над полом чертежа, мм) и поворот прибора (градусы). */
   laserInfo(): { h: number; deg: number } {
     const p = laserPose(this.sc); let d = (p.psi * 180) / Math.PI; d = ((((d + 180) % 360) + 360) % 360) - 180;
     return { h: p.at[2], deg: Math.abs(d) < 1e-9 ? 0 : d };

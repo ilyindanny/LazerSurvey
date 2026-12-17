@@ -1,8 +1,8 @@
 """Лазер и режимы (research/016-laser). Сервер разработки на 5173, затем python3 e2e_laser.py [папка].
-Лазер стоит в чертеже с самого начала (корпус — в IV четверти, высота установки 130 или с прошлого раза); тянешь
-корпус — едет, за синий или зелёный луч на виде сверху — поворачивается, спереди — по высоте, или полем «Высота
-установки»; чертёж при этом стоит. Отпечатки лучей — на гранях, за кубиком тень. Пунктир лучей «насквозь» рисуется
-только в пределах экрана (иначе всё висло). «Архитектура» отжата — образмерка: инструментов архитектуры нет, стену
+Лазер стоит в чертеже с самого начала — на полу (высота установки 130), корпус в IV четверти, в настоящем размере;
+тянешь корпус — едет, за синий или зелёный луч на виде сверху — поворачивается, спереди — по высоте (числом не
+задаётся, в меню — только сведения); чертёж при этом стоит. Отпечатки лучей — на гранях и на полу чертежа (до стен), за
+кубиком тень. Пунктир лучей «насквозь» рисуется только в пределах экрана (иначе всё висло). «Архитектура» отжата — образмерка: инструментов архитектуры нет, стену
 можно выбрать целиком для «Орто», но не править; лазер не берётся. Пальцем — так же."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
@@ -51,6 +51,8 @@ with sync_playwright() as p:
         check(pose() == [0, 0, 130] and info()['deg'] == 0, f'{who}: лазер стоит над нулём, ровно, высота 130: {pose()} {info()}')
         bx, by = body(); cx0, cy0 = at([0, 0, 130])
         check(bx > cx0 and by > cy0, f'{who}: на виде сверху корпус под синим лучом, справа от зелёного (IV четверть)')
+        w = S("(() => { const a = window.__app, ps = a.laserShape().box.map(v => a.screenOf(v)); return Math.max(...ps.map(p => p[0])) - Math.min(...ps.map(p => p[0])); })()")
+        check(abs(w - 120 * S("window.__app.cam.s")) < 0.5, f'{who}: прибор в настоящем размере, как всё: {w:.1f} px = 120 мм')
         # пунктир лучей насквозь — только в пределах экрана: сколько пикселей пунктира рисуется за кадр
         S("""(() => { const P = CanvasRenderingContext2D.prototype; if (P.__wrapped) return; P.__wrapped = true; window.__dash = 0;
           const mt = P.moveTo, lt = P.lineTo; P.moveTo = function (x, y) { this.__p = [x, y]; return mt.call(this, x, y); };
@@ -63,6 +65,8 @@ with sync_playwright() as p:
         for q in ROOM: x, y = at(q); tap(x, y)
         pg.click('button[data-act="finish"]'); S("window.__app.sel.clear(); window.__app.render()")
         check(S("window.__app.sc.faces.size") == 4, f'{who}: комната — четыре стены')
+        fl = S("(window.__app.prints().get('#floor') || []).map(p => p.beam)")
+        check(0 in fl and 1 in fl, f'{who}: пол не затянут — синий и зелёный всё равно лежат на полу чертежа: {fl}')
         v0 = views()
 
         # касание по корпусу — выбран лазер, в меню «Лазер»
@@ -92,16 +96,14 @@ with sync_playwright() as p:
         check(S("window.__app.sc.laser.turn") in (1, 3), f'{who}: повёрнут на четверть — синим стал другой луч прибора (цвет по роли)')
         pg.keyboard.press('Meta+z'); pg.keyboard.press('Meta+z'); check(abs(info()['deg']) < 1e-9, f'{who}: две отмены — снова ровно')
 
-        # высота установки: полем у выбранного лазера; спереди тянешь корпус — выше, вдоль не сдвинулся; запоминается
+        # высота установки: числом не задаётся — в меню сведения; спереди тянешь корпус — выше, вдоль не сдвинулся
         S("window.__app.sel = new Set(['L:laser']); window.__app.render()")
-        check(pg.inner_text('button.fld[data-key="laserh"] .pv') == '130', f'{who}: у выбранного лазера поле «Высота установки» — 130')
-        pg.click('button.fld[data-key="laserh"]'); pg.keyboard.type('1100'); pg.keyboard.press('Enter')
-        check(pose() == [300, 400, 1100], f'{who}: набрал 1100 — лазер поднялся: {pose()}')
+        m = pg.inner_text('#props')
+        check('высота установки 130' in m and pg.locator('button.fld[data-key="laserh"]').count() == 0, f'{who}: у выбранного лазера высота — только сведения: {m[:60]!r}')
         S("window.__app.views.show('front'); window.__app.finishAnim(); window.__app.sel = new Set(['L:laser']); window.__app.render()")
-        x, y = body(); a0 = at([0, 0, 1100]); a1 = at([0, 0, 1500])
+        x, y = body(); a0 = at([0, 0, 130]); a1 = at([0, 0, 1500])
         drag(x, y, x, y + (a1[1] - a0[1]))
         check(pose() == [300, 400, 1500], f'{who}: спереди поднял — высота 1500, по плану на месте: {pose()}')
-        check(S("localStorage.getItem('laser-survey-app.laserHeight')") == '1500', f'{who}: высота запомнилась для новых чертежей')
 
         # отпечатки: горизонт по всем стенам; кубик перед стеной — на ней тень (два куска), на нём — отпечаток
         prints = lambda: S("Object.fromEntries([...window.__app.prints()].map(([k, l]) => [k, l.map(p => p.beam)]))")

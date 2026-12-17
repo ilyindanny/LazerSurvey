@@ -76,8 +76,12 @@ export function laserGeom(sc: Scene, dev: Device = DEVICE): LaserGeom {
 
 /** Отпечаток луча на грани — отрезок в системе лазера. */
 export interface Print { beam: Beam; face: string; a: V3; b: V3 }
-/** Касание и стык не заслоняют: точка должна уйти за край заслона дальше, чем на столько мм. */
-const EPS = 0.5;
+/**
+ * Касание и стык не заслоняют: точка должна уйти за прямую заслона дальше, чем на столько мм (грани, сошедшиеся в
+ * углу или лежащие одна на другой). По краям угла, под которым виден заслон, допуска нет: луч, скользнувший по низу
+ * стены, на пол за ней не попадает — иначе за стеной оставалась бы полоска света.
+ */
+const EPS = 0.5, EDGE = 1e-6;
 /** Отпечатки короче этого (мм) не показываются. */
 const MIN_MM = 1;
 
@@ -85,12 +89,14 @@ const MIN_MM = 1;
  * Где лучи ложатся на грани. Плоскость луча режет каждую грань (по её треугольникам) — получаются отрезки в этой
  * плоскости; лампа светит из своей точки во все стороны плоскости, и от каждого отрезка остаются только куски, до
  * которых луч доходит, ничего не задев. Грань, лежащая в плоскости луча, отпечатка не даёт (луч скользит по ней).
+ * extra — плоские многоугольники не из чертежа, которые ведут себя как грани (пол чертежа, где пол не нарисован).
  */
-export function beamPrints(sc: Scene, dev: Device = DEVICE): Print[] {
+export function beamPrints(sc: Scene, dev: Device = DEVICE, extra: { id: string; P: V3[] }[] = []): Print[] {
   const { lamps } = laserGeom(sc, dev);
   const tris: { face: string; P: V3[] }[] = [];
-  for (const f of sc.faces.values()) {
-    const P = f.loop.map(id => sc.p(id)), I = f.inner.map(id => sc.p(id)); if (P.length < 3) continue;
+  const polys = [...[...sc.faces.values()].map(f => ({ id: f.id, P: f.loop.map(id => sc.p(id)), I: f.inner.map(id => sc.p(id)) })), ...extra.map(e => ({ ...e, I: [] as V3[] }))];
+  for (const f of polys) {
+    const { P, I } = f; if (P.length < 3) continue;
     if (P.length === 3 && !I.length) { tris.push({ face: f.id, P }); continue; }
     const fr = faceFrame(P), all = [...P, ...I];
     for (const t of triangulate(P.map(p => to2(fr, p)), I.map(p => to2(fr, p)))) tris.push({ face: f.id, P: t.map(i => all[i]!) });
@@ -145,8 +151,8 @@ function shadow(S: P2, a0: P2, a1: P2, b0: P2, b1: P2): [number, number] | null 
     (X: P2) => (-sS * cr(e, d2(X, P0))) / le,           // за прямой заслона, не с той стороны, где лампа
   ];
   let lo = 0, hi = 1;
-  for (const fn of f) {
-    const v0 = fn(a0) - EPS, v1 = fn(a1) - EPS, k = v1 - v0;    // fn(t) − EPS = v0 + k·t ≥ 0
+  for (const [i, fn] of f.entries()) {
+    const e = i < 2 ? EDGE : EPS, v0 = fn(a0) - e, v1 = fn(a1) - e, k = v1 - v0;    // fn(t) − e = v0 + k·t ≥ 0
     if (Math.abs(k) < 1e-12) { if (v0 < 0) return null; continue; }
     const t = -v0 / k; if (k > 0) lo = Math.max(lo, t); else hi = Math.min(hi, t);
     if (hi <= lo) return null;

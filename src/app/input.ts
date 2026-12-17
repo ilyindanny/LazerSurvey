@@ -248,10 +248,9 @@ export class Input {
     if (best !== null) psi -= best;
     placeLaser(app.sc, c, psi); app.render();
   }
-  /** Лазер переставлен или повёрнут — один шаг отмены; выбран он сам; поменялась высота — она запоминается для новых чертежей. */
+  /** Лазер переставлен или повёрнут — один шаг отмены; выбран он сам. */
   endLaser(g: NonNullable<Input['gesture']>): void {
-    const app = this.app, h = laserPose(app.sc).at[2];
-    if (Math.abs(h - g.from![2]) > 1e-9) app.keepLaserH(h);
+    const app = this.app;
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
     app.sel = new Set([LASER_KEY]); app.snap = null; app.refs = []; app.render();
   }

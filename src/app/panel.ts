@@ -38,13 +38,12 @@ export class Panel {
     if (byKey.has('len')) props.push(fld('len'));
     if (byKey.has('wallh')) props.push(fld('wallh'));
     if (byKey.has('fov')) props.push(fld('fov'));
-    if (byKey.has('laserh')) { props.push('<div class="hdr"><span class="lbl">Лазер</span></div>'); props.push(fld('laserh')); }
     const faces = this.app.selIds('f'), nodes = this.app.selIds('n'), lines = this.app.selIds('l');
     const hdr = (t: string) => props.push(`<div class="hdr"><span class="lbl">${t}</span></div>`);
     const one = nodes.length + lines.length + faces.length === 1;
-    if (this.app.sel.has(LASER_KEY)) {                              // лазер (research/016-laser): высота — поле выше; поворот и как двигать
-      const L = this.app.laserInfo();
-      props.push(`<div class="m">высота — горизонт над полом чертежа · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
+    if (this.app.sel.has(LASER_KEY)) {                              // лазер (research/016-laser): как стоит — только сведения; как двигать
+      const L = this.app.laserInfo(); hdr('Лазер');
+      props.push(`<div class="m">высота установки ${mm(L.h)} (горизонт над полом чертежа) · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
       props.push('<div class="m">Корпус тянуть — переедет; на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже</div>');
     }
     if (one && nodes.length) hdr(nodes[0] === this.app.sc.zero?.node ? 'Ноль' : 'Узел');

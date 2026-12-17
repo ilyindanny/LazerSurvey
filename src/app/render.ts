@@ -10,6 +10,8 @@ import { pieces, type Snap } from './snap.ts';
 export type Colors = Record<string, string>;
 /** Цвета осей вида — как у лазера: вдоль (x) — зелёная, вглубь (y) — синяя, высота (z) — сиреневая. */
 const AXIS_COLOR = ['greenAxis', 'blueAxis', 'heightTriangle'] as const;
+/** Отпечатки лучей на полу чертежа (не грань): ключ в LaserDraw.prints. */
+export const FLOOR_PRINTS = '#floor';
 /** Цвета лучей лазера по номеру его оси: синий, зелёный, горизонт. */
 const BEAM_COLOR = ['blueAxis', 'greenAxis', 'heightTriangle'] as const;
 /** Грани корпуса лазера — четвёрки углов (номер угла — биты: по синей, по зелёной, по высоте). */
@@ -66,6 +68,9 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   /** Многоугольник как он виден (отсечён по ближней плоскости) — путь; false — не виден. */
   const poly = (W: V3[]) => { const ps = clipPoly(cam, B, W).map(P); ctx.beginPath(); ps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); return ps.length >= 3; };
   if (st.ortho) grid(ctx, st); else floor3d(ctx, st, [...q.values()]);
+  // лучи на полу чертежа — сразу на сетке: всё нарисованное над полом их закрывает
+  const floor = st.laser.prints.get(FLOOR_PRINTS);
+  if (floor) { ctx.lineWidth = 2; ctx.lineCap = 'round'; for (const p of floor) { ctx.strokeStyle = c[BEAM_COLOR[p.beam]!]!; line(p.a, p.b); } }
 
   // разрез: что целиком между тобой и рабочей плоскостью — перед разрезом
   const front = (ds: number[]) => st.cut !== undefined && ds.every(d => d < st.cut! - 1);
