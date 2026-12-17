@@ -12,9 +12,10 @@ export interface Poly { id: string; pts: V3[] }
  * Точка для рисования и перетаскивания. node — стоящий узел (соединиться с ним); proj — проекция узла с другой глубины
  * на рабочую плоскость (новая точка, с тем узлом не соединена); axis — по оси от предыдущей точки (axis: 0 вдоль,
  * 1 вглубь, 2 высота); track — на плоскости, координата взята у опорной точки; face — на грани; grid — по шагу сетки;
- * free — как есть. guides — направляющие: отрезки от опорных точек к этой (решение 054).
+ * free — как есть; held — точка шага по набранным числам, aim — куда показывает указатель (решение 055). guides —
+ * направляющие: отрезки от опорных точек (решение 054).
  */
-export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'track' | 'face' | 'grid' | 'free'; axis?: 0 | 1 | 2; of?: string; guides?: [V3, V3][] }
+export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'track' | 'face' | 'grid' | 'free' | 'held'; axis?: 0 | 1 | 2; of?: string; guides?: [V3, V3][]; aim?: V3 }
 
 /** Точка на луче взгляда под курсором, где он пересекает плоскость n·p = c (null — луч вдоль плоскости). */
 export function rayPlane(cam: Cam, B: Basis, x: number, y: number, n: V3, c: number): V3 | null {

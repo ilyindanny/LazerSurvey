@@ -9,7 +9,7 @@ export const lineTool: Tool = {
   id: 'line',
   name: 'Линия',
   hint: app => (app.chain ? 'Касание или длина — следующий узел' : 'Касание — первый узел линии'),
-  click(app: App, x: number, y: number) { const s = app.snapAt(x, y); if (s) lineTool.at(app, s); },
+  click(app: App, x: number, y: number) { const s = app.stepAt(x, y); if (s) lineTool.at(app, s); },
   /** Следующий узел цепочки — там, куда показали курсором или куда легла набранная длина. */
   at(app: App, s: Snap) {
     if (!app.chain) { app.startChain(s); return; }
@@ -25,7 +25,7 @@ export const lineTool: Tool = {
     if (!done) return;
     app.sel.add(`l:${lid}`);                                          // что рисуешь — то и выбрано
     const closed = b === ch.first && ch.count >= 1;                   // замкнули — обход выбран, его можно затянуть
-    app.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [...ch.lines, lid] };
+    app.nextStep(closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [...ch.lines, lid] });
     app.render();
   },
 };

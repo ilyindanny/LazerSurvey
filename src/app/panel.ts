@@ -22,6 +22,7 @@ export class Panel {
   renderMenu(): void {
     const info: string[] = [], tool = this.app.current();
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
+    else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
     else if (tool) info.push(`<div>${tool.hint(this.app)}</div>`);
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.sel.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
@@ -59,7 +60,8 @@ export class Panel {
     const on = this.app.edit.key === x.key && !this.app.calc.on; let v = x.value === null ? '' : fmtNum(x.value);
     if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
     else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
-    return `<button class="vrow fld${on ? ' on' : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}</span><span class="pv">${v}</span></button>`;
+    const held = !!x.step && this.app.held.has(x.key);              // число шага держит шаг (055)
+    return `<button class="vrow fld${on ? ' on' : ''}${held ? ' held' : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${v}</span></button>`;
   }
   /** Калькулятор: история, табло (касание — обычный калькулятор, Enter — «равно»), кнопки. */
   calcHtml(): string {

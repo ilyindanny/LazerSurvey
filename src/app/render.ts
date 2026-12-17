@@ -116,7 +116,12 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
       ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
       ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.setLineDash([]);
     }
-    if (st.snap.kind === 'axis' && st.prev) {                       // по оси — след оси в её цвете через всё поле
+    if (st.snap.kind === 'held' && st.snap.aim) {                  // числа шага держат точку; указатель показывает направление
+      const a = P(st.snap.aim); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([2, 4]);
+      ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(a.x, a.y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(a.x, a.y, 3 * st.mark, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (st.snap.axis !== undefined && st.prev) {                    // по оси — след оси в её цвете через всё поле
       const p = P(st.prev), dx = s.x - p.x, dy = s.y - p.y, L = Math.hypot(dx, dy) || 1, k = (st.w + st.h) / L;
       ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
       ctx.beginPath(); ctx.moveTo(p.x - dx * k, p.y - dy * k); ctx.lineTo(p.x + dx * k, p.y + dy * k); ctx.stroke(); ctx.setLineDash([]);

@@ -58,6 +58,8 @@ export class App {
   snap: Snap | null = null;
   /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
   refs: string[] = [];
+  /** Числа шага (решение 055): набранное держит следующую точку цепочки, пока она не встанет (длина — 'len'). */
+  held = new Map<string, number>();
   notice = '';
   colors: Colors;
   w = 0; h = 0;
@@ -228,7 +230,7 @@ export class App {
   current(): Tool | null { return toolById(this.tool); }
   /** Нажать или отжать инструмент: цепочка и поле длины сбрасываются. */
   setTool(id: string | null): void {
-    this.tool = this.tool === id ? null : id; this.chain = null; this.snap = null; this.aim = null; this.refs = []; this.notice = ''; this.edit.close();
+    this.tool = this.tool === id ? null : id; this.chain = null; this.held.clear(); this.snap = null; this.aim = null; this.refs = []; this.notice = ''; this.edit.close();
     this.current()?.activate?.(this); this.render();
   }
 
@@ -246,26 +248,44 @@ export class App {
     for (const w of this.z.walls) w.bottom.forEach((b, i) => { const t = w.top[i]; if (b === id && t) out.push(t); if (t === id) out.push(b); });
     return [...new Set(out)].filter(x => x !== id);
   }
-  endChain(): void { this.chain = null; this.aim = null; if (this.edit.key === 'len') this.edit.close(); this.render(); }
+  endChain(): void { this.chain = null; this.held.clear(); this.aim = null; if (this.edit.key === 'len') this.edit.close(); this.render(); }
 
   /** Начало цепочки: выбор сбрасывается — дальше выбрано то, что рисуешь. */
   startChain(s: Snap): void {
-    this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.aim = null;
+    this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.held.clear(); this.aim = null;
     this.sel = new Set(); this.render();
   }
   selIds(kind: 'n' | 'l' | 'f'): string[] {
     return [...this.sel].filter(k => k[0] === kind).map(k => k.slice(2)).filter(id => (kind === 'n' ? this.sc.nodes : kind === 'l' ? this.sc.lines : this.sc.faces).has(id));
   }
-  /** Набранная длина: следующий узел цепочки на этом расстоянии в сторону курсора (как в AutoCAD). */
-  placeByLength(v: number): string | void {
-    if (!this.chain) return;
+  /**
+   * Числа шага (решение 055, как набранное с замком в AutoCAD): набранное держит следующую точку, указатель — мышь или
+   * палец, рядом или далеко — показывает только то, что не набрано. Длина: точка на этом расстоянии от последней в
+   * сторону, куда показывает указатель (со всеми его прилипаниями). null — направления нет (указатель на последней точке).
+   */
+  hold(key: string, v: number): string | void {
     if (v <= 0) return 'Длина больше нуля';
-    const from = this.chainFrom(); const aim = this.snap?.q ?? this.aim;
-    const d = aim ? sub(aim, from) : null;
-    if (!d || norm(d) < 1e-6) return 'Покажите курсором, куда идёт отрезок';
-    const s: Snap = { q: add(from, scale(unit(d), v)), kind: 'free' };
-    this.current()?.at(this, s);
+    this.held.set(key, v);
   }
+  heldAt(s: Snap | null): Snap | null {
+    const L = this.held.get('len'); if (!s || !this.chain || L === undefined) return s;
+    const from = this.chainFrom(), d = sub(s.q, from); if (norm(d) < 1e-6) return null;
+    return { q: add(from, scale(unit(d), L)), kind: 'held', aim: s.q, ...(s.axis !== undefined ? { axis: s.axis } : {}), ...(s.guides ? { guides: s.guides } : {}) };
+  }
+  /** Следующая точка шага под указателем: прилипание (snapAt), затем числа шага. */
+  stepAt(x: number, y: number): Snap | null {
+    const s = this.heldAt(this.snapAt(x, y));
+    if (!s && this.held.size) this.note('Покажи, куда идёт отрезок: дальше от последней точки');
+    return s;
+  }
+  /** Enter по числу шага: точка встаёт там, куда показывает указатель сейчас; не показал — просьба показать. */
+  placeStep(): boolean {
+    const s = this.heldAt(this.snap ?? (this.aim ? { q: this.aim, kind: 'free' } : null));
+    if (!this.chain || !s) { this.note('Покажи, куда идёт отрезок, — касанием или курсором: точка встанет на набранной длине'); return false; }
+    this.current()?.at(this, s); return true;
+  }
+  /** Шаг сделан: цепочка идёт дальше (или кончилась), числа шага отпускают — следующий шаг свой. */
+  nextStep(ch: App['chain']): void { this.chain = ch; this.held.clear(); }
   chainFrom(): V3 { const ch = this.chain!; return ch.node ? toView(this.frame(), this.sc.p(ch.node)) : ch.q; }
   /**
    * Всё под курсором по порядку (pickList): ноль не выбирается (неподвижный знак), но конец выбранной линии в нём — ручка;
@@ -349,11 +369,7 @@ export class App {
   render(): void {
     if (this.edit.key && !this.numbers.field(this.edit.key)) this.edit.close();         // выбор сменился — поля больше нет
     const B = this.B(); const f = this.frame();
-    let snap = this.snap;
-    if (this.chain && this.edit.key === 'len') {                                // набранная длина видна резинкой сразу
-      const v = this.edit.value(); const from = this.chainFrom(); const aim = this.snap?.q ?? this.aim; const d = aim ? sub(aim, from) : null;
-      if (v !== null && v > 0 && d && norm(d) > 1e-6) snap = { q: add(from, scale(unit(d), v)), kind: 'free' };
-    }
+    const snap = this.chain ? this.heldAt(this.snap) : this.snap;                // набранное держит шаг — видно сразу
     const from = this.chain && snap ? this.chainFrom() : null;
     const workD = this.workDepth(B);
     const g = this.input.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ

@@ -71,8 +71,9 @@ export class Input {
       e.preventDefault();                                          // иначе Safari выходит из полноэкранного режима
       // табло: стереть набор, потом выйти; поле: первый Esc отменяет правку, второй выходит из поля (решение 029)
       if (this.app.calc.on) { if (this.app.calc.input) this.app.calc.input = ''; else this.app.calc.on = false; this.app.render(); }
-      else if (this.app.edit.key) { if (this.app.edit.dirty) this.app.edit.revert(); else this.app.edit.close(); this.app.render(); }
-      // по шагу назад: цепочка, инструмент (нарисованное остаётся выбранным — его можно править), выбор
+      else if (this.app.edit.key) { if (this.app.edit.dirty) { this.app.edit.revert(); this.app.numbers.syncHeld(); } else this.app.edit.close(); this.app.render(); }
+      // по шагу назад: числа шага, цепочка, инструмент (нарисованное остаётся выбранным — его можно править), выбор
+      else if (this.app.held.size) { this.app.held.clear(); this.app.render(); }
       else if (this.app.chain) this.app.endChain(); else if (this.app.tool) this.app.setTool(null); else if (this.app.sel.size) { this.app.sel.clear(); this.app.render(); }
       return;
     }

@@ -3,20 +3,24 @@ import type { App } from './app.ts';
 import { fmtNum } from './field.ts';
 import { TOOLS } from './tools/index.ts';
 
-/** Поле ввода в меню: подпись, записанное число, что сделать с новым (вернуть текст — ошибка, поле не записано). */
-export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void }
+/**
+ * Поле ввода в меню: подпись, записанное число, что сделать с новым (вернуть текст — ошибка, поле не записано).
+ * step — число шага (решение 055): набранное держит следующую точку, пока она не встанет; иначе — число величины:
+ * настройка инструмента или выбранного, записывается сразу и остаётся.
+ */
+export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean }
 
 export class Numbers {
   constructor(private app: App) {}
 
   /**
    * Поля меню — только там, где поведение решено (решение 042: число задаёт величину того, что сейчас делаешь,
-   * направление показываешь курсором): длина следующего отрезка у начатой цепочки, поля нажатого инструмента и поля
-   * выбранного, которые дают инструменты.
+   * направление показываешь курсором или пальцем): числа шага у начатой цепочки (длина отрезка), поля нажатого
+   * инструмента и поля выбранного, которые дают инструменты.
    */
   fields(): Field[] {
     const app = this.app, out: Field[] = [];
-    if (app.chain) out.push({ key: 'len', label: 'Длина', value: null, set: v => app.placeByLength(v) });
+    if (app.chain) out.push({ key: 'len', label: 'Длина', value: app.held.get('len') ?? null, step: true, set: v => app.hold('len', v) });
     out.push(...(app.current()?.fields?.(app) ?? []));
     for (const t of TOOLS) out.push(...(t.selFields?.(app) ?? []));
     return out;
@@ -29,7 +33,14 @@ export class Numbers {
     const f = this.field(key); if (!f) return;
     this.app.edit.open(key, f.value === null ? '' : fmtNum(f.value)); this.app.render();
   }
-  commitPending(): void { if (this.app.edit.key) { if (this.app.edit.key !== 'len') this.applyEdit(); this.app.edit.close(); } }
+  /** Уход с поля: число величины записывается; число шага уже держит шаг, пока его набираешь (055) — поле просто закрывается. */
+  commitPending(): void { if (this.app.edit.key) { if (!this.field(this.app.edit.key)?.step) this.applyEdit(); this.app.edit.close(); } }
+  /** Набор в поле шага держит шаг сразу: видно, где встанет точка; пусто — шаг ничем не держится. */
+  syncHeld(): void {
+    const key = this.app.edit.key; if (!key || !this.field(key)?.step) return;
+    const v = this.app.edit.input === '' ? null : this.app.edit.value();
+    if (v !== null && v > 0) this.app.held.set(key, v); else this.app.held.delete(key);
+  }
   /** Записать правку поля. Пустое поле этих чисел не стирает — возвращается записанное. */
   applyEdit(): boolean {
     const f = this.field(this.app.edit.key);
@@ -44,14 +55,22 @@ export class Numbers {
     this.app.notice = '';
     return true;
   }
-  /** Enter: записать и перейти к следующему полю; длина отрезка — записать и ждать следующую. */
+  /**
+   * Enter: число величины — записать и перейти к следующему полю. Число шага — точка встаёт по набранному в сторону,
+   * куда показывает указатель; не показал — число держит шаг, покажи направление касанием или курсором и Enter.
+   */
   enter(): void {
     if (this.app.calc.on) { this.app.calc.equals(); this.app.panel.renderMenu(); return; }
-    const key = this.app.edit.key; if (!key) return;
+    const key = this.app.edit.key; if (!key) { if (this.app.held.size) this.app.placeStep(); return; }
+    if (this.field(key)?.step) {
+      if (!this.applyEdit()) { this.app.render(); return; }
+      if (this.app.placeStep()) this.app.edit.close();
+      this.app.render(); return;
+    }
     const keys = this.fields().map(f => f.key); const i = keys.indexOf(key);
     if (!this.applyEdit()) { this.app.render(); return; }
     this.app.edit.close();
-    const now = this.fields(); const next = key === 'len' ? undefined : now.find(f => f.key === keys[i + 1]) ?? now.find(f => f.key === key);
+    const now = this.fields(); const next = now.find(f => f.key === keys[i + 1]) ?? now.find(f => f.key === key);
     if (next) this.app.edit.open(next.key, next.value === null ? '' : fmtNum(next.value));
     this.app.render();
   }
@@ -66,6 +85,6 @@ export class Numbers {
     if (k === 'enter') { this.enter(); return; }
     if (this.app.calc.on) { this.app.calc.press(k); this.app.panel.renderMenu(); return; }
     if (!this.app.edit.key) { const f = this.fields()[0]; if (!f) return; this.focusField(f.key); }
-    this.app.edit.press(k); this.app.render();
+    this.app.edit.press(k); this.syncHeld(); this.app.render();
   }
 }

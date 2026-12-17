@@ -30,7 +30,7 @@ class WallTool implements Tool {
   ready(app: App): boolean { return isPlan(app.look); }
   click(app: App, x: number, y: number): void {
     if (!isPlan(app.look)) { app.note('Стена рисуется на плане — вид сверху'); return; }
-    const s = app.snapAt(x, y); if (s) this.at(app, s);
+    const s = app.stepAt(x, y); if (s) this.at(app, s);
   }
   at(app: App, s: Snap): void {
     if (!app.chain) { app.startChain(s); return; }
@@ -50,7 +50,7 @@ class WallTool implements Tool {
     });
     if (!done) { if (early) app.note('Замкнуть можно, когда углов хотя бы три'); return; }
     for (const id of fresh) app.sel.add(`l:${id}`); if (face) app.sel.add(`f:${face}`);   // что рисуешь — выбрано: всё, что построил отрезок
-    app.chain = closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [...ch.lines, lid], wall: ch.wall };
+    app.nextStep(closed ? null : { node: b, q: s.q, first: ch.first, count: ch.count + 1, lines: [...ch.lines, lid], wall: ch.wall });
     app.render();
   }
   fields(app: App): Field[] { return [{ key: 'wallh', label: 'Высота стены', value: this.height, set: v => this.setHeight(app, v) }]; }

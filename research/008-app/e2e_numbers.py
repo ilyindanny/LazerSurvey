@@ -66,7 +66,7 @@ with sync_playwright() as p:
     check(fld('wallh') == '2900', 'высота стены по умолчанию 2900')
     pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2750'); pg.keyboard.press('Enter')
     zoom_out(); center([3000, -500, 0]); click([2500, 0, 0]); pg.keyboard.type('1000'); pg.keyboard.press('Enter')
-    check('Покажите курсором' in pg.inner_text('#info'), 'без направления длина не ставится — просит показать курсором')
+    check('Покажи, куда' in pg.inner_text('#info') and S("window.__app.held.get('len')") == 1000, 'без направления длина не ставится — держит шаг и просит показать (055)')
     hover([3200, 0, 0]); pg.keyboard.press('Enter')
     hover([3500, -1500, 0]); pg.keyboard.type('600'); pg.keyboard.press('Enter')
     check(S("window.__app.z.walls.length") == 1 and S("window.__app.z.walls[0].height") == 2750 and S("window.__app.z.walls[0].faces.length") == 2,
