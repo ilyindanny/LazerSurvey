@@ -457,6 +457,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Меню на низком экране листается целиком. Код и проверки сделал ведущий; не переделывать. Сделано: запушено 6fd374e, Actions №53 зелёный."
+    },
+    {
+      "id": "T036",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub",
+      "do": "Как T035: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Порядок в проекте. Проверки колеса мыши (e2e_edit, e2e_persp) теперь сами ставят систему «как на Windows» и проходят на любой машине; про колесо больше писать не нужно. Код и проверки сделал ведущий; не переделывать."
     }
   ]
 }

@@ -10,6 +10,7 @@ INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app
     const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)].map(x => Math.round(x * 10) / 10); }; }"""
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1366, 'height': 900})
+    pg.add_init_script("Object.defineProperty(navigator, 'platform', { get: () => 'Win32' })")   # колесо — как на Windows, на любой машине, где идёт проверка (на Mac колесо двигает сцену — так решено)
     errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
     S = lambda js: pg.evaluate(js)
     pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
@@ -19,7 +20,7 @@ with sync_playwright() as p:
     def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
     name = lambda: S("(window.__app.look ? window.__app.look.name : '3D')")
 
-    # --- колесо мыши (как в Edge на Windows; здесь Linux): приближает к курсору ---
+    # --- колесо мыши (как в Edge на Windows): приближает к курсору ---
     s0 = S("window.__app.cam.s"); pg.mouse.move(500, 450); pg.mouse.wheel(0, -100); pg.wait_for_timeout(100)
     check(S("window.__app.cam.s") > s0 * 1.1, f'колесо мыши приближает ({s0:.3f} → {S("window.__app.cam.s"):.3f})')
     pg.mouse.wheel(0, 100); pg.wait_for_timeout(100); check(abs(S("window.__app.cam.s") - s0) < 1e-6, 'обратно — отдаляет')

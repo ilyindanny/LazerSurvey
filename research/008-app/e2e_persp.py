@@ -13,6 +13,7 @@ FACES = """(loops) => { const a = window.__app, sc = a.sc, f = a.frame(); const 
 with sync_playwright() as p:
     b = p.chromium.launch()
     ctx = b.new_context(viewport={'width': 1366, 'height': 900})
+    ctx.add_init_script("Object.defineProperty(navigator, 'platform', { get: () => 'Win32' })")   # колесо — как на Windows, на любой машине (на Mac колесо двигает сцену — так решено)
     pg = ctx.new_page(); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
     S = lambda js, arg=None: pg.evaluate(js, arg)
     pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')

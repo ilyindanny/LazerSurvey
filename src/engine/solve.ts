@@ -12,7 +12,7 @@
 import { buildGraph, FaceDeformer, FIELD, innerAnchorOf, minimalRotation, ObjDeformer, solveDepth, type Deformer, type FieldCfg, type FieldGraph, type GlueTarget } from './field.ts';
 import { to2 } from './scene.ts';
 import type { Axis, Meas, Scene } from './scene.ts';
-import { add, dist, dot, mean, mv, scale, sub, type M3, type V3 } from './vec.ts';
+import { add, dist, dot, mean, mv, scale, type M3, type V3 } from './vec.ts';
 
 export interface Check { meas: string; kind: 'coord' | 'vector'; expected: number; actual: number; diff: number }
 export interface Report {
@@ -25,7 +25,6 @@ export interface Report {
 }
 
 type VecMeas = Extract<Meas, { kind: 'vector' }>;
-type CoordMeas = Extract<Meas, { kind: 'coord' }>;
 
 /** Тела: связные куски граней и линий поля; каждый ровный объект — своё тело. */
 export function bodies(sc: Scene, g: FieldGraph): { bodyOf: (node: string) => string; parentBody: Map<string, string>; depth: Map<string, number> } {
