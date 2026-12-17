@@ -2,6 +2,10 @@
 
 Новые записи сверху. Формат: дата, номер задания, что сделано, доказательство (вывод команды, адрес для проверки), что осталось или мешает.
 
+## 2026-12-18 — T041: отправлено на GitHub
+- `git push --follow-tags origin main`: `53950b0..4f9dd13`. GitHub Actions №64 — success. Сайт отдаёт новую сборку (`index-Ct4H87Jc.js`), ошибок страницы нет. Пустые файлы `.git/stale-*` удалены.
+- Перед пушем: `typecheck` и `build` чисто, `npm test` 137 из 137; браузерные: `e2e` 23/23, `e2e_draw` 18/18, `e2e_edit` 13/13, `e2e_fill` 7/7, `e2e_held` 19/19, `e2e_insert` 11/11, `e2e_lines` 22/22, `e2e_numbers` 47/47, `e2e_persp` 16/16, `e2e_rev` 14/14, `e2e_select` 17/17, `e2e_snap` 18/18, `e2e_stage2` 24/24, `e2e_touch` 9/9, `e2e_weld` 6/6, `e2e_world` 18/18, `e2e_laser` 66/66, `e2e_snap_lines` 24/24.
+
 ## 2026-12-18 — T040: отправлено на GitHub
 - `git push --follow-tags origin main`: `ff309ce..4755983`. GitHub Actions №62 — success. Сайт отдаёт новую сборку (`index-CnMI8PJN.js`), ошибок страницы нет. Пустые файлы `.git/stale-*` удалены.
 - Перед пушем: `typecheck` и `build` чисто, `npm test` 132 из 132; браузерные: `e2e` 23/23, `e2e_draw` 18/18, `e2e_edit` 13/13, `e2e_fill` 7/7, `e2e_held` 19/19, `e2e_insert` 11/11, `e2e_lines` 22/22, `e2e_numbers` 47/47, `e2e_persp` 16/16, `e2e_rev` 14/14, `e2e_select` 17/17, `e2e_snap` 17/17, `e2e_stage2` 24/24, `e2e_touch` 9/9, `e2e_weld` 6/6, `e2e_world` 18/18, `e2e_laser` 66/66.

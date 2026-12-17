@@ -521,14 +521,14 @@
     {
       "id": "T041",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub (прилипание к линиям)",
       "do": "Как T040: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Прилипание к линиям (решение 059, research/018-snap-lines). Код и проверки сделал ведущий; не переделывать."
+      "notes": "Прилипание к линиям (решение 059, research/018-snap-lines). Код и проверки сделал ведущий; не переделывать. Сделано: запушено 4f9dd13, Actions №64 зелёный."
     }
   ]
 }
