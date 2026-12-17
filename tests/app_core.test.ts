@@ -128,6 +128,16 @@ test('документ зоны: туда-обратно без потерь (с
   assert.equal(h.redo('A'), 'B'); assert.ok(h.canRedo); h.push('X'); assert.ok(!h.canRedo, 'новая правка стирает возврат');
 });
 
+test('лазер в зоне: у нового чертежа стоит над нулём на высоте горизонта; зона, записанная до лазера, открывается с ним же, чертёж на месте', () => {
+  const z = newZone(); nearV(toView(viewFrame(z.sc), [0, 0, 0]), [0, 0, 1100], 1e-9, 'лазер над нулём');
+  // зона до лазера: система лазера совпадала с нулём (лазер стоял в нуле на полу), записи о лазере нет
+  const old = new Scene(); const o = old.node([0, 0, 0], 'zero'); old.zero = { node: o, dir: o }; const a = old.node([1000, -800, 0]); old.line(o, a);
+  const d = JSON.parse(JSON.stringify({ format: 'laser-survey-zone', version: 1, scene: old.toJSON(), walls: [] })); delete d.scene.laser;
+  const back = zoneFromText(JSON.stringify(d))!, f = viewFrame(back.sc);
+  nearV(toView(f, [0, 0, 0]), [0, 0, 1100], 1e-9, 'лазер поднят на высоту по умолчанию');
+  nearV(toView(f, back.sc.p(a)), toView(viewFrame(old), old.p(a)), 1e-9, 'узел в виде там же, где был');
+});
+
 test('стена: змейка на плане поднимается на высоту, отрезки делят узлы, замыкается; поднять целиком; дёрнули узел — уже не стена', () => {
   const sc = newScene(); const w = { id: 'w1', bottom: [] as string[], top: [] as string[], faces: [] as string[], height: 2900, closed: false };
   const p = [[1000, -1000], [1000, 1000], [300, 1000], [300, -1000]].map(([b, g]) => sc.node([b!, g!, 0]));

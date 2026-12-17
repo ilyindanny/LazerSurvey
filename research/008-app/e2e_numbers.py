@@ -71,10 +71,11 @@ with sync_playwright() as p:
     check(S("window.__app.z.walls.length") == 1 and S("window.__app.z.walls[0].height") == 2750 and S("window.__app.z.walls[0].faces.length") == 2,
           'змейка стены по числам на высоту 2750')
     pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('3000'); pg.keyboard.press('Enter')
-    check(S("window.__app.z.walls[0].height") == 3000 and S("[...window.__app.sc.nodes.values()].filter(n => Math.round(n.p[2]) === 3000).length") == 3,
+    check(S("window.__app.z.walls[0].height") == 3000 and S("[...window.__app.sc.nodes.keys()].filter(id => Math.round(window.__v(id)[2]) === 3000).length") == 3,
           'высота посреди змейки меняет всю змейку')
     pg.keyboard.press('Escape'); pg.screenshot(path=f'{OUT}/n_wall.png')
     pg.wait_for_timeout(400); pg.reload(); boot()
+    check(not S("window.__app.arch"), 'зона с нарисованным открылась в образмерке (решение 020)'); pg.click('button[data-act="arch"]')
     pg.click('button[data-tool="wall"]'); check(fld('wallh') == '3000', 'после перезагрузки высота стены — с прошлого раза')
     pg.keyboard.press('Escape')
 
@@ -84,7 +85,7 @@ with sync_playwright() as p:
     center([3500, -2000, 0]); click([2500, -2000, 0]); click([3500, -2000, 0]); pg.keyboard.press('Escape')        # стена А, закончена
     click([3500, -2000, 0]); click([4500, -2000, 0])                                     # стена Б от её конца
     pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
-    hs = S("""(() => { const a = window.__app, w = a.z.walls.slice(-2); return w.map(x => x.top.map(t => Math.round(a.sc.p(t)[2]))); })()""")
+    hs = S("""(() => { const a = window.__app, w = a.z.walls.slice(-2); return w.map(x => x.top.map(t => Math.round(window.__v(t)[2]))); })()""")
     check(hs == [[2000, 2000], [2000, 2400]], f'старая стена цела, у новой первый отрезок наклонный: {hs}')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
 

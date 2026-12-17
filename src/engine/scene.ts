@@ -43,13 +43,23 @@ export type Meas =
   | { kind: 'coord'; id: string; node: string; axis: Axis; value: number }
   | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean };
 
-/** Ноль автора: узел нуля и узел, задающий первую полосу (фронт). Нужен только для вида. */
-export interface Zero { node: string; dir: string; view?: { origin: V3; angle: number } }
+/**
+ * Ноль автора: узел нуля и узел, задающий первую полосу (фронт). Нужен только для вида. angle — поворот чертежа на
+ * экране относительно лучей лазера (радианы), пока фронт не задан узлом: так чертёж стоит, когда лазер поворачивают.
+ */
+export interface Zero { node: string; dir: string; angle?: number }
+
+/**
+ * Лазер (research/016-laser): в математике он — ноль, его лучи — оси. Здесь — только как стоит сам прибор: на сколько
+ * четвертей оборота он повёрнут относительно цветов (цвет — по роли луча: синий ближе к фронту чертежа). От этого —
+ * в какой четверти корпус и какая лампа светит каким лучом.
+ */
+export interface Laser { turn: number }
 
 /** Чертёж в виде данных — для хранения и отмены. */
 export interface SceneData {
   format: 'laser-survey-scene'; version: 1; seq: number;
-  nodes: [string, V3][]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero;
+  nodes: [string, V3][]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero; laser?: Laser;
 }
 
 export class Scene {
@@ -60,6 +70,7 @@ export class Scene {
   rels: Relation[] = [];
   meas: Meas[] = [];
   zero?: Zero;
+  laser: Laser = { turn: 0 };
   private seq = 0;
   /** Совпадающие при рисовании узлы сливаются (прилипание к узлу). */
   snapTol = 0.5;
@@ -73,15 +84,15 @@ export class Scene {
     for (const [k, f] of this.faces) s.faces.set(k, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const [k, o] of this.objs) s.objs.set(k, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
     s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
-    if (this.zero) s.zero = { ...this.zero, view: this.zero.view ? { origin: [...this.zero.view.origin] as V3, angle: this.zero.view.angle } : undefined };
-    s.seq = this.seq; s.snapTol = this.snapTol;
+    if (this.zero) s.zero = { ...this.zero };
+    s.laser = { ...this.laser }; s.seq = this.seq; s.snapTol = this.snapTol;
     return s;
   }
 
   toJSON(): SceneData {
     const c = this.clone();
     return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => [n.id, n.p]), lines: [...c.lines.values()],
-      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero };
+      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser };
   }
 
   static fromJSON(d: SceneData): Scene {
@@ -93,6 +104,7 @@ export class Scene {
     for (const o of d.objs) s.objs.set(o.id, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
     s.rels = d.rels.map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
     if (d.zero) s.zero = { ...d.zero };
+    if (d.laser) s.laser = { ...d.laser };
     return s;
   }
 

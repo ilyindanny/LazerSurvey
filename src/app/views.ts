@@ -18,7 +18,8 @@ export class Views {
   frameCam(cam: Cam): void {
     const f = this.app.frame();
     const qs = [...this.app.sc.nodes.values()].filter(n => n.id !== this.app.sc.zero?.node || this.app.sc.lines.size === 0).map(n => toView(f, n.p));
-    qs.push([0, 0, 0]); const a = this.area(); fit(cam, basis(cam), qs, a.x, a.y, a.w, a.h, appCfg.emptyViewMm);
+    qs.push([0, 0, 0]); if (this.app.sc.lines.size) qs.push(toView(f, [0, 0, 0]));   // ноль и (когда есть чертёж) лазер — в кадре
+    const a = this.area(); fit(cam, basis(cam), qs, a.x, a.y, a.w, a.h, appCfg.emptyViewMm);
   }
   /** Вид, который показан или в который сейчас поворачиваемся: по нему — меню и кнопки (не мелькает 3D посреди поворота). */
   shown(): View | null { return this.app.anim ? this.app.anim.target : this.app.look; }

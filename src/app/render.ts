@@ -1,6 +1,7 @@
-// Рисование чертежа на canvas: сетка проекции, грани, линии, узлы, крестик нуля, выделение, прилипание.
+// Рисование чертежа на canvas: сетка проекции, грани с отпечатками лучей, линии, узлы, лазер, крестик нуля, выделение,
+// прилипание.
 import { FLAT_MM, flatness, type Scene } from '../engine/scene.ts';
-import { add, scale, type V3 } from '../engine/vec.ts';
+import { add, cross, dot, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { toView, type ViewFrame } from '../engine/view.ts';
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import { clipPoly, clipSeg, NEAR_MM, project, type Basis, type Cam } from './camera.ts';
@@ -9,6 +10,16 @@ import { pieces, type Snap } from './snap.ts';
 export type Colors = Record<string, string>;
 /** Цвета осей вида — как у лазера: вдоль (x) — зелёная, вглубь (y) — синяя, высота (z) — сиреневая. */
 const AXIS_COLOR = ['greenAxis', 'blueAxis', 'heightTriangle'] as const;
+/** Цвета лучей лазера по номеру его оси: синий, зелёный, горизонт. */
+const BEAM_COLOR = ['blueAxis', 'greenAxis', 'heightTriangle'] as const;
+/** Грани корпуса лазера — четвёрки углов (номер угла — биты: по синей, по зелёной, по высоте). */
+export const BOX_FACES = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
+
+/**
+ * Лазер для рисования (research/016-laser), всё в координатах вида: перекрестие, корпус (8 углов), лампы лучей, оси
+ * лучей (нормали их плоскостей: синий, зелёный, горизонт), отпечатки лучей по граням, выбран ли.
+ */
+export interface LaserDraw { at: V3; box: V3[]; lamps: V3[]; normals: V3[]; prints: Map<string, { beam: number; a: V3; b: V3 }[]>; sel: boolean }
 
 export interface DrawState {
   sc: Scene; frame: ViewFrame; cam: Cam; B: Basis; c: Colors; w: number; h: number;
@@ -34,6 +45,7 @@ export interface DrawState {
   step: number;
   /** Рамка выбора, пока её тянут: слева направо — сплошная (целиком внутри), справа налево — пунктир (задела). */
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
+  laser: LaserDraw;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
@@ -44,6 +56,8 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   /** Отрезок как он виден: отсечён по ближней плоскости; весь за спиной — не рисуется. */
   const seg = (a: V3, b: V3, move = true) => { const k = clipSeg(cam, B, a, b); if (!k) return; const p = P(k[0]), r = P(k[1]); if (move) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); ctx.lineTo(r.x, r.y); };
   const line = (a: V3, b: V3) => { ctx.beginPath(); seg(a, b); ctx.stroke(); };
+  /** Многоугольник как он виден (отсечён по ближней плоскости) — путь; false — не виден. */
+  const poly = (W: V3[]) => { const ps = clipPoly(cam, B, W).map(P); ctx.beginPath(); ps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); return ps.length >= 3; };
   if (st.ortho) grid(ctx, st); else floor3d(ctx, st, [...q.values()]);
 
   // разрез: что целиком между тобой и рабочей плоскостью — перед разрезом
@@ -53,14 +67,16 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     .map(x => ({ ...x, d: x.V.reduce((s, v) => s + P(v).d, 0) / x.V.length })).sort((a, b) => b.d - a.d);
   for (const { f, V } of faces) {
     const sel = st.sel.has(`f:${f.id}`), cut = front(V.map(v => P(v).d)); if (cut && !sel) continue;
-    const path = (W: V3[]) => { const ps = clipPoly(cam, B, W).map(P); ctx.beginPath(); ps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); return ps.length >= 3; };
-    const bent = flatness(V) > FLAT_MM;
+    const path = poly, bent = flatness(V) > FLAT_MM;
     // неплоская — треугольниками, каждый отдельно (как в DXF): одним контуром с какой-то стороны она «пропадала»
     if (!cut) for (const t of bent ? pieces(V) : [V]) {
       if (!path(t)) continue; ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
       if (bent) { ctx.globalAlpha = 0.3; ctx.fillStyle = c.warnLine!; ctx.fill(); ctx.globalAlpha = 1; }   // грань не плоская — оранжевый тон
     }
     if (sel && path(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
+    // отпечатки лучей на грани — вместе с ней: что ближе к тебе, закроет их, как закрывает саму грань
+    const prints = cut ? undefined : st.laser.prints.get(f.id);
+    if (prints) { ctx.lineWidth = 2; ctx.lineCap = 'round'; for (const p of prints) { ctx.strokeStyle = c[BEAM_COLOR[p.beam]!]!; line(p.a, p.b); } }
   }
   // линии: сначала подсветка выделенных, потом сами; перед разрезом — бледнее (выбрать их можно)
   for (const l of sc.lines.values()) {
@@ -100,6 +116,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.fillStyle = c.canvasBg!; ctx.fillRect(p.x - g, p.y - g, 2 * g, 2 * g);
     ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5; ctx.strokeRect(p.x - g, p.y - g, 2 * g, 2 * g);
   }
+  laser(ctx, st, P, poly, line);
   // ноль — неподвижный знак: три тонкие черты осей в цветах лазера (вдоль — зелёная, вглубь — синяя, высота — сиреневая)
   const z = P([0, 0, 0]); ctx.lineWidth = 1.5; ctx.lineCap = 'round';
   if (z.z > NEAR_MM) AXIS_COLOR.forEach((k, i) => {
@@ -141,6 +158,33 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 1.5; if (crossing) ctx.setLineDash([6, 4]);
     ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.setLineDash([]);
   }
+}
+
+/**
+ * Лазер (research/016-laser). Плоскость луча, видная ребром (на прямом виде: синий и зелёный — сверху, горизонт — спереди
+ * и сбоку), — пунктир насквозь: так лучи проводишь в уме через всю архитектуру, по ним четверти; у выбранного лазера
+ * за синий и зелёный пунктир на виде сверху берёшься, чтобы повернуть. Сам прибор — корпус и лампы-фонарики лучей.
+ */
+function laser(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, poly: (W: V3[]) => boolean, line: (a: V3, b: V3) => void): void {
+  const { c, B } = st, L = st.laser;
+  if (st.ortho) for (const i of [0, 1, 2]) {
+    const n = L.normals[i]!; if (Math.abs(dot(n, B.f)) > 1e-6) continue;
+    const t = scale(unit(cross(n, B.f)), 1e7);
+    ctx.strokeStyle = c[BEAM_COLOR[i]!]!; ctx.globalAlpha = L.sel ? 0.9 : 0.6; ctx.lineWidth = L.sel ? 2.5 : 1.5; ctx.setLineDash([2, 6]);
+    line(sub(L.at, t), add(L.at, t)); ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
+  const quads = BOX_FACES.map(ix => ix.map(i => L.box[i]!)).map(V => ({ V, d: V.reduce((s, v) => s + P(v).d, 0) / 4 })).sort((a, b) => b.d - a.d);
+  if (L.sel) for (const { V } of quads) if (poly(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.stroke(); }
+  for (const { V } of quads) {
+    if (!poly(V)) continue;
+    ctx.fillStyle = c.laserBody!; ctx.globalAlpha = 0.88; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = c.canvasBg!; ctx.lineWidth = 0.7; ctx.stroke();
+  }
+  L.lamps.forEach((v, i) => {                                      // фонарики: свечение и огонёк
+    const p = P(v); if (p.z <= NEAR_MM) return; const col = c[BEAM_COLOR[i]!]!;
+    ctx.fillStyle = col; ctx.globalAlpha = 0.3; ctx.beginPath(); ctx.arc(p.x, p.y, 5.5 * st.mark, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(p.x, p.y, 2.2 * st.mark, 0, Math.PI * 2); ctx.fill();
+  });
 }
 
 /** Сетка проекции в рабочей плоскости: основные линии, вспомогательные, точки шага прилипания. Мелкое прячется. */

@@ -4,7 +4,9 @@
  * После пересчёта вид снова привязывается к нулю: чертёж на экране стоит, двигается лазер.
  *
  * Оси вида: x — по горизонтали от нуля к узлу фронта; z — вверх; y = z × x (в глубину, от фронта к лазеру).
- * Без нуля: начало — лазер, x — по зелёной оси, y — к лазеру, z — вверх (DXF пишет Y = −y, вглубь: см. dxf3d.ts).
+ * Фронт узлом не задан — x повёрнут от зелёной оси на угол нуля (zero.angle): так чертёж стоит на экране, когда лазер
+ * поворачивают (laser.ts). Без нуля: начало — лазер, x — по зелёной оси, y — к лазеру, z — вверх (DXF пишет Y = −y,
+ * вглубь: см. dxf3d.ts).
  */
 import type { Scene } from './scene.ts';
 import { cross, dot, norm, sub, unit, UP, type V3 } from './vec.ts';
@@ -15,6 +17,7 @@ export function viewFrame(sc: Scene): ViewFrame {
   let origin: V3 = [0, 0, 0]; let x: V3 = [0, 1, 0];
   if (sc.zero && sc.nodes.has(sc.zero.node)) {
     origin = [...sc.p(sc.zero.node)] as V3;
+    const a = sc.zero.angle ?? 0; x = [-Math.sin(a), Math.cos(a), 0];
     if (sc.nodes.has(sc.zero.dir)) { const d = sub(sc.p(sc.zero.dir), origin); const h: V3 = [d[0], d[1], 0]; if (norm(h) > 1e-6) x = unit(h); }
   }
   const z = UP; return { origin, x, y: cross(z, x), z };

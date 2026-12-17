@@ -17,7 +17,11 @@ with sync_playwright() as p:
     pg.evaluate("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app')
     S = lambda js: pg.evaluate(js)
     # точка экрана для координат вида — через камеру приложения
-    install = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app.screenOf(q); }"""
+    install = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app.screenOf(q);
+      window.__v = (id) => { const a = window.__app, f = a.frame(), p = a.sc.p(id), r = [0,1,2].map(k => p[k] - f.origin[k]);
+        const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)].map(x => Math.round(x)); }; }"""
+    # узлы в координатах вида (лазер стоит над нулём на высоте горизонта — в его системе числа другие)
+    vw = lambda: pg.evaluate("[...window.__app.sc.nodes.keys()].map(id => window.__v(id))")
     pg.evaluate(install)
     at = lambda q: pg.evaluate(f"window.__scr({json.dumps(q)})")
     def click(q, dbl=False):
@@ -29,8 +33,8 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape')
     check(S("window.__app.sc.lines.size") == 2, 'сверху нарисованы две линии')
     check(S("[...window.__app.sc.lines.values()].some(l => l.a === 'zero' || l.b === 'zero')"), 'первая линия начата в нуле')
-    pts = S("[...window.__app.sc.nodes.values()].map(n => n.p.map(Math.round))")
-    check([0, 2000, 0] in pts or [0, 2000, 0] in [list(x) for x in pts], f'узел встал на сетку: {pts}')
+    pts = vw()
+    check([2000, 0, 0] in pts, f'узел встал на сетку: {pts}')
     pg.screenshot(path=f'{OUT}/app_top.png')
     # спереди: вертикаль от узла (2000,0,0) вверх на 2000
     S("window.__app.show('front')")
@@ -39,8 +43,8 @@ with sync_playwright() as p:
     pg.mouse.move(500, 500); pg.keyboard.down('Control'); pg.mouse.wheel(0, 100); pg.keyboard.up('Control')
     click([2000, 0, 0]); click([2000, 0, 2000]); pg.keyboard.press('Escape')
     check(S("window.__app.sc.lines.size") == 3, 'спереди дорисована вертикаль')
-    hi = S("[...window.__app.sc.nodes.values()].map(n => n.p).find(p => Math.round(p[2]) === 2000)")
-    check(hi is not None and round(hi[1]) == 2000 and round(hi[0]) == 0, f'верхний узел над нижним (b 0, g 2000, h 2000): {hi}')
+    hi = next((v for v in vw() if v[2] == 2000), None)
+    check(hi == [2000, 0, 2000], f'верхний узел над нижним (вдоль 2000, вглубь 0, высота 2000): {hi}')
     pg.screenshot(path=f'{OUT}/app_front.png')
     # 3D: поворот перетаскиванием по пустому месту
     pg.click('button[data-act="view3d"]')
@@ -67,14 +71,14 @@ with sync_playwright() as p:
     S("window.__app.show('top')"); pg.keyboard.press('Escape')
     x0, y0 = at([2000, -1500, 0]); x1, y1 = at([2500, -1500, 0]); pg.mouse.click(x0, y0)
     pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, y0, steps=3); pg.mouse.move(x1, y1, steps=3); pg.mouse.up()
-    moved = S("[...window.__app.sc.nodes.values()].map(n => n.p.map(Math.round)).find(p => p[0] === -1500 || p[0] === 1500)")
-    check(moved == [1500, 2500, 0], f'узел перетащен в (b 1500, g 2500): {moved}')
-    pg.keyboard.press('Meta+z'); back = S("[...window.__app.sc.nodes.values()].some(n => Math.round(n.p[1]) === 2000 && Math.round(n.p[0]) === 1500)")
+    moved = next((v for v in vw() if v[1] == -1500), None)
+    check(moved == [2500, -1500, 0], f'узел перетащен в (вдоль 2500, вглубь 1500): {moved}')
+    pg.keyboard.press('Meta+z'); back = [2000, -1500, 0] in vw()
     check(back, 'перетаскивание — один шаг отмены')
     # удаление: выделить линию и Delete — висячий узел уходит вместе с ней
     n0 = S("window.__app.sc.nodes.size"); click([2000, -750, 0]); pg.keyboard.press('Delete')
     check(S("window.__app.sc.lines.size") == 3 and S("window.__app.sc.nodes.size") == n0 - 1, 'удалена линия и её висячий узел')
-    # ноль не удаляется
+    # ноль не удаляется (сверху над ним лазер — касание берёт лазер, он тоже не удаляется)
     click([0, 0, 0]); pg.keyboard.press('Delete')
     check(S("window.__app.sc.nodes.has('zero')"), 'ноль не удаляется')
     check(S("window.__app.sel.has('n:zero')") is False, 'ноль не выбирается: это неподвижный знак')

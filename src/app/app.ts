@@ -6,8 +6,9 @@ import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, splitLine, weldNodes } from '../engine/edit.ts';
-import { FLAT_MM, flatness, type Scene } from '../engine/scene.ts';
-import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
+import { beamPrints, DEVICE, laserGeom, laserPose } from '../engine/laser.ts';
+import { FLAT_MM, flatness, inPolygon, type Scene } from '../engine/scene.ts';
+import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
@@ -17,8 +18,8 @@ import { Calc, FieldEdit } from './field.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
-import { draw, type Colors } from './render.ts';
-import { alongRay, boxPick, gridStep, pickList, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
+import { BOX_FACES, draw, type Colors, type LaserDraw } from './render.ts';
+import { alongRay, boxPick, gridStep, hitKey, LASER_KEY, pickList, screenDist, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
 import { flatCells, loopOf, wallSplit } from './tools/ops.ts';
 import type { Tool } from './tools/tool.ts';
@@ -59,6 +60,11 @@ export class App {
   turnMs: number = appCfg.viewTurnMs;
   /** Обычный 3D — поворот, к которому чуть подкручивается вид при переходе в 3D. */
   readonly std: Turn = { yaw: deg(appCfg.view3dYawDeg), pitch: deg(appCfg.view3dPitchDeg) };
+  /**
+   * Режим (решение 020): нажата «Архитектура» — стены, линии и лазер, их инструменты и правка; отжата — образмерка
+   * (точки и векторы — следующие шаги). Пустая зона открывается в архитектуре, зона с нарисованным — в образмерке.
+   */
+  arch: boolean;
   /** Нажатый инструмент (его id) — сам инструмент: current(). */
   tool: string | null = null;
   /** Начатая цепочка (линии или змейка стены): последний узел (или точка, где он встанет), первый узел, линии цепочки, запись стены. */
@@ -76,7 +82,7 @@ export class App {
   /** Части приложения: виды, ввод, числа, меню. */
   readonly views = new Views(this); readonly input = new Input(this); readonly numbers = new Numbers(this); readonly panel = new Panel(this);
   constructor(root: HTMLElement, lib: Library, zoneId: string, z: Zone) {
-    this.root = root; this.lib = lib; this.zoneId = zoneId; this.z = z;
+    this.root = root; this.lib = lib; this.zoneId = zoneId; this.z = z; this.arch = z.sc.lines.size + z.sc.faces.size === 0;
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
     this.colors = (dark ? theme.dark : theme.light) as Colors;
     const st = document.documentElement.style;
@@ -134,8 +140,8 @@ export class App {
 
   frame(): ViewFrame { return viewFrame(this.sc); }
   B(): Basis { return basis(this.cam); }
-  exists(k: string): boolean { const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : this.sc.faces.has(id); }
-  /** Точки выбранного в координатах вида: узлы, концы линий, углы граней. */
+  exists(k: string): boolean { if (k === LASER_KEY) return true; const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : this.sc.faces.has(id); }
+  /** Точки выбранного в координатах вида: узлы, концы линий, углы граней (лазер — не чертёж: по нему ни плоскость рисования, ни «Орто»). */
   selPts(): V3[] { const fr = this.frame(); return [...this.parts().nodes].map(id => toView(fr, this.sc.p(id))); }
   /** Плоскости граней (нормаль и точка) — среди них «Орто» ищет плоскость выбранной линии. */
   planes(): { n: V3; p: V3 }[] {
@@ -302,8 +308,10 @@ export class App {
    * own — части выбранного первыми (для перетаскивания ручек).
    */
   hits(x: number, y: number, own: boolean): Hit[] {
+    if (!this.arch) return [];                                      // образмерка берёт только своё (030): точек пока нет
     const B = this.B();
-    return pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
+    const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
+    return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
   /**
    * Точка на линии (решение 056): двойное касание по линии без инструмента. Встаёт под касанием на линии; линия вдоль
@@ -350,7 +358,7 @@ export class App {
   /** Где на экране точка вида (для проверок в браузере): с перспективой, как её рисует render. */
   screenOf(q: V3): [number, number] { const p = project(this.cam, this.B(), q); return [p.x, p.y]; }
   /** Рамка выбора по экранным точкам (snap.ts, boxPick). */
-  boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] { return boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1); }
+  boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] { return this.arch ? boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1) : []; }
   /** Что под курсором: первое из списка, части выбранного — первыми. */
   pickAt(x: number, y: number): Hit | null { return this.hits(x, y, true)[0] ?? null; }
   /**
@@ -358,7 +366,7 @@ export class App {
    * (что лежит под ним), по кругу.
    */
   clickPick(x: number, y: number): Hit | null {
-    const list = this.hits(x, y, false), key = (h: Hit) => `${h.kind[0]}:${h.id}`, c = this.cycle;
+    const list = this.hits(x, y, false), key = hitKey, c = this.cycle;
     // «то же место» — в экранных пунктах: пальцем 10, мышью 4 (на телефоне раскладка уменьшена — в её точках больше);
     // взятое прошлым касанием всё ещё выбрано и лежит здесь — берётся следующее за ним
     const near = !!c && this.sel.has(c.got) && Math.hypot(c.x - x, c.y - y) <= (this.touch ? 10 / this.screenK() : 4);
@@ -379,11 +387,12 @@ export class App {
     return { cells: flatCells(this.sc, ls), bent: !!loop && flatness(loop.map(id => this.sc.p(id))) > FLAT_MM };
   }
 
-  /** Есть что удалить: что-то выбрано, кроме нуля (ноль не удаляется). */
-  deletable(): boolean { return [...this.sel].some(k => this.exists(k) && k !== `n:${this.sc.zero?.node}`); }
+  /** Есть что удалить: что-то выбрано, кроме нуля и лазера (они не удаляются). */
+  deletable(): boolean { return [...this.sel].some(k => this.exists(k) && k !== `n:${this.sc.zero?.node}` && k !== LASER_KEY); }
 
   deleteSelected(): void {
     if (!this.sel.size) return;
+    if (this.sel.size === 1 && this.sel.has(LASER_KEY)) { this.note('Лазер не удаляется: от него меряется всё'); return; }
     const reasons: string[] = [];
     this.change(() => {
       for (const k of this.sel) if (k.startsWith('f:')) deleteFace(this.sc, k.slice(2));       // грань уходит, линии остаются
@@ -406,6 +415,65 @@ export class App {
   }
 
   note(t: string): void { this.notice = t; this.panel.renderMenu(); }
+
+  /** Архитектура или образмерка (020): выбор снимается, инструмент чужого режима отжимается, начатое кончается. */
+  setArch(on: boolean): void {
+    if (this.tool) this.setTool(null);
+    this.arch = on; this.sel.clear(); this.chain = null; this.held.clear(); this.snap = null; this.cycle = null; this.notice = ''; this.edit.close(); this.render();
+  }
+
+  /**
+   * Лазер на экране (research/016-laser): перекрестие, корпус и лампы в координатах вида. Прибор мелкий (130 мм) —
+   * на мелком масштабе он рисуется не меньше laserMinPx, раздутым вокруг перекрестия, чтобы его было видно и можно взять.
+   */
+  laserShape(): { at: V3; box: V3[]; lamps: V3[] } {
+    const f = this.frame(), g = laserGeom(this.sc), at = toView(f, [0, 0, 0]);
+    const k = Math.max(1, this.snapPx(appCfg.laserMinPx) / ((Math.max(...DEVICE.bodyMm) + DEVICE.gapMm) * this.cam.s));
+    const v = (p: V3) => add(at, scale(sub(toView(f, p), at), k));
+    return { at, box: g.box.map(v), lamps: g.lamps.map(v) };
+  }
+  /** Касание по лазеру: по корпусу (как он виден) или по перекрестию. */
+  laserAt(x: number, y: number): boolean {
+    const B = this.B(), sh = this.laserShape(), P = (v: V3) => project(this.cam, B, v), c = P(sh.at);
+    if (c.z > NEAR_MM && Math.hypot(c.x - x, c.y - y) <= this.hitPx(appCfg.pickNodePx)) return true;
+    return BOX_FACES.some(ix => { const ps = ix.map(i => P(sh.box[i]!)); return ps.every(p => p.z > NEAR_MM) && inPolygon([x, y], ps.map(p => [p.x, p.y])); });
+  }
+  /**
+   * Луч, за который можно взять выбранный лазер, чтобы повернуть (автор, 2026-12-09: на виде сверху — за синюю или
+   * зелёную полосу): касание рядом со следом луча, дальше корпуса. null — не за луч.
+   */
+  beamAt(x: number, y: number): 0 | 1 | null {
+    if (!this.sel.has(LASER_KEY) || !isPlan(this.look)) return null;
+    const B = this.B(), f = this.frame(), sh = this.laserShape(), c = project(this.cam, B, sh.at);
+    const body = Math.max(...sh.box.map(v => { const p = project(this.cam, B, v); return Math.hypot(p.x - c.x, p.y - c.y); }));
+    if (Math.hypot(x - c.x, y - c.y) <= body + 4) return null;
+    for (const beam of [0, 1] as const) {
+      const e: V3 = [0, 0, 0]; e[beam] = 1; const n: V3 = [dot(e, f.x), dot(e, f.y), dot(e, f.z)];
+      if (screenDist(this.cam, B, x, y, sh.at, cross(n, B.f)) <= this.hitPx(appCfg.beamPickPx)) return beam;
+    }
+    return null;
+  }
+  /** Лазер для рисования: прибор, оси лучей в виде, отпечатки лучей по граням, выбран ли. */
+  laserDraw(): LaserDraw {
+    const f = this.frame(), axis = (i: number): V3 => { const e: V3 = [0, 0, 0]; e[i] = 1; return [dot(e, f.x), dot(e, f.y), dot(e, f.z)]; };
+    return { ...this.laserShape(), normals: [axis(0), axis(1), axis(2)], prints: this.prints(), sel: this.sel.has(LASER_KEY) };
+  }
+  /** Отпечатки лучей в координатах вида, по граням. Считаются заново, только когда поменялся чертёж или лазер. */
+  private printsMemo: { key: string; by: Map<string, { beam: number; a: V3; b: V3 }[]> } | null = null;
+  prints(): Map<string, { beam: number; a: V3; b: V3 }[]> {
+    const sc = this.sc; let key = `${sc.laser.turn}:${sc.zero?.angle}`;
+    for (const n of sc.nodes.values()) key += `;${n.p[0]},${n.p[1]},${n.p[2]}`;
+    for (const fc of sc.faces.values()) key += `|${fc.loop.join()}/${fc.inner.join()}`;
+    if (this.printsMemo?.key === key) return this.printsMemo.by;
+    const f = this.frame(), by = new Map<string, { beam: number; a: V3; b: V3 }[]>();
+    for (const p of beamPrints(sc)) { const l = by.get(p.face) ?? []; l.push({ beam: p.beam, a: toView(f, p.a), b: toView(f, p.b) }); by.set(p.face, l); }
+    this.printsMemo = { key, by }; return by;
+  }
+  /** Как стоит лазер — для меню: высота горизонта над полом чертежа (мм) и поворот прибора (градусы). */
+  laserInfo(): { h: number; deg: number } {
+    const p = laserPose(this.sc); let d = (p.psi * 180) / Math.PI; d = ((((d + 180) % 360) + 360) % 360) - 180;
+    return { h: p.at[2], deg: Math.abs(d) < 1e-9 ? 0 : d };
+  }
 
   dxf(): void {
     const { text } = exportDxf3d(this.sc);
@@ -430,7 +498,7 @@ export class App {
     const from = this.chain && snap ? this.chainFrom() : null;
     const workD = this.workDepth(B);
     const g = this.input.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
-    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev,
+    draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev, laser: this.laserDraw(),
       refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
       start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: this.tool && !this.chain ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();

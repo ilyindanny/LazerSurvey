@@ -1,0 +1,122 @@
+"""Лазер и режимы (research/016-laser). Сервер разработки на 5173, затем python3 e2e_laser.py [папка].
+Лазер стоит в чертеже с самого начала; тянешь корпус — едет, за синий или зелёный луч на виде сверху — поворачивается,
+спереди — по высоте; чертёж при этом стоит. Отпечатки лучей — на гранях, за кубиком тень. «Архитектура» отжата —
+образмерка: инструментов архитектуры нет, стены и лазер не берутся. Пальцем — так же."""
+import sys, json, math
+from playwright.sync_api import sync_playwright
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+ok = []
+def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
+INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app.screenOf(q);
+  window.__v = (id) => { const a = window.__app, f = a.frame(), p = a.sc.p(id), r = [0,1,2].map(k => p[k] - f.origin[k]);
+    const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)].map(x => Math.round(x * 10) / 10); }; }"""
+ROOM = [[-1500, -1000, 0], [1500, -1000, 0], [1500, 1000, 0], [-1500, 1000, 0], [-1500, -1000, 0]]
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    for touch in (False, True):
+        ctx = b.new_context(viewport={'width': 1180, 'height': 820}, has_touch=touch)
+        if touch: ctx.add_init_script("Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 })")
+        pg = ctx.new_page(); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+        S = lambda js: pg.evaluate(js)
+        pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
+        S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(INSTALL)
+        at = lambda q: S(f"window.__scr({json.dumps(q)})")
+        info = lambda: S("window.__app.laserInfo()")
+        pose = lambda: S("(() => { const s = window.__app.laserShape(); return s.at.map(v => Math.round(v * 10) / 10); })()")
+        views = lambda: S("[...window.__app.sc.nodes.keys()].map(id => window.__v(id))")
+        sel = lambda: S("[...window.__app.sel]")
+        cdp = ctx.new_cdp_session(pg) if touch else None
+        pt = lambda x, y: [{'x': x, 'y': y, 'id': 1, 'radiusX': 1, 'radiusY': 1, 'force': 1}]
+        def drag(x0, y0, x1, y1):
+            """Мышью или пальцем: нажал, повёл (с остановкой в конце, чтобы не было броска), отпустил."""
+            if not touch:
+                pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move(x0 + 6, y0 + 6, steps=2); pg.mouse.move(x1, y1, steps=10); pg.mouse.up(); return
+            cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': pt(x0, y0)})
+            for k in range(1, 11): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pt(x0 + (x1 - x0) * k / 10, y0 + (y1 - y0) * k / 10)}); pg.wait_for_timeout(15)
+            for _ in range(3): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pt(x1, y1)}); pg.wait_for_timeout(40)
+            cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); pg.wait_for_timeout(50)
+        def tap(x, y):
+            if touch: pg.touchscreen.tap(x, y)
+            else: pg.mouse.click(x, y)
+            pg.wait_for_timeout(350)                                    # чтобы следующее касание не стало двойным
+        def body():
+            """Середина корпуса на экране."""
+            return S("(() => { const a = window.__app, s = a.laserShape(), ps = s.box.map(v => a.screenOf(v)); return [ps.reduce((t, p) => t + p[0], 0) / 8, ps.reduce((t, p) => t + p[1], 0) / 8]; })()")
+        who = 'пальцем' if touch else 'мышью'
+
+        # новый чертёж: архитектура, лазер уже стоит над нулём ровно, горизонт 1100
+        check(S("window.__app.arch") and pg.locator('button[data-tool="wall"]').count() == 1, f'{who}: пустая зона — в «Архитектуре», её инструменты на месте')
+        check(pose() == [0, 0, 1100] and info()['deg'] == 0, f'{who}: лазер стоит над нулём, ровно, горизонт 1100: {pose()} {info()}')
+        pg.click('button[data-tool="wall"]')
+        for q in ROOM: x, y = at(q); tap(x, y)
+        pg.click('button[data-act="finish"]'); S("window.__app.sel.clear(); window.__app.render()")
+        check(S("window.__app.sc.faces.size") == 4, f'{who}: комната — четыре стены')
+        v0 = views()
+
+        # касание по корпусу — выбран лазер, в меню «Лазер»
+        x, y = body(); tap(x, y)
+        check(sel() == ['L:laser'] and 'Лазер' in pg.inner_text('#props'), f'{who}: касание по корпусу — выбран лазер: {sel()}')
+        # тянуть корпус: лазер едет в (300, 400) — по сетке; чертёж в виде стоит; один шаг отмены
+        x, y = body(); x1, y1 = at([300, 400, 1100]); dx, dy = x1 - at([0, 0, 1100])[0], y1 - at([0, 0, 1100])[1]
+        drag(x, y, x + dx, y + dy)
+        check(pose()[:2] == [300, 400], f'{who}: корпус потянул — лазер переехал: {pose()}')
+        check(views() == v0, f'{who}: чертёж в виде не сдвинулся')
+        pg.keyboard.press('Meta+z'); check(pose() == [0, 0, 1100], f'{who}: отмена — лазер на месте'); pg.keyboard.press('Meta+Shift+z')
+        check(pose()[:2] == [300, 400], f'{who}: вернуть — снова переехал')
+
+        # поворот за синий луч (выбран лазер, вид сверху): берёмся далеко справа на следе синего, ведём на 30°
+        S("window.__app.sel = new Set(['L:laser']); window.__app.render()")
+        c = pose(); grab = [c[0] + 900, c[1], c[2]]; r = 900
+        def turn_to(deg):
+            g = at(grab); t = at([c[0] + r * math.cos(math.radians(deg)), c[1] + r * math.sin(math.radians(deg)), c[2]])
+            drag(g[0], g[1], t[0], t[1])
+        check(S("window.__app.beamAt(...window.__scr(%s))" % json.dumps(grab)) == 0, f'{who}: у выбранного лазера след синего берётся')
+        turn_to(30); d = info()['deg']
+        check(abs(abs(d) - 30) < 1.5, f'{who}: за синий луч повернул на 30°: {d}')
+        check(views() == v0, f'{who}: при повороте чертёж стоит')
+        grab = [c[0] + r * math.cos(math.radians(d)), c[1] + r * math.sin(math.radians(d)), c[2]]
+        turn_to(91.5 if d > 0 else -91.5); d2 = info()['deg']
+        check(abs(abs(d2) - 90) < 1e-6, f'{who}: у 90° прилип к оси чертежа ровно: {d2}')
+        check(S("window.__app.sc.laser.turn") in (1, 3), f'{who}: повёрнут на четверть — синим стал другой луч прибора (цвет по роли)')
+        pg.keyboard.press('Meta+z'); pg.keyboard.press('Meta+z'); check(abs(info()['deg']) < 1e-9, f'{who}: две отмены — снова ровно')
+
+        # высота: спереди тянешь корпус вверх — горизонт выше, вдоль не сдвинулся
+        S("window.__app.views.show('front'); window.__app.finishAnim(); window.__app.sel = new Set(['L:laser']); window.__app.render()")
+        x, y = body(); a0 = at([0, 0, 1100]); a1 = at([0, 0, 1500])
+        drag(x, y, x, y + (a1[1] - a0[1]))
+        check(pose() == [300, 400, 1500], f'{who}: спереди поднял — горизонт 1500, по плану на месте: {pose()}')
+
+        # отпечатки: горизонт по всем стенам; кубик перед стеной — на ней тень (два куска), на нём — отпечаток
+        prints = lambda: S("Object.fromEntries([...window.__app.prints()].map(([k, l]) => [k, l.map(p => p.beam)]))")
+        pr = prints(); walls = S("[...window.__app.sc.faces.keys()]")
+        check(all(2 in pr.get(w, []) for w in walls), f'{who}: горизонт лёг на каждую стену')
+        S("""(() => { const a = window.__app, f = a.frame(); a.change(() => { const o = a.sc.box(window.__fv(f, [0, -700, 0]), window.__dir(f, [1, 0, 0]), window.__dir(f, [0, 1, 0]), [600, 300, 1800]); }); })()""".replace('window.__fv', '((f, q) => [0,1,2].map(k => f.origin[k] + q[0]*f.x[k] + q[1]*f.y[k] + q[2]*f.z[k]))').replace('window.__dir', '((f, q) => [0,1,2].map(k => q[0]*f.x[k] + q[1]*f.y[k] + q[2]*f.z[k]))'))
+        far = S("""(() => { const a = window.__app; return [...a.sc.faces.values()].find(fc => !fc.obj && fc.loop.every(id => Math.abs(window.__v(id)[1] + 1000) < 1)).id; })()""")
+        hor = S(f"window.__app.prints().get('{far}').filter(p => p.beam === 2).length")
+        objp = S("[...window.__app.sc.faces.values()].filter(fc => fc.obj).some(fc => (window.__app.prints().get(fc.id) || []).some(p => p.beam === 2))")
+        check(hor >= 2 and objp, f'{who}: кубик у дальней стены — горизонт на ней с тенью ({hor} куска), на кубике отпечаток')
+        S("window.__app.go3d(); window.__app.finishAnim()"); pg.screenshot(path=f'{OUT}/laser_3d_{int(touch)}.png')
+        S("window.__app.views.show('top'); window.__app.finishAnim()"); pg.screenshot(path=f'{OUT}/laser_top_{int(touch)}.png')
+
+        # лазер не удаляется
+        S("window.__app.sel = new Set(['L:laser']); window.__app.render()"); pg.keyboard.press('Delete')
+        check(S("window.__app.notice").startswith('Лазер не удаляется') and sel() == ['L:laser'], f'{who}: Delete — лазер остаётся: {S("window.__app.notice")}')
+
+        # образмерка: инструментов архитектуры нет, стены и лазер не берутся
+        pg.click('button[data-act="arch"]')
+        check(not S("window.__app.arch") and pg.locator('button[data-tool="wall"]').count() == 0 and sel() == [], f'{who}: «Архитектура» отжата — образмерка: стен и линий в инструментах нет, выбор снят')
+        x, y = body(); tap(x, y); xw, yw = at([0, 1000, 0]); tap(xw, yw)
+        check(sel() == [], f'{who}: в образмерке касание не берёт ни лазер, ни стену')
+        n = S("window.__app.sc.nodes.size"); x, y = body(); drag(x, y, x + 80, y + 40)
+        check(pose() == [300, 400, 1500] and S("window.__app.sc.nodes.size") == n, f'{who}: в образмерке лазер не тянется')
+        pg.click('button[data-act="arch"]'); check(S("window.__app.arch") and pg.locator('button[data-tool="wall"]').count() == 1, f'{who}: снова «Архитектура» — инструменты вернулись')
+        pg.screenshot(path=f'{OUT}/laser_end_{int(touch)}.png')
+
+        # перезапуск: зона с нарисованным открывается в образмерке; лазер там же, где был
+        pg.wait_for_timeout(400); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(INSTALL)
+        check(not S("window.__app.arch") and pose() == [300, 400, 1500], f'{who}: после перезапуска — образмерка, лазер на месте: {pose()}')
+        check(not errors, f'{who}: без ошибок на странице: {errors}')
+        ctx.close()
+    b.close()
+print(f'{sum(ok)}/{len(ok)}')
+sys.exit(0 if all(ok) else 1)

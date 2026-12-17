@@ -1,11 +1,13 @@
 // Ввод: мышь, касание, колесо, клавиши, кнопки меню. Жесты — одна схема для мыши и пальца (см. down).
 import appCfg from '../config/app.json' with { type: 'json' };
 import { mergeNodes, detachNode } from '../engine/edit.ts';
+import { laserPose, placeLaser } from '../engine/laser.ts';
 import { dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
-import { isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
+import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
 import { zoneToText } from './doc.ts';
+import { hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
 
 export class Input {
@@ -14,9 +16,11 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start'; x0?: number; y0?: number; pairs?: string[]; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем. */
-    grip?: boolean; from?: V3; started?: boolean; onto?: string } | null = null;
+    grip?: boolean; from?: V3; started?: boolean; onto?: string;
+    /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
+    psi?: number; a0?: number; dirs?: number[]; ox?: number; oy?: number } | null = null;
 
   /** Прошлое касание для выбора: где и когда — второе подряд в то же место — двойное. */
   lastTap: { x: number; y: number; t: number } | null = null;
@@ -48,7 +52,8 @@ export class Input {
 
   act(b: HTMLElement | null): void {
     if (!b) return; const a = b.dataset.act;
-    if (a === 'tool') this.app.setTool(b.dataset.tool!);
+    if (a === 'arch') this.app.setArch(!this.app.arch);
+    else if (a === 'tool') this.app.setTool(b.dataset.tool!);
     else if (a === 'view3d') this.app.views.go3d();
     else if (a === 'ortho') this.app.views.ortho();
     else if (a === 'focus') this.app.numbers.focusField(b.dataset.key!);
@@ -98,7 +103,9 @@ export class Input {
   /*
    * Жесты (решения 050–053) — одна схема для мыши и пальца:
    *   нажал → что под ним: два пальца — щипок; правая или средняя кнопка — сдвиг; кольцо начала цепочки — прицел;
-   *           ручка (узел выбранного; с инструментом — только у того, что рисуешь) — точка; иначе — нажатие.
+   *           ручка (узел выбранного; с инструментом — только у того, что рисуешь) — точка; лазер (в архитектуре, без
+   *           инструмента; research/016-laser): за корпус — тянуть, у выбранного на виде сверху за синий или зелёный луч
+   *           — повернуть; иначе — нажатие.
    *   повёл (больше 4 экранных пунктов) → точка — тянется; кольцо — переезжает; нажатие: с инструментом — прицел (видно,
    *           куда встанет точка), без инструмента — в 3D поворот (с Shift — рамка), в плоском виде рамка.
    *   отпустил → тянул — один шаг отмены; рамка — выбор; с инструментом — точка встаёт там, где отпустил;
@@ -120,8 +127,16 @@ export class Input {
     if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false }; return; } }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
-    if (id) this.gesture = { kind: 'node', x, y, id, grip: !app.sel.has(`n:${id}`), moved: false, before: zoneToText(app.z), from: toView(app.frame(), app.sc.p(id)) };
-    else this.gesture = { kind: 'press', x, y, moved: false, shift: e.shiftKey || e.metaKey };
+    if (id) { this.gesture = { kind: 'node', x, y, id, grip: !app.sel.has(`n:${id}`), moved: false, before: zoneToText(app.z), from: toView(app.frame(), app.sc.p(id)) }; return; }
+    // лазер (архитектура, без инструмента): выбранный — за синий или зелёный луч на виде сверху повернуть; за корпус — тянуть
+    const beam = app.arch && !app.tool ? app.beamAt(x, y) : null;
+    if (beam !== null || (app.arch && !app.tool && app.laserAt(x, y))) {
+      const p = laserPose(app.sc), q = rayPlane(app.cam, app.B(), x, y, [0, 0, 1], p.at[2]), o = project(app.cam, app.B(), p.at);
+      const dirs = [0, ...app.segs().map(s => [s.b[0] - s.a[0], s.b[1] - s.a[1]]).filter(d => Math.hypot(d[0]!, d[1]!) > 1).map(d => Math.atan2(d[1]!, d[0]!))];
+      this.gesture = { kind: beam !== null ? 'turn' : 'laser', x, y, moved: false, before: zoneToText(app.z), from: p.at, psi: p.psi, a0: q ? Math.atan2(q[1] - p.at[1], q[0] - p.at[0]) : 0, dirs, ox: o.x - x, oy: o.y - y };
+      return;
+    }
+    this.gesture = { kind: 'press', x, y, moved: false, shift: e.shiftKey || e.metaKey };
   }
 
   move(e: PointerEvent): void {
@@ -159,6 +174,7 @@ export class Input {
       if (s && app.chain) { app.chain.q = s.q; app.chain.node = s.node ?? null; app.chain.first = s.node ?? null; app.snap = s; app.render(); }
       return;
     }
+    if (g.kind === 'laser' || g.kind === 'turn') { if (g.moved) { if (g.kind === 'laser') this.dragLaser(g, x, y); else this.turnLaser(g, x, y); } return; }
     if (g.kind === 'node') {
       if (!g.moved) return;
       if (!g.started) { g.started = true; this.startDrag(g); }
@@ -185,9 +201,10 @@ export class Input {
     this.gesture = null;
     if (!g) return;
     if (g.kind === 'node' && g.moved) { this.endDrag(g); return; }
+    if ((g.kind === 'laser' || g.kind === 'turn') && g.moved) { this.endLaser(g); return; }
     if (g.kind === 'box') {                                        // рамка: слева направо — что целиком внутри, справа налево — что задела
       const b = this.box; this.box = null;
-      if (b) { const hits = app.boxHits(b.x0, b.y0, b.x1, b.y1); if (!e.shiftKey && !e.metaKey) app.sel.clear(); for (const h of hits) app.sel.add(`${h.kind[0]}:${h.id}`); }
+      if (b) { const hits = app.boxHits(b.x0, b.y0, b.x1, b.y1); if (!e.shiftKey && !e.metaKey) app.sel.clear(); for (const h of hits) app.sel.add(hitKey(h)); }
       app.notice = ''; app.render(); return;
     }
     if (g.kind === 'pan' || g.kind === 'orbit' || (g.kind === 'start' && g.moved)) return;
@@ -201,11 +218,41 @@ export class Input {
     // двойное касание (быстрее doubleTapMs, в то же место) по линии — точка на ней (056); медленнее — следующее под ним
     const last = this.lastTap, dbl = !!last && e.timeStamp - last.t <= appCfg.doubleTapMs && Math.hypot(e.offsetX - last.x, e.offsetY - last.y) <= app.hitPx(appCfg.pickLinePx);
     this.lastTap = dbl ? null : { x: e.offsetX, y: e.offsetY, t: e.timeStamp };
-    if (dbl && app.insertPoint(e.offsetX, e.offsetY)) return;
+    if (dbl && app.arch && app.insertPoint(e.offsetX, e.offsetY)) return;
     const hit = app.clickPick(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) app.sel.clear();                 // Shift или ⌘ — добавить к выбору или убрать из него
-    if (hit) { const k = `${hit.kind[0]}:${hit.id}`; if (app.sel.has(k)) app.sel.delete(k); else app.sel.add(k); }
+    if (hit) { const k = hitKey(hit); if (app.sel.has(k)) app.sel.delete(k); else app.sel.add(k); }
     app.notice = ''; app.render();
+  }
+
+  /**
+   * Тянешь лазер (research/016-laser): корпус идёт за указателем, как взял (перекрестие — на том же месте от пальца), и
+   * перекрестие липнет, как точка (в плоском виде — в плоскости вида на глубине лазера: сверху — по плану, спереди и
+   * сбоку — и по высоте). Чертёж стоит, едет лазер.
+   */
+  dragLaser(g: NonNullable<Input['gesture']>, x: number, y: number): void {
+    const app = this.app, s = app.snapAt(x + g.ox!, y + g.oy!, [], g.from, dot(g.from!, app.B().f)); if (!s) return;
+    placeLaser(app.sc, s.q, g.psi!); app.snap = s; app.sel = new Set([LASER_KEY]); app.render();
+  }
+  /**
+   * Поворот за луч на виде сверху: прибор вокруг перекрестия идёт за пальцем. Прилипает к осям чертежа и к
+   * направлениям линий (по четвертям: луч вдоль стены или поперёк) — когда на экране палец ближе к такому лучу, чем
+   * snapTrackPx: чем дальше от перекрестия взялся, тем точнее.
+   */
+  turnLaser(g: NonNullable<Input['gesture']>, x: number, y: number): void {
+    const app = this.app, B = app.B(), c = g.from!, q = rayPlane(app.cam, B, x, y, [0, 0, 1], c[2]); if (!q) return;
+    let psi = g.psi! + angleDiff(g.a0!, Math.atan2(q[1] - c[1], q[0] - c[0]));
+    const o = project(app.cam, B, c), r = Math.hypot(x - o.x, y - o.y), px = app.snapPx(appCfg.snapTrackPx), Q = Math.PI / 2;
+    let best: number | null = null;
+    for (const a of g.dirs!) { const d = psi - a - Math.round((psi - a) / Q) * Q; if (r * Math.abs(Math.sin(d)) <= px && (best === null || Math.abs(d) < Math.abs(best))) best = d; }
+    if (best !== null) psi -= best;
+    placeLaser(app.sc, c, psi); app.render();
+  }
+  /** Лазер переставлен или повёрнут — один шаг отмены; выбран он сам. */
+  endLaser(g: NonNullable<Input['gesture']>): void {
+    const app = this.app;
+    if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
+    app.sel = new Set([LASER_KEY]); app.snap = null; app.refs = []; app.render();
   }
 
   /** Конец перетаскивания: бросил на точку — соединились; всё движение — один шаг отмены. */

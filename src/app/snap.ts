@@ -153,7 +153,10 @@ export function gridStep(s: number, minPx: number, steps: number[]): number {
 }
 
 /** Что под курсором. */
-export type Hit = { kind: 'node' | 'line' | 'face'; id: string };
+export type Hit = { kind: 'node' | 'line' | 'face' | 'laser'; id: string };
+/** Ключ выбора: «n:», «l:», «f:» и id; лазер один — «L:laser». */
+export const LASER_KEY = 'L:laser';
+export const hitKey = (h: Hit): string => (h.kind === 'laser' ? LASER_KEY : `${h.kind[0]}:${h.id}`);
 
 /**
  * Всё, что под курсором, по порядку (решение 050). Ряды: части выбранного (prefer: его узлы, потом линии — ручки),

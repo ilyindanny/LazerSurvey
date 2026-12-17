@@ -1,5 +1,7 @@
 // Документ зоны и отмена. Документ — чертёж движка (одна правда) плюс то, что помнят инструменты о ровных фигурах
 // (стена помнит высоту, пока её не сломали). Отмена — прежний текст документа.
+import appCfg from '../config/app.json' with { type: 'json' };
+import { laserPose, placeLaser } from '../engine/laser.ts';
 import { Scene, type SceneData } from '../engine/scene.ts';
 import { add, dist, type V3 } from '../engine/vec.ts';
 
@@ -15,9 +17,13 @@ export interface WallRec { id: string; bottom: string[]; top: string[]; faces: s
 export interface Zone { sc: Scene; walls: WallRec[] }
 interface ZoneDoc { format: typeof ZONE_FORMAT; version: 1; scene: SceneData; walls?: WallRec[] }
 
-/** Новый чертёж: только узел нуля (неподвижный крестик). Пока лазер не поставлен, система лазера совпадает с нулём. */
+/**
+ * Новый чертёж: узел нуля (неподвижный крестик) и лазер. Лазер стоит над нулём ровно, горизонт — на высоте из настроек;
+ * дальше его переставляют и поворачивают туда, где он стоял на замере (research/016-laser).
+ */
 export function newScene(): Scene {
   const s = new Scene(); const z = s.node([0, 0, 0], 'zero'); s.zero = { node: z, dir: z };
+  placeLaser(s, [0, 0, appCfg.laserHeightMm], 0);
   return s;
 }
 export const newZone = (): Zone => ({ sc: newScene(), walls: [] });
@@ -33,7 +39,10 @@ export function zoneFromText(text: string | null): Zone | null {
   try {
     const d = JSON.parse(text) as ZoneDoc;
     if (d.format !== ZONE_FORMAT || d.version !== 1) return null;
-    return { sc: Scene.fromJSON(d.scene), walls: (d.walls ?? []).map(w => ({ ...w, bottom: [...w.bottom], top: [...w.top], faces: [...w.faces] })) };
+    const sc = Scene.fromJSON(d.scene);
+    // зона, записанная до лазера: лазер стоял в нуле на полу — поднимаем на высоту по умолчанию, чертёж стоит
+    if (!d.scene.laser && sc.zero) { const p = laserPose(sc); placeLaser(sc, add(p.at, [0, 0, appCfg.laserHeightMm]), p.psi); }
+    return { sc, walls: (d.walls ?? []).map(w => ({ ...w, bottom: [...w.bottom], top: [...w.top], faces: [...w.faces] })) };
   } catch { return null; }
 }
 
