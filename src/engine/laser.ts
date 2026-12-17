@@ -60,6 +60,9 @@ export function placeLaser(sc: Scene, at: V3, psi: number): void {
   sc.zero.angle = -beta; sc.laser = { turn: mod4(k) };
 }
 
+/** На сколько горизонт выше дна корпуса (мм): прибор ставят дном — на пол, на кубик, на штатив. */
+export const horizonAboveFoot = (dev: Device = DEVICE): number => dev.gapMm + dev.bodyMm[2]!;
+
 /** Прибор в системе лазера: 8 углов корпуса (номер угла — биты: по синей, по зелёной, по высоте) и лампа каждого луча (лежит в его плоскости). */
 export interface LaserGeom { box: V3[]; lamps: [V3, V3, V3] }
 

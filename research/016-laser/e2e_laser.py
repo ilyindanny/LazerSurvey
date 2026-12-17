@@ -99,11 +99,11 @@ with sync_playwright() as p:
         # высота установки: числом не задаётся — в меню сведения; спереди тянешь корпус — выше, вдоль не сдвинулся
         S("window.__app.sel = new Set(['L:laser']); window.__app.render()")
         m = pg.inner_text('#props')
-        check('высота установки 130' in m and pg.locator('button.fld[data-key="laserh"]').count() == 0, f'{who}: у выбранного лазера высота — только сведения: {m[:60]!r}')
+        check('стоит на 0' in m and 'горизонт на 130' in m and pg.locator('button.fld[data-key="laserh"]').count() == 0, f'{who}: у выбранного лазера высота — только сведения: {m[:80]!r}')
         S("window.__app.views.show('front'); window.__app.finishAnim(); window.__app.sel = new Set(['L:laser']); window.__app.render()")
-        x, y = body(); a0 = at([0, 0, 130]); a1 = at([0, 0, 1500])
+        x, y = body(); a0 = at([0, 0, 0]); a1 = at([0, 0, 1400])
         drag(x, y, x, y + (a1[1] - a0[1]))
-        check(pose() == [300, 400, 1500], f'{who}: спереди поднял — высота 1500, по плану на месте: {pose()}')
+        check(pose() == [300, 400, 1530], f'{who}: спереди поднял — дно прилипло на 1400 (горизонт 1530), по плану на месте: {pose()}')
 
         # отпечатки: горизонт по всем стенам; кубик перед стеной — на ней тень (два куска), на нём — отпечаток
         prints = lambda: S("Object.fromEntries([...window.__app.prints()].map(([k, l]) => [k, l.map(p => p.beam)]))")
@@ -128,7 +128,7 @@ with sync_playwright() as p:
         x, y = body(); tap(x, y)
         check('L:laser' not in sel(), f'{who}: в образмерке лазер не берётся')
         n = S("window.__app.sc.nodes.size"); x, y = body(); drag(x, y, x + 80, y + 40)
-        check(pose() == [300, 400, 1500] and S("window.__app.sc.nodes.size") == n, f'{who}: в образмерке лазер не тянется')
+        check(pose() == [300, 400, 1530] and S("window.__app.sc.nodes.size") == n, f'{who}: в образмерке лазер не тянется')
         S("window.__app.go3d(); window.__app.finishAnim(); window.__app.views.frameCam(window.__app.cam); window.__app.render()")
         xw, yw = at([600, 1000, 1400]); tap(xw, yw)
         got = sel(); check(len(got) == 1 and got[0].startswith('f:'), f'{who}: в образмерке касание по стене — стена целиком: {got}')
@@ -143,7 +143,7 @@ with sync_playwright() as p:
 
         # перезапуск: зона с нарисованным открывается в образмерке; лазер там же, где был
         pg.wait_for_timeout(400); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(INSTALL)
-        check(not S("window.__app.arch") and pose() == [300, 400, 1500], f'{who}: после перезапуска — образмерка, лазер на месте: {pose()}')
+        check(not S("window.__app.arch") and pose() == [300, 400, 1530], f'{who}: после перезапуска — образмерка, лазер на месте: {pose()}')
         check(not errors, f'{who}: без ошибок на странице: {errors}')
         ctx.close()
     b.close()

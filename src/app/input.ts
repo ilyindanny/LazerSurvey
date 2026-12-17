@@ -1,8 +1,8 @@
 // Ввод: мышь, касание, колесо, клавиши, кнопки меню. Жесты — одна схема для мыши и пальца (см. down).
 import appCfg from '../config/app.json' with { type: 'json' };
 import { mergeNodes, detachNode } from '../engine/edit.ts';
-import { laserPose, placeLaser } from '../engine/laser.ts';
-import { dot, type V3 } from '../engine/vec.ts';
+import { horizonAboveFoot, laserPose, placeLaser } from '../engine/laser.ts';
+import { add, dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
@@ -131,7 +131,8 @@ export class Input {
     // лазер (архитектура, без инструмента): выбранный — за синий или зелёный луч на виде сверху повернуть; за корпус — тянуть
     const beam = app.arch && !app.tool ? app.beamAt(x, y) : null;
     if (beam !== null || (app.arch && !app.tool && app.laserAt(x, y))) {
-      const p = laserPose(app.sc), q = rayPlane(app.cam, app.B(), x, y, [0, 0, 1], p.at[2]), o = project(app.cam, app.B(), p.at);
+      // тянут за корпус — липнет дно (лазер ставят дном: на пол, на кубик); поворачивают — вокруг перекрестия
+      const p = laserPose(app.sc), q = rayPlane(app.cam, app.B(), x, y, [0, 0, 1], p.at[2]), o = project(app.cam, app.B(), add(p.at, [0, 0, -horizonAboveFoot()]));
       const dirs = [0, ...app.segs().map(s => [s.b[0] - s.a[0], s.b[1] - s.a[1]]).filter(d => Math.hypot(d[0]!, d[1]!) > 1).map(d => Math.atan2(d[1]!, d[0]!))];
       this.gesture = { kind: beam !== null ? 'turn' : 'laser', x, y, moved: false, before: zoneToText(app.z), from: p.at, psi: p.psi, a0: q ? Math.atan2(q[1] - p.at[1], q[0] - p.at[0]) : 0, dirs, ox: o.x - x, oy: o.y - y };
       return;
@@ -226,13 +227,14 @@ export class Input {
   }
 
   /**
-   * Тянешь лазер (research/016-laser): корпус идёт за указателем, как взял (перекрестие — на том же месте от пальца), и
-   * перекрестие липнет, как точка (в плоском виде — в плоскости вида на глубине лазера: сверху — по плану, спереди и
-   * сбоку — и по высоте). Чертёж стоит, едет лазер.
+   * Тянешь лазер (research/016-laser): корпус идёт за указателем, как взял, а липнет дно корпуса под перекрестием, как
+   * точка (автор, 2026-12-18: лазер ставят дном — на пол, на кубик). В плоском виде — в плоскости вида на глубине
+   * лазера: сверху — по плану, спереди и сбоку — и по высоте. Чертёж стоит, едет лазер.
    */
   dragLaser(g: NonNullable<Input['gesture']>, x: number, y: number): void {
-    const app = this.app, s = app.snapAt(x + g.ox!, y + g.oy!, [], g.from, dot(g.from!, app.B().f)); if (!s) return;
-    placeLaser(app.sc, s.q, g.psi!); app.snap = s; app.sel = new Set([LASER_KEY]); app.render();
+    const app = this.app, up = horizonAboveFoot(), foot = add(g.from!, [0, 0, -up]);
+    const s = app.snapAt(x + g.ox!, y + g.oy!, [], foot, dot(foot, app.B().f)); if (!s) return;
+    placeLaser(app.sc, add(s.q, [0, 0, up]), g.psi!); app.snap = s; app.sel = new Set([LASER_KEY]); app.render();
   }
   /**
    * Поворот за луч на виде сверху: прибор вокруг перекрестия идёт за пальцем. Прилипает к осям чертежа и к

@@ -1,4 +1,5 @@
 // Верхние кнопки и правое меню: подсказка, где курсор, вид; поля; что выбрано; «Затянуть»; калькулятор; низ меню.
+import { horizonAboveFoot } from '../engine/laser.ts';
 import { FLAT_MM, flatness } from '../engine/scene.ts';
 import { toView } from '../engine/view.ts';
 import type { App } from './app.ts';
@@ -43,8 +44,8 @@ export class Panel {
     const one = nodes.length + lines.length + faces.length === 1;
     if (this.app.sel.has(LASER_KEY)) {                              // лазер (research/016-laser): как стоит — только сведения; как двигать
       const L = this.app.laserInfo(); hdr('Лазер');
-      props.push(`<div class="m">высота установки ${mm(L.h)} (горизонт над полом чертежа) · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
-      props.push('<div class="m">Корпус тянуть — переедет; на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже</div>');
+      props.push(`<div class="m">стоит на ${mm(L.h - horizonAboveFoot())} · горизонт на ${mm(L.h)} (от пола чертежа) · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
+      props.push('<div class="m">Корпус тянуть — переедет (липнет дном); на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже</div>');
     }
     if (one && nodes.length) hdr(nodes[0] === this.app.sc.zero?.node ? 'Ноль' : 'Узел');
     else if (one && lines.length) hdr('Линия');
