@@ -1,5 +1,5 @@
 // Куда встанет точка и что под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
-import { add, dot, scale, type V3 } from '../engine/vec.ts';
+import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { newell, project, unproject, type Basis, type Cam } from './camera.ts';
 import { triangulate } from '../engine/field.ts';
 import { FLAT_MM, faceFrame, flatness, to2 } from '../engine/scene.ts';
@@ -11,9 +11,10 @@ export interface Poly { id: string; pts: V3[] }
 /**
  * Точка для рисования и перетаскивания. node — стоящий узел (соединиться с ним); proj — проекция узла с другой глубины
  * на рабочую плоскость (новая точка, с тем узлом не соединена); axis — по оси от предыдущей точки (axis: 0 вдоль,
- * 1 вглубь, 2 высота); ortho — по ортогонали от предыдущей; face — на грани; grid — по шагу сетки; free — как есть.
+ * 1 вглубь, 2 высота); track — на плоскости, координата взята у опорной точки; face — на грани; grid — по шагу сетки;
+ * free — как есть. guides — направляющие: отрезки от опорных точек к этой (решение 054).
  */
-export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'ortho' | 'face' | 'grid' | 'free'; axis?: 0 | 1 | 2; of?: string }
+export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'track' | 'face' | 'grid' | 'free'; axis?: 0 | 1 | 2; of?: string; guides?: [V3, V3][] }
 
 /** Точка на луче взгляда под курсором, где он пересекает плоскость n·p = c (null — луч вдоль плоскости). */
 export function rayPlane(cam: Cam, B: Basis, x: number, y: number, n: V3, c: number): V3 | null {
@@ -34,60 +35,92 @@ function nearNode(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, px: num
   return best;
 }
 
+/** На сколько пикселей уходит точка на экране при сдвиге на 1 мм вдоль e. */
+const onScreen = (cam: Cam, B: Basis, e: V3) => ({ x: cam.s * dot(e, B.r), y: -cam.s * dot(e, B.u) });
+
+/**
+ * Точка на плоскости-носителе (решение 054): рабочая плоскость вида, уровень в 3D, грань. raw — точка плоскости под
+ * курсором, n — единичная нормаль, axes — направления в плоскости, по которым координата не свободна. По каждому
+ * направлению координата берётся у опорной точки, если курсор на экране у её следа (ближе trackPx; след — прямая в
+ * плоскости, где эта координата та же, что у опорной), иначе — по шагу сетки от нуля. Направляющая — от опорной точки
+ * (её основания на плоскости) к найденной.
+ */
+export function onPlane(cam: Cam, B: Basis, raw: V3, n: V3, axes: V3[], refs: V3[], step: number, trackPx: number): { q: V3; guides: [V3, V3][]; tracked: boolean } {
+  let q = raw; const from: V3[] = [];
+  for (const e of axes) {
+    const c = dot(raw, e), ve = onScreen(cam, B, e), vd = onScreen(cam, B, cross(n, e)), L = Math.hypot(vd.x, vd.y);
+    const k = L > 1e-9 ? Math.abs(ve.x * vd.y - ve.y * vd.x) / L : 0;            // пикселей на мм поперёк следа
+    let best: { R: V3; d: number } | null = null;
+    if (k > 1e-9) for (const R of refs) { const d = Math.abs(dot(R, e) - c) * k; if (d <= trackPx && (!best || d < best.d - 1e-9)) best = { R, d }; }
+    const v = best ? dot(best.R, e) : step > 0 ? Math.round(c / step) * step : c;
+    q = add(q, scale(e, v - c)); if (best) from.push(best.R);
+  }
+  const guides: [V3, V3][] = [];
+  for (const R of from) {
+    const foot = add(R, scale(n, dot(q, n) - dot(R, n)));                     // опорная, опущенная на плоскость
+    guides.push([foot, q]); if (norm(sub(foot, R)) > 0.5) guides.push([R, foot]);
+  }
+  return { q, guides, tracked: from.length > 0 };
+}
+
 /**
  * Плоский вид: новая точка всегда в рабочей плоскости (глубина workD), как набросок на плоскости. Узел на этой плоскости
  * — соединиться с ним; узел с другой глубины — его проекция на плоскость (линия не уходит из плоскости, а точка
- * совпадает с узлом на экране). Иначе — ортогональ от предыдущей точки, потом шаг сетки.
+ * совпадает с узлом на экране). Иначе — по координатам опорных точек (предыдущая точка — первая из них), потом по шагу.
  */
-export function snapPoint(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, workD: number, opts: { prev?: V3; step: number; nodePx: number; orthoPx: number; grid: boolean }): Snap | null {
-  const onPlane = nodes.filter(p => Math.abs(dot(p.q, B.f) - workD) <= 1);
-  const own = nearNode(cam, B, onPlane, x, y, opts.nodePx, workD);
+export function snapPoint(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, workD: number, opts: { refs: V3[]; step: number; nodePx: number; trackPx: number; grid: boolean }): Snap | null {
+  const onPlaneNodes = nodes.filter(p => Math.abs(dot(p.q, B.f) - workD) <= 1);
+  const own = nearNode(cam, B, onPlaneNodes, x, y, opts.nodePx, workD);
   if (own) return { q: own.p.q, node: own.p.id, kind: 'node' };
   const other = nearNode(cam, B, nodes, x, y, opts.nodePx, workD);
   if (other) return { q: add(other.p.q, scale(B.f, workD - dot(other.p.q, B.f))), kind: 'proj', of: other.p.id };
   if (!opts.grid) return null;
-  const raw = unproject(cam, B, x, y, workD);
-  let a = dot(raw, B.r), b = dot(raw, B.u); let kind: Snap['kind'] = 'free';
-  if (opts.step > 0) { a = Math.round(a / opts.step) * opts.step; b = Math.round(b / opts.step) * opts.step; kind = 'grid'; }
-  if (opts.prev) {
-    const pa = dot(opts.prev, B.r), pb = dot(opts.prev, B.u);
-    if (Math.abs(dot(raw, B.r) - pa) * cam.s <= opts.orthoPx) { a = pa; kind = 'ortho'; }
-    if (Math.abs(dot(raw, B.u) - pb) * cam.s <= opts.orthoPx) { b = pb; kind = 'ortho'; }
-  }
-  return { q: [0, 1, 2].map(k => B.r[k]! * a + B.u[k]! * b + B.f[k]! * workD) as V3, kind };
+  const r = onPlane(cam, B, unproject(cam, B, x, y, workD), B.f, [B.r, B.u], opts.refs, opts.step, opts.trackPx);
+  return { q: r.q, kind: r.tracked ? 'track' : opts.step > 0 ? 'grid' : 'free', guides: r.guides };
 }
 
 const AX: V3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+/** Оси мира, лежащие в плоскости с нормалью n: по ним на плоскости работают опорные точки и сетка. */
+const axesIn = (n: V3): V3[] => AX.filter(e => Math.abs(dot(e, n)) < 1e-3);
 /** Глубина «у самого зрителя»: при совпадении на экране выигрывает ближний к тебе. */
 export const NEAR = -1e9;
 
 /**
- * 3D: стоящий узел; от предыдущей точки — по оси (вдоль, вглубь, высота), если курсор у её следа на экране, длина — по
- * шагу сетки; иначе — на грани под курсором; иначе — на уровне предыдущей точки (горизонталь через неё, по шагу сетки;
- * если смотришь почти горизонтально — вертикаль лицом к тебе).
+ * 3D: стоящий узел; от предыдущей точки — по оси (вдоль, вглубь, высота), если курсор у её следа на экране: длина — до
+ * уровня опорной точки, если курсор у него, иначе по шагу; иначе — на грани под курсором; иначе — на уровне предыдущей
+ * точки (если смотришь почти горизонтально — на вертикали лицом к тебе). На грани и на уровне — по координатам опорных
+ * точек и шагу сетки (onPlane), по тем осям мира, что лежат в этой плоскости; на косой грани — как есть.
  */
-export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number, y: number, opts: { from?: V3; step: number; nodePx: number; axisPx: number }): Snap | null {
+export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number, y: number, opts: { from?: V3; refs: V3[]; step: number; nodePx: number; axisPx: number; trackPx: number }): Snap | null {
   const n = nearNode(cam, B, nodes, x, y, opts.nodePx, NEAR);  // совпали на экране — ближний к тебе
   if (n) return { q: n.p.q, node: n.p.id, kind: 'node' };
   const from = opts.from, step = opts.step;
   if (from) {
-    const P0 = project(cam, B, from); let best: { k: 0 | 1 | 2; d: number; t: number } | null = null;
+    const P0 = project(cam, B, from); let best: { k: 0 | 1 | 2; d: number; t: number; L: number } | null = null;
     AX.forEach((e, k) => {
-      const sx = cam.s * dot(e, B.r), sy = -cam.s * dot(e, B.u), L2 = sx * sx + sy * sy; if (L2 < (0.05 * cam.s) ** 2) return;   // ось смотрит на тебя
-      const t = ((x - P0.x) * sx + (y - P0.y) * sy) / L2, d = Math.abs((x - P0.x) * sy - (y - P0.y) * sx) / Math.sqrt(L2);
-      if (d <= opts.axisPx && (!best || d < best.d)) best = { k: k as 0 | 1 | 2, d, t };
+      const v = onScreen(cam, B, e), L = Math.hypot(v.x, v.y); if (L < 0.05 * cam.s) return;   // ось смотрит на тебя
+      const t = ((x - P0.x) * v.x + (y - P0.y) * v.y) / (L * L), d = Math.abs((x - P0.x) * v.y - (y - P0.y) * v.x) / L;
+      if (d <= opts.axisPx && (!best || d < best.d)) best = { k: k as 0 | 1 | 2, d, t, L };
     });
-    if (best) { const b = best as { k: 0 | 1 | 2; t: number }; const t = step > 0 ? Math.round(b.t / step) * step : b.t; return { q: add(from, scale(AX[b.k]!, t)), kind: 'axis', axis: b.k }; }
+    if (best) {
+      const b = best as { k: 0 | 1 | 2; t: number; L: number }; let ref: V3 | null = null, dr = Infinity;
+      for (const R of opts.refs) {                                    // длина до уровня опорной точки по этой оси
+        const tR = R[b.k] - from[b.k], d = Math.abs(b.t - tR) * b.L; if (Math.abs(tR) > 0.5 && d <= opts.trackPx && d < dr) { ref = R; dr = d; }
+      }
+      const t = ref ? ref[b.k] - from[b.k] : step > 0 ? Math.round(b.t / step) * step : b.t, q = add(from, scale(AX[b.k]!, t));
+      return { q, kind: 'axis', axis: b.k, guides: ref ? [[ref, q]] : [] };
+    }
   }
+  const at = (raw: V3 | null, nn: V3, kind: 'face' | 'plane'): Snap | null => {
+    if (!raw) return null;
+    const r = onPlane(cam, B, raw, nn, axesIn(nn), opts.refs, step, opts.trackPx);
+    return { q: r.q, kind: kind === 'face' ? 'face' : r.tracked ? 'track' : step > 0 ? 'grid' : 'free', guides: r.guides };
+  };
   const f = pickFace(cam, B, faces, x, y);
-  if (f) { const pts = faces.find(p => p.id === f)!.pts; const nn = newell(pts); const q = rayPlane(cam, B, x, y, nn, dot(nn, pts[0]!)); if (q) return { q, kind: 'face' }; }
+  if (f) { const pts = faces.find(p => p.id === f)!.pts; const nn = unit(newell(pts)); const s = at(rayPlane(cam, B, x, y, nn, dot(nn, pts[0]!)), nn, 'face'); if (s) return s; }
   const o = from ?? [0, 0, 0];
-  if (Math.abs(B.f[2]) > 0.1) {                               // горизонталь на уровне предыдущей точки
-    const q = rayPlane(cam, B, x, y, [0, 0, 1], o[2]); if (!q) return null;
-    return { q: step > 0 ? [Math.round(q[0] / step) * step, Math.round(q[1] / step) * step, o[2]] : q, kind: step > 0 ? 'grid' : 'free' };
-  }
-  const h: V3 = [B.f[0], B.f[1], 0]; const q = rayPlane(cam, B, x, y, h, dot(h, o)); if (!q) return null;
-  return { q: [q[0], q[1], step > 0 ? Math.round(q[2] / step) * step : q[2]], kind: 'free' };
+  if (Math.abs(B.f[2]) > 0.1) return at(rayPlane(cam, B, x, y, [0, 0, 1], o[2]), [0, 0, 1], 'plane');   // уровень предыдущей точки
+  const h = unit([B.f[0], B.f[1], 0]); return at(rayPlane(cam, B, x, y, h, dot(h, o)), h, 'plane');       // вертикаль лицом к тебе
 }
 
 /** Что выбрано и его части: узлы выбранного (у линии — концы, у грани — углы) и линии (у грани — её рёбра). */

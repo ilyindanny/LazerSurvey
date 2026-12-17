@@ -56,6 +56,8 @@ export class App {
   chain: { node: string | null; q: V3; first: string | null; count: number; lines: string[]; wall?: string } | null = null;
   sel = new Set<string>();
   snap: Snap | null = null;
+  /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
+  refs: string[] = [];
   notice = '';
   colors: Colors;
   w = 0; h = 0;
@@ -148,7 +150,7 @@ export class App {
   hitPx(mousePx: number): number { return this.touch ? Math.max(mousePx, appCfg.touchHitPt / this.screenK()) : mousePx; }
   snapPx(mousePx: number): number { return this.touch ? (mousePx * appCfg.touchSnapPt) / appCfg.snapNodePx / this.screenK() : mousePx; }
   /** Шаг сетки сейчас: самый мелкий видимый (snap.ts, gridStep) — к нему липнет точка, его рисует сетка. */
-  step(): number { return gridStep(this.cam.s, this.snapPx(sceneCfg.gridStepMinPx), [sceneCfg.snapStepMm, sceneCfg.gridMinorMm, sceneCfg.gridMajorMm]); }
+  step(): number { return gridStep(this.cam.s, this.snapPx(sceneCfg.gridStepMinPx), sceneCfg.gridStepsMm); }
   /**
    * Ручка под курсором (решение 053): ближайший узел выбранного в радиусе прилипания, из совпавших — ближний к тебе.
    * С инструментом ручки есть только у того, что рисуешь (у начатой цепочки); до первого касания — нет.
@@ -199,15 +201,34 @@ export class App {
   snapAt(x: number, y: number, exclude?: string, from?: V3, depth?: number): Snap | null {
     const B = this.B(); const prev = from ?? (this.chain ? this.chainFrom() : undefined);
     const nodes = this.pts().filter(p => p.id !== exclude), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
-    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { prev, step, nodePx, orthoPx: this.snapPx(appCfg.snapOrthoPx), grid: true });
-    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { from: prev, step, nodePx, axisPx: this.snapPx(appCfg.snapAxisPx) });
+    this.acquire(nodes, x, y);
+    const refs = this.refPts(prev, exclude), trackPx = this.snapPx(appCfg.snapTrackPx);
+    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { refs, step, nodePx, trackPx, grid: true });
+    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { from: prev, refs, step, nodePx, axisPx: this.snapPx(appCfg.snapAxisPx), trackPx });
+  }
+  /**
+   * Опорные точки (решение 054, как в AutoCAD, SketchUp, Fusion): провёл курсор или палец мимо точки (ближе refPx) — она
+   * стала опорной, помнятся последние refsMax. Живут, пока нажат инструмент или идёт одно перетаскивание.
+   */
+  acquire(nodes: Pt[], x: number, y: number): void {
+    const B = this.B(), r = this.snapPx(appCfg.refPx); let best: { id: string; d: number } | null = null;
+    for (const p of nodes) { const s = project(this.cam, B, p.q), d = Math.hypot(s.x - x, s.y - y); if (d <= r && (!best || d < best.d)) best = { id: p.id, d }; }
+    if (best && this.refs[0] !== best.id) this.refs = [best.id, ...this.refs.filter(id => id !== best!.id)].slice(0, appCfg.refsMax);
+  }
+  /** Опорные точки сейчас: предыдущая (от неё — ортогональ), точки начатой цепочки, взятые курсором; без той, что тянут. */
+  refPts(prev?: V3, exclude?: string): V3[] {
+    const f = this.frame(), ids = new Set<string>(this.refs);
+    for (const lid of this.chain?.lines ?? []) { const l = this.sc.lines.get(lid); if (l) { ids.add(l.a); ids.add(l.b); } }
+    if (this.chain?.node) ids.add(this.chain.node);
+    const out = [...ids].filter(id => id !== exclude && this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id)));
+    return prev ? [prev, ...out] : out;
   }
 
   /** Нажатый инструмент. */
   current(): Tool | null { return toolById(this.tool); }
   /** Нажать или отжать инструмент: цепочка и поле длины сбрасываются. */
   setTool(id: string | null): void {
-    this.tool = this.tool === id ? null : id; this.chain = null; this.snap = null; this.aim = null; this.notice = ''; this.edit.close();
+    this.tool = this.tool === id ? null : id; this.chain = null; this.snap = null; this.aim = null; this.refs = []; this.notice = ''; this.edit.close();
     this.current()?.activate?.(this); this.render();
   }
 
@@ -337,6 +358,7 @@ export class App {
     const workD = this.workDepth(B);
     const g = this.input.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev,
+      refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
       start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: this.tool && !this.chain ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();
   }

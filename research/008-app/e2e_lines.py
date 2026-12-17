@@ -85,8 +85,8 @@ with sync_playwright() as p:
     # --- 3D: тянешь ручку по оси высоты ---
     S("window.__app.sel = new Set(['" + top_line + "']); window.__app.go3d(); Object.assign(window.__app.cam, { yaw: 0.5, pitch: 0.4 }); window.__app.render()")
     center([600, 0, 2000])
-    drag([1200, 0, 2400], [1200, 0, 2630])
-    check(node_at([1200, 0, 2600]) is not None, 'в 3D ручка едет по оси высоты, по шагу 100')
+    st = S("window.__app.step()"); drag([1200, 0, 2400], [1200, 0, 2630])
+    check(node_at([1200, 0, 2400 + round(230 / st) * st]) is not None, f'в 3D ручка едет по оси высоты, по шагу сетки ({st})')
     pg.screenshot(path=f'{OUT}/l_3d.png')
     pg.keyboard.press('Meta+z')
 

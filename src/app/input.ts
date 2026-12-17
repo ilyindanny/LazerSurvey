@@ -202,7 +202,7 @@ export class Input {
     }
     app.tidy();
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
-    app.snap = null; app.render();
+    app.snap = null; app.refs = []; app.render();
   }
 
   /**
@@ -210,7 +210,7 @@ export class Input {
    * этой точке, остаётся на месте (точка расщепляется). Сама точка: она и выбрана, всё, что к ней сходится, тянется за ней.
    */
   startDrag(g: NonNullable<Input['gesture']>): void {
-    const id = g.id!;
+    const id = g.id!; this.app.refs = [];                               // опорные — свои у каждого перетаскивания
     g.pairs = isPlan(this.app.look) ? this.app.wallPairs(id) : [];       // угол ровной стены на плане — вертикальное ребро (052)
     if (!g.grip) { this.app.sel = new Set([`n:${id}`]); return; }
     const parts = this.app.parts();

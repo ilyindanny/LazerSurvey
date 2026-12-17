@@ -20,6 +20,8 @@ export interface DrawState {
   /** Начатая линия: откуда тянется резинка. */
   from: V3 | null;
   prev: V3 | null;
+  /** Опорные точки, взятые курсором: помечены плюсом, от них направляющие (решение 054). */
+  refs: V3[];
   /** Начало цепочки: видно сразу после первого касания (на касании резинки нет). */
   start: V3 | null;
   /** Плоский вид — разрез по рабочей плоскости (глубина): что между тобой и ней — без заливки и бледнее. 3D — нет. */
@@ -28,7 +30,7 @@ export interface DrawState {
   grips: Set<string>;
   /** Во сколько раз крупнее рисовать ручки и начало цепочки (пальцем на уменьшенной раскладке телефона — крупнее). */
   mark: number;
-  /** Шаг сетки, к которому липнет точка: точки сетки видны, только когда он 100; линии 500 — когда не крупнее 500. */
+  /** Шаг сетки, к которому липнет точка: он — точками (если мельче 500); линиями — 1000, 500 и, при шаге мельче 100, 100. */
   step: number;
   /** Рамка выбора, пока её тянут: слева направо — сплошная (целиком внутри), справа налево — пунктир (задела). */
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
@@ -108,9 +110,11 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // прилипание и резинка
   if (st.snap) {
     const s = P(st.snap.q);
-    if (st.snap.kind === 'ortho' && st.prev) {
-      const p = P(st.prev); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
-      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(s.x, s.y); ctx.stroke(); ctx.setLineDash([]);
+    for (const [a, b] of st.snap.guides ?? []) {                     // направляющие от опорных точек: вдоль оси — в её цвете
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0]!, d[1]!, d[2]!); if (L < 1e-6) continue;
+      const k = d.findIndex(v => Math.abs(v) > L * (1 - 1e-6)), pa = P(a), pb = P(b);
+      ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.setLineDash([]);
     }
     if (st.snap.kind === 'axis' && st.prev) {                       // по оси — след оси в её цвете через всё поле
       const p = P(st.prev), dx = s.x - p.x, dy = s.y - p.y, L = Math.hypot(dx, dy) || 1, k = (st.w + st.h) / L;
@@ -125,6 +129,8 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5; if (st.snap.kind === 'proj') ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
   }
+  ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.5;                // опорные точки — плюсом, как в AutoCAD
+  for (const r of st.refs) { const p = P(r), m = 4 * st.mark; ctx.beginPath(); ctx.moveTo(p.x - m, p.y); ctx.lineTo(p.x + m, p.y); ctx.moveTo(p.x, p.y - m); ctx.lineTo(p.x, p.y + m); ctx.stroke(); }
   if (st.start) {                                                    // начало цепочки — поверх нуля, чтобы видно было и на нём
     const p = P(st.start); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * st.mark, 0, Math.PI * 2); ctx.stroke();
   }
@@ -147,10 +153,12 @@ function grid(ctx: CanvasRenderingContext2D, st: DrawState): void {
     for (let b = Math.ceil(b0 / step) * step; b <= b1; b += step) { const y = cam.cy - b * cam.s; ctx.moveTo(0, y); ctx.lineTo(st.w, y); }
     ctx.stroke();
   };
+  // к чему липнет, то и видно: шаг — точками (если мельче 500), линиями — 1000, 500 и, при шаге мельче 100, сотни
+  if (st.step < 100) lines(100, c.gridMinor!);
   if (st.step <= sceneCfg.gridMinorMm) lines(sceneCfg.gridMinorMm, c.gridMinor!);
   lines(sceneCfg.gridMajorMm, c.gridMajor!);
-  const step = sceneCfg.snapStepMm;
-  if (st.step === step) {                                          // точки — те места, куда липнет точка
+  const step = st.step;
+  if (step < sceneCfg.gridMinorMm) {                               // точки — те места, куда липнет точка
     ctx.fillStyle = c.gridDot!;
     for (let a = Math.ceil(a0 / step) * step; a <= a1; a += step) for (let b = Math.ceil(b0 / step) * step; b <= b1; b += step) {
       ctx.fillRect(cam.cx + a * cam.s - 0.75, cam.cy - b * cam.s - 0.75, 1.5, 1.5);

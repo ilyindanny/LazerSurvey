@@ -42,17 +42,17 @@ test('свести точки: бросил конец на узел — сое�
 test('3D: над точкой — ось высоты по шагу; вдоль — ось вдоль; на грани — точка на её плоскости; иначе — уровень точки', () => {
   const cam: Cam = { yaw: -0.5, pitch: 0.4, s: 0.2, cx: 500, cy: 400 }; const B = basis(cam);
   const from: V3 = [1000, -500, 0]; const sc = (q: V3) => project(cam, B, q);
-  const up = sc([1000, -500, 1234]); const s1 = snap3d(cam, B, [], [], up.x, up.y, { from, step: 100, nodePx: 12, axisPx: 10 })!;
+  const up = sc([1000, -500, 1234]); const s1 = snap3d(cam, B, [], [], up.x, up.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s1.kind, 'axis'); assert.equal(s1.axis, 2); nearV(s1.q, [1000, -500, 1200], 1e-6, 'ось высоты, по шагу 100');
-  const along = sc([1777, -500, 0]); const s2 = snap3d(cam, B, [], [], along.x, along.y, { from, step: 100, nodePx: 12, axisPx: 10 })!;
+  const along = sc([1777, -500, 0]); const s2 = snap3d(cam, B, [], [], along.x, along.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s2.axis, 0); nearV(s2.q, [1800, -500, 0], 1e-6, 'ось вдоль');
   const wall = { id: 'w', pts: [[0, -2000, 0], [3000, -2000, 0], [3000, -2000, 2500], [0, -2000, 2500]] as V3[] };
-  const onw = sc([2300, -2000, 1700]); const s3 = snap3d(cam, B, [], [wall], onw.x, onw.y, { from, step: 100, nodePx: 12, axisPx: 10 })!;
+  const onw = sc([2300, -2000, 1700]); const s3 = snap3d(cam, B, [], [wall], onw.x, onw.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s3.kind, 'face'); nearV(s3.q, [2300, -2000, 1700], 1e-6, 'на плоскости стены');
-  const fl = sc([2345, 678, 0]); const s4 = snap3d(cam, B, [], [], fl.x, fl.y, { from, step: 100, nodePx: 12, axisPx: 10 })!;
+  const fl = sc([2345, 678, 0]); const s4 = snap3d(cam, B, [], [], fl.x, fl.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s4.kind, 'grid'); nearV(s4.q, [2300, 700, 0], 1e-6, 'на уровне точки, по шагу');
   const nodes = [{ id: 'n', q: [2000, 0, 900] as V3 }]; const pn = sc([2000, 0, 900]);
-  assert.equal(snap3d(cam, B, nodes, [wall], pn.x, pn.y, { from, step: 100, nodePx: 12, axisPx: 10 })!.node, 'n', 'стоящий узел — первым');
+  assert.equal(snap3d(cam, B, nodes, [wall], pn.x, pn.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!.node, 'n', 'стоящий узел — первым');
 });
 
 test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят; ноль остаётся нулём', () => {

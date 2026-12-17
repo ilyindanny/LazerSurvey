@@ -98,13 +98,13 @@ test('прилипание: к узлу, к ортогонали от преды
   const nodes = [{ id: 'a', q: [1000, -500, 0] as V3 }, { id: 'b', q: [1000, -500, 2000] as V3 }];
   const at = (q: V3) => project(c, B, q);
   // узлы друг над другом: берётся тот, что ближе к рабочей плоскости (у пола — нижний)
-  const s0 = at(nodes[0]!.q); assert.equal(snapPoint(c, B, nodes, s0.x + 3, s0.y, 0, { step: 100, nodePx: 12, orthoPx: 8, grid: true })!.node, 'a');
-  assert.equal(snapPoint(c, B, nodes, s0.x + 3, s0.y, -2000, { step: 100, nodePx: 12, orthoPx: 8, grid: true })!.node, 'b');
-  const g = snapPoint(c, B, nodes, at([1234, -2567, 0]).x, at([1234, -2567, 0]).y, 0, { step: 100, nodePx: 12, orthoPx: 8, grid: true })!;
+  const s0 = at(nodes[0]!.q); assert.equal(snapPoint(c, B, nodes, s0.x + 3, s0.y, 0, { refs: [], step: 100, nodePx: 12, trackPx: 8, grid: true })!.node, 'a');
+  assert.equal(snapPoint(c, B, nodes, s0.x + 3, s0.y, -2000, { refs: [], step: 100, nodePx: 12, trackPx: 8, grid: true })!.node, 'b');
+  const g = snapPoint(c, B, nodes, at([1234, -2567, 0]).x, at([1234, -2567, 0]).y, 0, { refs: [], step: 100, nodePx: 12, trackPx: 8, grid: true })!;
   nearV(g.q, [1200, -2600, 0], 1e-9, 'сетка'); assert.equal(g.kind, 'grid');
-  const o = snapPoint(c, B, [], at([1730, -2567, 0]).x, at([1730, -2567, 0]).y, 0, { prev: [1712, 0, 0], step: 100, nodePx: 12, orthoPx: 8, grid: true })!;
-  near(o.q[0], 1712, 1e-9, 'по ортогонали от предыдущего'); assert.equal(o.kind, 'ortho');
-  assert.equal(snapPoint(cam(STD), basis(STD), nodes, 10, 10, 0, { step: 100, nodePx: 12, orthoPx: 8, grid: false }), null);
+  const o = snapPoint(c, B, [], at([1730, -2567, 0]).x, at([1730, -2567, 0]).y, 0, { refs: [[1712, 0, 0]], step: 100, nodePx: 12, trackPx: 8, grid: true })!;
+  near(o.q[0], 1712, 1e-9, 'по ортогонали от предыдущего'); assert.equal(o.kind, 'track');
+  assert.equal(snapPoint(cam(STD), basis(STD), nodes, 10, 10, 0, { refs: [], step: 100, nodePx: 12, trackPx: 8, grid: false }), null);
 });
 
 test('выбор под курсором: узел важнее линии, линия — по расстоянию до отрезка', () => {
@@ -234,9 +234,9 @@ test('выбор: части выбранного — первыми; прили
   assert.deepEqual(pickList(c, B, nodes, segs, [], mid.x, mid.y, { nodePx: 10, linePx: 6 }).map(h => h.id), ['near', 'far'], 'ближняя к зрителю — первой, касание ещё раз — дальняя');
   assert.deepEqual(pickList(c, B, nodes, segs, [], mid.x, mid.y, { nodePx: 10, linePx: 6, cut: 500 }).map(h => h.id), ['far', 'near'], 'работаешь на дальней плоскости — она первой');
   // прилипание в плоском виде: узел на рабочей плоскости — соединиться; узел с другой глубины — только его проекция
-  const on = snapPoint(c, B, nodes, end.x, end.y, -500, { step: 100, nodePx: 12, orthoPx: 8, grid: true });
+  const on = snapPoint(c, B, nodes, end.x, end.y, -500, { refs: [], step: 100, nodePx: 12, trackPx: 8, grid: true });
   assert.equal(on!.node, 'a1', 'на плоскости (глубина −500 — это y = 500) — тот узел, что на ней');
-  const off = snapPoint(c, B, nodes, end.x, end.y, -200, { step: 100, nodePx: 12, orthoPx: 8, grid: true });
+  const off = snapPoint(c, B, nodes, end.x, end.y, -200, { refs: [], step: 100, nodePx: 12, trackPx: 8, grid: true });
   assert.equal(off!.node, undefined, 'на другой глубине узла нет — не соединяемся'); assert.equal(off!.kind, 'proj');
   nearV(off!.q, [0, 200, 0], 1e-9, 'точка — проекция угла на рабочую плоскость: линия не уходит из плоскости');
 });

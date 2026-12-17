@@ -47,7 +47,9 @@ with sync_playwright() as p:
     pg.click('button[data-tool="line"]'); x, y = at([5000, -5000, 0]); pg.mouse.click(x + 5, y - 4)
     ch = S("window.__app.chain"); check(ch and [round(v) for v in ch['q']] == [5000, -5000, 0], f'палец (курсор) чуть мимо перекрестья — встала на нём: {ch and ch["q"]}')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
-    S("(() => { const a = window.__app; a.cam.s = 0.2; a.render(); })()"); check(S("window.__app.step()") == 100, 'вблизи шаг 100')
+    S("(() => { const a = window.__app; a.cam.s = 0.1; a.render(); })()"); check(S("window.__app.step()") == 100, 'ближе шаг 100')
+    S("(() => { const a = window.__app; a.cam.s = 0.2; a.render(); })()"); check(S("window.__app.step()") == 50, 'ещё ближе шаг 50 (054)')
+    S("(() => { const a = window.__app; a.cam.s = 1; a.render(); })()"); check(S("window.__app.step()") == 10, 'деталь — шаг 10 (054)')
 
     # 4. 3D: повёл — поворот; с Shift повёл — рамка, добавляет к выбору; Shift и касание — добавить одно
     S("(() => { const a = window.__app; a.sel.clear(); a.go3d(); a.finishAnim(); Object.assign(a.cam, { yaw: 0.5, pitch: 0.4, s: 0.08 }); a.cam.cx = 500; a.cam.cy = 620; a.render(); })()")
