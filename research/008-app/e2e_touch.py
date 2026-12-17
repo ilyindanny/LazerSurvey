@@ -20,7 +20,7 @@ with sync_playwright() as p:
     check(pg.evaluate("window.__app.sc.lines.size") == n0 + 2, 'касания ставят две линии')
     pg.tap('button[data-act="finish"]')
     k = pg.evaluate("Math.min(1, Math.min(screen.width, screen.height) / document.documentElement.clientWidth)")
-    x, y = pg.evaluate("window.__scr([500, 0, 0])"); pg.touchscreen.tap(x, y + 8 / k)        # палец на 8 пунктов мимо линии
+    x, y = pg.evaluate("window.__scr([500, 0, 0])"); pg.touchscreen.tap(x, y - 8 / k)        # палец на 8 пунктов мимо линии (выше: под линией у нуля — корпус лазера)
     check(pg.evaluate("[...window.__app.sel][0] || ''").startswith('l:'), f'пальцем линия берётся и чуть мимо (раскладка уменьшена в {1 / k:.1f} раза)')
     pg.tap('button[data-tool="line"]'); x, y = pg.evaluate("window.__scr([-1500, -500, 0])"); pg.touchscreen.tap(x, y)
     check(pg.evaluate("!!window.__app.chain && !window.__app.chain.node"), 'первое касание линии — начало цепочки (на экране кольцо)')

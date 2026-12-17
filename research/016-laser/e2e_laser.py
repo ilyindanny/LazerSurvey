@@ -1,7 +1,9 @@
 """Лазер и режимы (research/016-laser). Сервер разработки на 5173, затем python3 e2e_laser.py [папка].
-Лазер стоит в чертеже с самого начала; тянешь корпус — едет, за синий или зелёный луч на виде сверху — поворачивается,
-спереди — по высоте; чертёж при этом стоит. Отпечатки лучей — на гранях, за кубиком тень. «Архитектура» отжата —
-образмерка: инструментов архитектуры нет, стены и лазер не берутся. Пальцем — так же."""
+Лазер стоит в чертеже с самого начала (корпус — в IV четверти, высота установки 130 или с прошлого раза); тянешь
+корпус — едет, за синий или зелёный луч на виде сверху — поворачивается, спереди — по высоте, или полем «Высота
+установки»; чертёж при этом стоит. Отпечатки лучей — на гранях, за кубиком тень. Пунктир лучей «насквозь» рисуется
+только в пределах экрана (иначе всё висло). «Архитектура» отжата — образмерка: инструментов архитектуры нет, стену
+можно выбрать целиком для «Орто», но не править; лазер не берётся. Пальцем — так же."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -44,9 +46,19 @@ with sync_playwright() as p:
             return S("(() => { const a = window.__app, s = a.laserShape(), ps = s.box.map(v => a.screenOf(v)); return [ps.reduce((t, p) => t + p[0], 0) / 8, ps.reduce((t, p) => t + p[1], 0) / 8]; })()")
         who = 'пальцем' if touch else 'мышью'
 
-        # новый чертёж: архитектура, лазер уже стоит над нулём ровно, горизонт 1100
+        # новый чертёж: архитектура, лазер уже стоит над нулём ровно, высота установки 130 (стоит на полу)
         check(S("window.__app.arch") and pg.locator('button[data-tool="wall"]').count() == 1, f'{who}: пустая зона — в «Архитектуре», её инструменты на месте')
-        check(pose() == [0, 0, 1100] and info()['deg'] == 0, f'{who}: лазер стоит над нулём, ровно, горизонт 1100: {pose()} {info()}')
+        check(pose() == [0, 0, 130] and info()['deg'] == 0, f'{who}: лазер стоит над нулём, ровно, высота 130: {pose()} {info()}')
+        bx, by = body(); cx0, cy0 = at([0, 0, 130])
+        check(bx > cx0 and by > cy0, f'{who}: на виде сверху корпус под синим лучом, справа от зелёного (IV четверть)')
+        # пунктир лучей насквозь — только в пределах экрана: сколько пикселей пунктира рисуется за кадр
+        S("""(() => { const P = CanvasRenderingContext2D.prototype; if (P.__wrapped) return; P.__wrapped = true; window.__dash = 0;
+          const mt = P.moveTo, lt = P.lineTo; P.moveTo = function (x, y) { this.__p = [x, y]; return mt.call(this, x, y); };
+          P.lineTo = function (x, y) { if (this.getLineDash().length && this.__p) window.__dash += Math.hypot(x - this.__p[0], y - this.__p[1]); this.__p = [x, y]; return lt.call(this, x, y); }; })()""")
+        S("window.__app.sel = new Set(['L:laser']); window.__dash = 0; window.__app.render()")
+        dash = S("window.__dash"); diag = S("Math.hypot(window.__app.w, window.__app.h)")
+        check(0 < dash <= 4 * diag, f'{who}: пунктир лучей за кадр — в пределах экрана: {dash:.0f} px (диагональ {diag:.0f})')
+        S("window.__app.sel.clear(); window.__app.render()")
         pg.click('button[data-tool="wall"]')
         for q in ROOM: x, y = at(q); tap(x, y)
         pg.click('button[data-act="finish"]'); S("window.__app.sel.clear(); window.__app.render()")
@@ -57,11 +69,11 @@ with sync_playwright() as p:
         x, y = body(); tap(x, y)
         check(sel() == ['L:laser'] and 'Лазер' in pg.inner_text('#props'), f'{who}: касание по корпусу — выбран лазер: {sel()}')
         # тянуть корпус: лазер едет в (300, 400) — по сетке; чертёж в виде стоит; один шаг отмены
-        x, y = body(); x1, y1 = at([300, 400, 1100]); dx, dy = x1 - at([0, 0, 1100])[0], y1 - at([0, 0, 1100])[1]
+        x, y = body(); x1, y1 = at([300, 400, 130]); dx, dy = x1 - at([0, 0, 130])[0], y1 - at([0, 0, 130])[1]
         drag(x, y, x + dx, y + dy)
         check(pose()[:2] == [300, 400], f'{who}: корпус потянул — лазер переехал: {pose()}')
         check(views() == v0, f'{who}: чертёж в виде не сдвинулся')
-        pg.keyboard.press('Meta+z'); check(pose() == [0, 0, 1100], f'{who}: отмена — лазер на месте'); pg.keyboard.press('Meta+Shift+z')
+        pg.keyboard.press('Meta+z'); check(pose() == [0, 0, 130], f'{who}: отмена — лазер на месте'); pg.keyboard.press('Meta+Shift+z')
         check(pose()[:2] == [300, 400], f'{who}: вернуть — снова переехал')
 
         # поворот за синий луч (выбран лазер, вид сверху): берёмся далеко справа на следе синего, ведём на 30°
@@ -80,11 +92,16 @@ with sync_playwright() as p:
         check(S("window.__app.sc.laser.turn") in (1, 3), f'{who}: повёрнут на четверть — синим стал другой луч прибора (цвет по роли)')
         pg.keyboard.press('Meta+z'); pg.keyboard.press('Meta+z'); check(abs(info()['deg']) < 1e-9, f'{who}: две отмены — снова ровно')
 
-        # высота: спереди тянешь корпус вверх — горизонт выше, вдоль не сдвинулся
+        # высота установки: полем у выбранного лазера; спереди тянешь корпус — выше, вдоль не сдвинулся; запоминается
+        S("window.__app.sel = new Set(['L:laser']); window.__app.render()")
+        check(pg.inner_text('button.fld[data-key="laserh"] .pv') == '130', f'{who}: у выбранного лазера поле «Высота установки» — 130')
+        pg.click('button.fld[data-key="laserh"]'); pg.keyboard.type('1100'); pg.keyboard.press('Enter')
+        check(pose() == [300, 400, 1100], f'{who}: набрал 1100 — лазер поднялся: {pose()}')
         S("window.__app.views.show('front'); window.__app.finishAnim(); window.__app.sel = new Set(['L:laser']); window.__app.render()")
         x, y = body(); a0 = at([0, 0, 1100]); a1 = at([0, 0, 1500])
         drag(x, y, x, y + (a1[1] - a0[1]))
-        check(pose() == [300, 400, 1500], f'{who}: спереди поднял — горизонт 1500, по плану на месте: {pose()}')
+        check(pose() == [300, 400, 1500], f'{who}: спереди поднял — высота 1500, по плану на месте: {pose()}')
+        check(S("localStorage.getItem('laser-survey-app.laserHeight')") == '1500', f'{who}: высота запомнилась для новых чертежей')
 
         # отпечатки: горизонт по всем стенам; кубик перед стеной — на ней тень (два куска), на нём — отпечаток
         prints = lambda: S("Object.fromEntries([...window.__app.prints()].map(([k, l]) => [k, l.map(p => p.beam)]))")
@@ -102,13 +119,23 @@ with sync_playwright() as p:
         S("window.__app.sel = new Set(['L:laser']); window.__app.render()"); pg.keyboard.press('Delete')
         check(S("window.__app.notice").startswith('Лазер не удаляется') and sel() == ['L:laser'], f'{who}: Delete — лазер остаётся: {S("window.__app.notice")}')
 
-        # образмерка: инструментов архитектуры нет, стены и лазер не берутся
+        # образмерка: инструментов архитектуры нет; стена берётся целиком (для «Орто»), но не правится; лазер не берётся
+        S("window.__app.views.show('top'); window.__app.finishAnim()")
         pg.click('button[data-act="arch"]')
         check(not S("window.__app.arch") and pg.locator('button[data-tool="wall"]').count() == 0 and sel() == [], f'{who}: «Архитектура» отжата — образмерка: стен и линий в инструментах нет, выбор снят')
-        x, y = body(); tap(x, y); xw, yw = at([0, 1000, 0]); tap(xw, yw)
-        check(sel() == [], f'{who}: в образмерке касание не берёт ни лазер, ни стену')
+        x, y = body(); tap(x, y)
+        check('L:laser' not in sel(), f'{who}: в образмерке лазер не берётся')
         n = S("window.__app.sc.nodes.size"); x, y = body(); drag(x, y, x + 80, y + 40)
         check(pose() == [300, 400, 1500] and S("window.__app.sc.nodes.size") == n, f'{who}: в образмерке лазер не тянется')
+        S("window.__app.go3d(); window.__app.finishAnim(); window.__app.views.frameCam(window.__app.cam); window.__app.render()")
+        xw, yw = at([600, 1000, 1400]); tap(xw, yw)
+        got = sel(); check(len(got) == 1 and got[0].startswith('f:'), f'{who}: в образмерке касание по стене — стена целиком: {got}')
+        cx, cy = at(S("window.__v(window.__app.sc.faces.get('%s').loop[0])" % got[0][2:]) if got and got[0].startswith('f:') else [0, 0, 0])
+        check(S(f"window.__app.grabAt({cx}, {cy})") is None and 'data-key="wall:' not in S("document.getElementById('menu').innerHTML"), f'{who}: у выбранной стены в образмерке ни ручек, ни поля высоты')
+        pg.click('button[data-act="ortho"]'); S("window.__app.finishAnim()")
+        check(S("window.__app.look && window.__app.look.name") in ('Спереди', 'Сзади'), f'{who}: «Орто» — прямо на выбранную стену: {S("window.__app.look && window.__app.look.name")}')
+        pg.keyboard.press('Delete')
+        check(S("window.__app.sc.faces.size") == 10 and 'не удаляются' in S("window.__app.notice"), f'{who}: Delete в образмерке стену не удаляет')
         pg.click('button[data-act="arch"]'); check(S("window.__app.arch") and pg.locator('button[data-tool="wall"]').count() == 1, f'{who}: снова «Архитектура» — инструменты вернулись')
         pg.screenshot(path=f'{OUT}/laser_end_{int(touch)}.png')
 

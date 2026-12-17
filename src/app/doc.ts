@@ -18,30 +18,31 @@ export interface Zone { sc: Scene; walls: WallRec[] }
 interface ZoneDoc { format: typeof ZONE_FORMAT; version: 1; scene: SceneData; walls?: WallRec[] }
 
 /**
- * Новый чертёж: узел нуля (неподвижный крестик) и лазер. Лазер стоит над нулём ровно, горизонт — на высоте из настроек;
- * дальше его переставляют и поворачивают туда, где он стоял на замере (research/016-laser).
+ * Новый чертёж: узел нуля (неподвижный крестик) и лазер. Лазер стоит над нулём ровно, горизонт — на высоте установки
+ * laserH (приложение даёт ту, что была в прошлый раз); дальше его переставляют и поворачивают туда, где он стоял на
+ * замере (research/016-laser).
  */
-export function newScene(): Scene {
+export function newScene(laserH = appCfg.laserHeightMm): Scene {
   const s = new Scene(); const z = s.node([0, 0, 0], 'zero'); s.zero = { node: z, dir: z };
-  placeLaser(s, [0, 0, appCfg.laserHeightMm], 0);
+  placeLaser(s, [0, 0, laserH], 0);
   return s;
 }
-export const newZone = (): Zone => ({ sc: newScene(), walls: [] });
+export const newZone = (laserH?: number): Zone => ({ sc: newScene(laserH), walls: [] });
 
 export function zoneToText(z: Zone): string {
   const d: ZoneDoc = { format: ZONE_FORMAT, version: 1, scene: z.sc.toJSON(), walls: z.walls };
   return JSON.stringify(d);
 }
 
-/** Текст зоны → зона. Чужой или старый формат — null (зона откроется пустой). */
-export function zoneFromText(text: string | null): Zone | null {
+/** Текст зоны → зона. Чужой или старый формат — null (зона откроется пустой). laserH — высота установки лазера для зоны, записанной до лазера. */
+export function zoneFromText(text: string | null, laserH = appCfg.laserHeightMm): Zone | null {
   if (!text) return null;
   try {
     const d = JSON.parse(text) as ZoneDoc;
     if (d.format !== ZONE_FORMAT || d.version !== 1) return null;
     const sc = Scene.fromJSON(d.scene);
     // зона, записанная до лазера: лазер стоял в нуле на полу — поднимаем на высоту по умолчанию, чертёж стоит
-    if (!d.scene.laser && sc.zero) { const p = laserPose(sc); placeLaser(sc, add(p.at, [0, 0, appCfg.laserHeightMm]), p.psi); }
+    if (!d.scene.laser && sc.zero) { const p = laserPose(sc); placeLaser(sc, add(p.at, [0, 0, laserH]), p.psi); }
     return { sc, walls: (d.walls ?? []).map(w => ({ ...w, bottom: [...w.bottom], top: [...w.top], faces: [...w.faces] })) };
   } catch { return null; }
 }

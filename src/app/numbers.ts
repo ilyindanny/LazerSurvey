@@ -1,6 +1,7 @@
 // Числа в меню (решения 027, 029, 042): поля, правка в поле, запись, Enter и Tab по полям, кнопки калькулятора.
 import type { App } from './app.ts';
 import { fmtNum } from './field.ts';
+import { LASER_KEY } from './snap.ts';
 import { TOOLS } from './tools/index.ts';
 
 /**
@@ -22,7 +23,8 @@ export class Numbers {
     const app = this.app, out: Field[] = [];
     if (app.chain) out.push({ key: 'len', label: 'Длина', value: app.held.get('len') ?? null, step: true, set: v => app.hold('len', v) });
     out.push(...(app.current()?.fields?.(app) ?? []));
-    for (const t of TOOLS) out.push(...(t.selFields?.(app) ?? []));
+    if (app.arch) for (const t of TOOLS) out.push(...(t.selFields?.(app) ?? []));          // правка выбранного — только в архитектуре
+    if (app.arch && app.sel.has(LASER_KEY)) out.push({ key: 'laserh', label: 'Высота установки', value: Math.round(app.laserInfo().h), set: v => app.setLaserHeight(v) });
     if (!app.look && !app.anim) out.push({ key: 'fov', label: 'Перспектива', value: app.fov3d, set: v => app.setFov(v) });   // в 3D (057)
     return out;
   }

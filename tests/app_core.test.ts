@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { AXES, axisView, basis, fit, hint3d, lookCandidates, orthoView, project, spanOf, turnAlong, unproject, wheelPx, wheelZooms, zoomAt, type Cam, type Turn } from '../src/app/camera.ts';
 import { History, newScene, newZone, pruneWalls, setWallHeight, wallRegular, zoneFromText, zoneToText, type WallRec } from '../src/app/doc.ts';
 import { fillLoop, loopOf, wallSegment } from '../src/app/tools/ops.ts';
+import { onScreen } from '../src/app/render.ts';
 import { gridStep, pick, pickFace, pickList, snapPoint } from '../src/app/snap.ts';
 import { deleteFace, deleteNode } from '../src/engine/edit.ts';
 import { Scene } from '../src/engine/scene.ts';
@@ -129,12 +130,12 @@ test('документ зоны: туда-обратно без потерь (с
 });
 
 test('лазер в зоне: у нового чертежа стоит над нулём на высоте горизонта; зона, записанная до лазера, открывается с ним же, чертёж на месте', () => {
-  const z = newZone(); nearV(toView(viewFrame(z.sc), [0, 0, 0]), [0, 0, 1100], 1e-9, 'лазер над нулём');
+  const z = newZone(); nearV(toView(viewFrame(z.sc), [0, 0, 0]), [0, 0, 130], 1e-9, 'лазер над нулём');
   // зона до лазера: система лазера совпадала с нулём (лазер стоял в нуле на полу), записи о лазере нет
   const old = new Scene(); const o = old.node([0, 0, 0], 'zero'); old.zero = { node: o, dir: o }; const a = old.node([1000, -800, 0]); old.line(o, a);
   const d = JSON.parse(JSON.stringify({ format: 'laser-survey-zone', version: 1, scene: old.toJSON(), walls: [] })); delete d.scene.laser;
   const back = zoneFromText(JSON.stringify(d))!, f = viewFrame(back.sc);
-  nearV(toView(f, [0, 0, 0]), [0, 0, 1100], 1e-9, 'лазер поднят на высоту по умолчанию');
+  nearV(toView(f, [0, 0, 0]), [0, 0, 130], 1e-9, 'лазер поднят на высоту по умолчанию');
   nearV(toView(f, back.sc.p(a)), toView(viewFrame(old), old.p(a)), 1e-9, 'узел в виде там же, где был');
 });
 
@@ -267,4 +268,12 @@ test('шаг сетки (053): самый мелкий видимый — к н�
   assert.equal(gridStep(0.05, 10, steps), 500, '100 мм — 5 пикселей, мелко: липнет к 500');
   assert.equal(gridStep(0.005, 10, steps), 1000, 'совсем мелко — к 1000');
   assert.equal(gridStep(0.2, 30, steps), 500, 'пальцем порог крупнее — 500');
+});
+
+test('линия на экране обрезается по экрану: след луча «насквозь» — не миллионы пикселей, пунктир не плывёт', () => {
+  const v = onScreen(-1e6, 300, 1e6, 300, 800, 600)!;                 // горизонталь через весь экран и далеко за него
+  near(v.x0, -4, 1e-9, 'начало у края'); near(v.x1, 804, 1e-9, 'конец у края'); near(v.skip, 1e6 - 4, 1e-6, 'отрезано от начала');
+  assert.equal(onScreen(-100, -50, 900, -60, 800, 600), null, 'мимо экрана — ничего');
+  const d = onScreen(100, 100, 200, 150, 800, 600)!; assert.deepEqual([d.x0, d.y0, d.x1, d.y1, d.skip], [100, 100, 200, 150, 0], 'внутри — как есть');
+  const k = onScreen(400, 300, 400, 300 + 1e7, 800, 600)!; near(k.y1, 604, 1e-6, 'вниз до края'); near(k.skip, 0, 1e-9);
 });

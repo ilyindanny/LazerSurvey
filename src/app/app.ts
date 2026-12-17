@@ -6,7 +6,7 @@ import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, splitLine, weldNodes } from '../engine/edit.ts';
-import { beamPrints, DEVICE, laserGeom, laserPose } from '../engine/laser.ts';
+import { beamPrints, DEVICE, laserGeom, laserPose, placeLaser } from '../engine/laser.ts';
 import { FLAT_MM, flatness, inPolygon, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
@@ -32,6 +32,13 @@ const FOV_KEY = 'laser-survey-app.fov';
 function storedFov(): number {
   try { const v = localStorage.getItem(FOV_KEY); if (v !== null && Number(v) >= 0) return Number(v); } catch { /* нет хранилища */ }
   return appCfg.view3dFovDeg;
+}
+
+const LASER_H_KEY = 'laser-survey-app.laserHeight';
+/** Высота установки лазера — с прошлого раза (настройка этого браузера, как высота стены): с ней открывается новый чертёж. */
+function storedLaserH(): number {
+  try { const v = localStorage.getItem(LASER_H_KEY); if (v !== null && Number(v) >= 0) return Number(v); } catch { /* нет хранилища */ }
+  return appCfg.laserHeightMm;
 }
 
 export class App {
@@ -102,7 +109,7 @@ export class App {
     const lib = new Library(new IdbKv()); await lib.init();
     if (!lib.index.active) await lib.createObject('Объект 1');
     const zoneId = lib.index.active!.zone;
-    const z = zoneFromText(await lib.loadZone(zoneId)) ?? newZone();
+    const z = zoneFromText(await lib.loadZone(zoneId), storedLaserH()) ?? newZone(storedLaserH());
     return new App(root, lib, zoneId, z);
   }
 
@@ -173,7 +180,7 @@ export class App {
    * С инструментом ручки есть только у того, что рисуешь (у начатой цепочки); до первого касания — нет.
    */
   grabAt(x: number, y: number): string | null {
-    if (this.tool && !this.chain) return null;
+    if (!this.arch || (this.tool && !this.chain)) return null;       // в образмерке архитектура не тянется
     const B = this.B(), f = this.frame(), r = this.snapPx(appCfg.snapNodePx); let best: { id: string; d: number; z: number } | null = null;
     for (const id of this.parts().nodes) {
       const p = project(this.cam, B, toView(f, this.sc.p(id))), d = Math.hypot(p.x - x, p.y - y);
@@ -308,9 +315,11 @@ export class App {
    * own — части выбранного первыми (для перетаскивания ручек).
    */
   hits(x: number, y: number, own: boolean): Hit[] {
-    if (!this.arch) return [];                                      // образмерка берёт только своё (030): точек пока нет
     const B = this.B();
     const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
+    // образмерка (030, автор 2026-12-18): из архитектуры берётся только плоскость — стена целиком, чтобы открыть на неё
+    // «Орто»; её контур не правится, линии, узлы и лазер не берутся
+    if (!this.arch) return list.filter(h => h.kind === 'face');
     return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
   /**
@@ -388,10 +397,11 @@ export class App {
   }
 
   /** Есть что удалить: что-то выбрано, кроме нуля и лазера (они не удаляются). */
-  deletable(): boolean { return [...this.sel].some(k => this.exists(k) && k !== `n:${this.sc.zero?.node}` && k !== LASER_KEY); }
+  deletable(): boolean { return this.arch && [...this.sel].some(k => this.exists(k) && k !== `n:${this.sc.zero?.node}` && k !== LASER_KEY); }
 
   deleteSelected(): void {
     if (!this.sel.size) return;
+    if (!this.arch) { this.note('В образмерке стены не удаляются — это в «Архитектуре»'); return; }
     if (this.sel.size === 1 && this.sel.has(LASER_KEY)) { this.note('Лазер не удаляется: от него меряется всё'); return; }
     const reasons: string[] = [];
     this.change(() => {
@@ -469,7 +479,18 @@ export class App {
     for (const p of beamPrints(sc)) { const l = by.get(p.face) ?? []; l.push({ beam: p.beam, a: toView(f, p.a), b: toView(f, p.b) }); by.set(p.face, l); }
     this.printsMemo = { key, by }; return by;
   }
-  /** Как стоит лазер — для меню: высота горизонта над полом чертежа (мм) и поворот прибора (градусы). */
+  /**
+   * Высота установки лазера (автор, 2026-12-18): горизонт над полом чертежа, мм. На расчёт не влияет — только как
+   * лазер нарисован и куда ложатся лучи. Число величины: записывается сразу и запоминается для новых чертежей.
+   */
+  setLaserHeight(v: number): string | void {
+    if (v < 0) return 'Высота — не меньше нуля';
+    const p = laserPose(this.sc); this.keepLaserH(v);
+    if (Math.abs(p.at[2] - v) > 1e-9) this.change(() => placeLaser(this.sc, [p.at[0], p.at[1], v], p.psi)); else this.render();
+  }
+  /** Запомнить высоту установки для новых чертежей (настройка этого браузера). */
+  keepLaserH(v: number): void { try { localStorage.setItem(LASER_H_KEY, String(v)); } catch { /* не запомнится — не беда */ } }
+  /** Как стоит лазер — для меню: высота установки (горизонт над полом чертежа, мм) и поворот прибора (градусы). */
   laserInfo(): { h: number; deg: number } {
     const p = laserPose(this.sc); let d = (p.psi * 180) / Math.PI; d = ((((d + 180) % 360) + 360) % 360) - 180;
     return { h: p.at[2], deg: Math.abs(d) < 1e-9 ? 0 : d };
@@ -500,7 +521,7 @@ export class App {
     const g = this.input.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev, laser: this.laserDraw(),
       refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
-      start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: this.tool && !this.chain ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
+      start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: !this.arch || (this.tool && !this.chain) ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();
   }
 

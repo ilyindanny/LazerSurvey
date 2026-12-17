@@ -26,7 +26,7 @@ export class Panel {
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
     else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
     else if (tool) info.push(`<div>${tool.hint(this.app)}</div>`);
-    else if (!this.app.arch) info.push(`<div class="m">Образмерка: точки — следующим шагом. Стены и лазер правятся в «Архитектуре»${!this.app.views.shown() ? '; повести — повернуть' : ''}</div>`);
+    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. Точки — следующим шагом; стены и лазер правятся в «Архитектуре»</div>`);
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.parts().nodes.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.app.views.lookName()}</div>`);
@@ -38,12 +38,13 @@ export class Panel {
     if (byKey.has('len')) props.push(fld('len'));
     if (byKey.has('wallh')) props.push(fld('wallh'));
     if (byKey.has('fov')) props.push(fld('fov'));
+    if (byKey.has('laserh')) { props.push('<div class="hdr"><span class="lbl">Лазер</span></div>'); props.push(fld('laserh')); }
     const faces = this.app.selIds('f'), nodes = this.app.selIds('n'), lines = this.app.selIds('l');
     const hdr = (t: string) => props.push(`<div class="hdr"><span class="lbl">${t}</span></div>`);
     const one = nodes.length + lines.length + faces.length === 1;
-    if (this.app.sel.has(LASER_KEY)) {                              // лазер (research/016-laser): как стоит и как его двигать
-      const L = this.app.laserInfo(); hdr('Лазер');
-      props.push(`<div class="m">горизонт ${mm(L.h)} над полом чертежа · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
+    if (this.app.sel.has(LASER_KEY)) {                              // лазер (research/016-laser): высота — поле выше; поворот и как двигать
+      const L = this.app.laserInfo();
+      props.push(`<div class="m">высота — горизонт над полом чертежа · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
       props.push('<div class="m">Корпус тянуть — переедет; на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже</div>');
     }
     if (one && nodes.length) hdr(nodes[0] === this.app.sc.zero?.node ? 'Ноль' : 'Узел');

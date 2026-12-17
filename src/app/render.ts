@@ -53,9 +53,16 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   ctx.fillStyle = c.canvasBg!; ctx.fillRect(0, 0, st.w, st.h);
   const q = new Map<string, V3>(); for (const n of sc.nodes.values()) q.set(n.id, toView(frame, n.p));
   const P = (v: V3) => project(cam, B, v), seen = (v: V3) => P(v).z > NEAR_MM;   // за спиной глаза (перспектива) — не видно
-  /** Отрезок как он виден: отсечён по ближней плоскости; весь за спиной — не рисуется. */
-  const seg = (a: V3, b: V3, move = true) => { const k = clipSeg(cam, B, a, b); if (!k) return; const p = P(k[0]), r = P(k[1]); if (move) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); ctx.lineTo(r.x, r.y); };
-  const line = (a: V3, b: V3) => { ctx.beginPath(); seg(a, b); ctx.stroke(); };
+  /**
+   * Отрезок как он виден: отсечён по ближней плоскости (весь за спиной — не рисуется) и по краю экрана. Экраном —
+   * обязательно: следы лучей и осей идут «насквозь», на миллионы пикселей, и пунктир по такой длине браузер (Safari
+   * особенно) считает целиком — всё начинает виснуть. Пунктир сдвигается на отрезанное, чтобы не «плыл».
+   */
+  const line = (a: V3, b: V3) => {
+    const k = clipSeg(cam, B, a, b); if (!k) return; const p = P(k[0]), r = P(k[1]);
+    const v = onScreen(p.x, p.y, r.x, r.y, st.w, st.h); if (!v) return;
+    ctx.beginPath(); ctx.lineDashOffset = v.skip; ctx.moveTo(v.x0, v.y0); ctx.lineTo(v.x1, v.y1); ctx.stroke(); ctx.lineDashOffset = 0;
+  };
   /** Многоугольник как он виден (отсечён по ближней плоскости) — путь; false — не виден. */
   const poly = (W: V3[]) => { const ps = clipPoly(cam, B, W).map(P); ctx.beginPath(); ps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); return ps.length >= 3; };
   if (st.ortho) grid(ctx, st); else floor3d(ctx, st, [...q.values()]);
@@ -187,6 +194,20 @@ function laser(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: 
   });
 }
 
+/**
+ * Отрезок экрана, обрезанный по экрану с запасом в 4 пикселя (Лянг — Барски): концы и сколько пикселей отрезано от
+ * начала (для пунктира). null — мимо экрана.
+ */
+export function onScreen(x0: number, y0: number, x1: number, y1: number, w: number, h: number): { x0: number; y0: number; x1: number; y1: number; skip: number } | null {
+  const m = 4, dx = x1 - x0, dy = y1 - y0; let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, x0 + m], [dx, w + m - x0], [-dy, y0 + m], [dy, h + m - y0]] as [number, number][]) {
+    if (Math.abs(p) < 1e-12) { if (q < 0) return null; continue; }
+    const t = q / p; if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  return { x0: x0 + t0 * dx, y0: y0 + t0 * dy, x1: x0 + t1 * dx, y1: y0 + t1 * dy, skip: t0 * Math.hypot(dx, dy) };
+}
+
 /** Сетка проекции в рабочей плоскости: основные линии, вспомогательные, точки шага прилипания. Мелкое прячется. */
 function grid(ctx: CanvasRenderingContext2D, st: DrawState): void {
   const { cam, c } = st;
@@ -219,7 +240,10 @@ function floor3d(ctx: CanvasRenderingContext2D, st: DrawState, qs: V3[]): void {
   const y0 = Math.floor((Math.min(0, ...ys) - pad) / step) * step, y1 = Math.ceil((Math.max(0, ...ys) + pad) / step) * step;
   ctx.strokeStyle = st.c.gridMinor!; ctx.lineWidth = 1; ctx.beginPath();
   const P = (v: V3) => project(st.cam, st.B, v);
-  const seg = (a: V3, b: V3) => { const k = clipSeg(st.cam, st.B, a, b); if (!k) return; const p = P(k[0]), r = P(k[1]); ctx.moveTo(p.x, p.y); ctx.lineTo(r.x, r.y); };
+  const seg = (a: V3, b: V3) => {
+    const k = clipSeg(st.cam, st.B, a, b); if (!k) return; const p = P(k[0]), r = P(k[1]);
+    const v = onScreen(p.x, p.y, r.x, r.y, st.w, st.h); if (v) { ctx.moveTo(v.x0, v.y0); ctx.lineTo(v.x1, v.y1); }
+  };
   for (let x = x0; x <= x1; x += step) seg([x, y0, 0], [x, y1, 0]);
   for (let y = y0; y <= y1; y += step) seg([x0, y, 0], [x1, y, 0]);
   ctx.stroke();
