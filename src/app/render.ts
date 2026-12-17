@@ -141,7 +141,10 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // прилипание и резинка
   if (st.snap && seen(st.snap.q)) {
     const s = P(st.snap.q);
-    for (const [a, b] of st.snap.guides ?? []) {                     // направляющие от опорных точек: вдоль оси — в её цвете
+    for (const h of st.snap.hl ?? []) {                              // линия, по которой встала точка: сплошная — соединится, пунктир — ведёт
+      ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = h.own ? 3 : 1.5; if (!h.own) ctx.setLineDash([6, 4]); line(h.a, h.b); ctx.setLineDash([]);
+    }
+    for (const [a, b] of st.snap.guides ?? []) {                     // направляющие от того, что ведёт: вдоль оси — в её цвете
       const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0]!, d[1]!, d[2]!); if (L < 1e-6) continue;
       const k = d.findIndex(v => Math.abs(v) > L * (1 - 1e-6));
       ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); line(a, b); ctx.setLineDash([]);

@@ -1,6 +1,7 @@
-"""Опорные точки и направляющие (решение 054, research/013-snap). Сервер на 5173, затем python3 e2e_snap.py [папка].
+"""Опорные точки и направляющие (решения 054, 059; research/013-snap, 018-snap-lines). Сервер на 5173, затем python3 e2e_snap.py [папка].
 Случай автора: отрезок 20 мм от стены, в другом месте линия к стене должна почувствовать этот отступ; ведёшь вверх —
-ловится высота точки на другой стене; шаг мельчает при приближении. Не магнитит всё ко всему: ведут только опорные."""
+ловится высота точки на другой стене; шаг мельчает при приближении. Не магнитит всё ко всему: ведут только опорные
+и линии под самым курсором; у стены и у отступа рядом — что ближе на экране."""
 import sys, json
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -34,10 +35,12 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape')                                              # цепочка кончилась, «Линия» нажата
     # в другом месте: линия от (2600, −1500) к стене — конец чувствует отступ 20 мм от опорной точки
     hover([1000, -1980, 0]); check(off in S("window.__app.refs"), 'провёл курсор мимо конца отрезка — точка стала опорной')
-    click([2600, -1500, 0]); hover([2600, -1990, 0])
-    sn = snap(); check(sn and sn['kind'] == 'track' and sn['q'] == [2600, -1980, 0] and sn['g'] == 2, f'у стены — ровно 20 мм от неё и под прямым углом: {sn}')
+    click([2600, -1500, 0]); hover([2600, -1995, 0])                         # ближе к стене (1 пиксель), чем к отступу (3)
+    sn = snap(); check(sn and sn['kind'] == 'line' and sn['q'] == [2600, -2000, 0], f'у самой стены — на стене (решение 059): {sn}')
+    hover([2600, -1976, 0])                                                  # ближе к отступу
+    sn = snap(); check(sn and sn['kind'] == 'track' and sn['q'] == [2600, -1980, 0] and sn['g'] == 2, f'чуть выше — ровно 20 мм от стены и под прямым углом: {sn}')
     pg.screenshot(path=f'{OUT}/snap_offset.png')
-    click([2600, -1990, 0]); check(node_at([2600, -1980, 0]) is not None, 'точка встала на отступе 20 мм')
+    click([2600, -1976, 0]); check(node_at([2600, -1980, 0]) is not None, 'точка встала на отступе 20 мм')
     pg.keyboard.press('Escape')
     # не магнитит всё ко всему: точка, мимо которой не вёл, не ведёт
     hover([2036, -1700, 0]); sn = snap(); check(sn and sn['q'][0] == 2050 and sn['kind'] == 'grid', f'чужая точка (2033) не ведёт, пока мимо неё не провёл: {sn}')
@@ -68,7 +71,7 @@ with sync_playwright() as p:
     S("(() => { const a = window.__app; a.show('top'); a.finishAnim(); a.render(); })()"); center([1500, -1800, 0], 0.2)
     pg.click('button[data-tool="line"]'); click([2600, -1500, 0])
     cdp = ctx.new_cdp_session(pg); pt = lambda x, y: [{'x': x, 'y': y, 'id': 1, 'radiusX': 1, 'radiusY': 1, 'force': 1}]
-    x0, y0 = at([1000, -1700, 0]); x1, y1 = at([1000, -1985, 0]); x2, y2 = at([2300, -1990, 0])
+    x0, y0 = at([1000, -1700, 0]); x1, y1 = at([1000, -1985, 0]); x2, y2 = at([2300, -1976, 0])
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': pt(x0, y0)})
     for k in range(1, 9): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pt(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8)}); pg.wait_for_timeout(15)
     for k in range(1, 9): cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': pt(x1 + (x2 - x1) * k / 8, y1 + (y2 - y1) * k / 8)}); pg.wait_for_timeout(15)

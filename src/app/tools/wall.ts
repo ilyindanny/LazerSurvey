@@ -1,7 +1,6 @@
 // «Стена»: змейка касаний на плане, каждый отрезок сразу поднимается на высоту стены и затягивается гранью. Высота —
 // одно поле, запоминается в этом браузере. У выбранной ровной стены — поле её высоты (вся змейка сразу).
 import appCfg from '../../config/app.json' with { type: 'json' };
-import { fromView } from '../../engine/view.ts';
 import type { App } from '../app.ts';
 import { isPlan } from '../camera.ts';
 import { setWallHeight, type WallRec } from '../doc.ts';
@@ -35,10 +34,10 @@ class WallTool implements Tool {
   at(app: App, s: Snap): void {
     if (!app.chain) { app.startChain(s); return; }
     if (s.node && s.node === app.chain.node) { app.endChain(); return; }
-    const f = app.frame(), ch = app.chain; let b = '', closed = false, early = false, lid = '', face = '', fresh: string[] = [];
+    const ch = app.chain; let b = '', closed = false, early = false, lid = '', face = '', fresh: string[] = [];
     const done = app.change(() => {
-      const a = ch.node ?? app.sc.node(fromView(f, ch.q));
-      b = s.node ?? app.sc.node(fromView(f, s.q));
+      const a = app.place({ q: ch.q, node: ch.node, lines: ch.on });    // угол на стене или линии — с ней соединён (059)
+      b = app.place(s);
       if (a === b) return false;
       let w = app.z.walls.find(x => x.id === ch.wall);
       if (!w) { w = { id: app.sc.newId('w'), bottom: [], top: [], faces: [], height: this.height, closed: false } as WallRec; app.z.walls.push(w); ch.wall = w.id; }

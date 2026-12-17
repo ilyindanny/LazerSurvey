@@ -1,6 +1,5 @@
 // «Линия»: касание ставит узел, следующее — узел с линией к предыдущему (решение 047). Как встаёт точка — общее
 // прилипание приложения; что рисуешь — то и выбрано.
-import { fromView } from '../../engine/view.ts';
 import type { App } from '../app.ts';
 import type { Snap } from '../snap.ts';
 import type { Tool } from './tool.ts';
@@ -14,10 +13,10 @@ export const lineTool: Tool = {
   at(app: App, s: Snap) {
     if (!app.chain) { app.startChain(s); return; }
     if (s.node && s.node === app.chain.node) { app.endChain(); return; }
-    const f = app.frame(), ch = app.chain; let b = '', lid = '';
+    const ch = app.chain; let b = '', lid = '';
     const done = app.change(() => {
-      const a = ch.node ?? app.sc.node(fromView(f, ch.q));
-      b = s.node ?? app.sc.node(fromView(f, s.q));
+      const a = app.place({ q: ch.q, node: ch.node, lines: ch.on });    // точка на линии — с ней соединена (059)
+      b = app.place(s);
       if (a === b) return false;                                      // в ту же точку — отрезка нет
       lid = app.sc.line(a, b);
       if (!ch.first) ch.first = a;

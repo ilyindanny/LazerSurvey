@@ -17,8 +17,8 @@ export class Input {
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
-    /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем. */
-    grip?: boolean; from?: V3; started?: boolean; onto?: string;
+    /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
+    grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
     psi?: number; a0?: number; dirs?: number[]; ox?: number; oy?: number } | null = null;
 
@@ -172,7 +172,7 @@ export class Input {
     }
     if (g.kind === 'start') {                                       // кольцо начала едет с тем же прилипанием
       const s = g.moved && app.chain ? app.snapAt(x, y) : null;
-      if (s && app.chain) { app.chain.q = s.q; app.chain.node = s.node ?? null; app.chain.first = s.node ?? null; app.snap = s; app.render(); }
+      if (s && app.chain) { app.chain.q = s.q; app.chain.node = s.node ?? null; app.chain.on = s.lines; app.chain.first = s.node ?? null; app.snap = s; app.render(); }
       return;
     }
     if (g.kind === 'laser' || g.kind === 'turn') { if (g.moved) { if (g.kind === 'laser') this.dragLaser(g, x, y); else this.turnLaser(g, x, y); } return; }
@@ -182,7 +182,7 @@ export class Input {
       // плоский вид — в плоскости вида на глубине точки; 3D — по осям от прежнего места, по граням, на его уровне
       const f = app.frame(), B = app.B(), s = app.snapAt(x, y, [g.id!, ...(g.pairs ?? [])], g.from, dot(g.from!, B.f));
       if (s) {
-        app.sc.moveNode(g.id!, fromView(f, s.q)); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined;
+        app.sc.moveNode(g.id!, fromView(f, s.q)); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined; g.on = s.lines;
         for (const p of g.pairs ?? []) { const v = toView(f, app.sc.p(p)); app.sc.moveNode(p, fromView(f, [s.q[0], s.q[1], v[2]])); }   // угол ровной стены на плане — ребром
       }
       app.render(); return;
@@ -254,12 +254,14 @@ export class Input {
   endLaser(g: NonNullable<Input['gesture']>): void {
     const app = this.app;
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
-    app.sel = new Set([LASER_KEY]); app.snap = null; app.refs = []; app.render();
+    app.sel = new Set([LASER_KEY]); app.snap = null; app.unref(); app.render();
   }
 
   /** Конец перетаскивания: бросил на точку — соединились; всё движение — один шаг отмены. */
   endDrag(g: NonNullable<Input['gesture']>): void {
     const app = this.app;
+    // бросил на линию (059) — линия делится в этой точке и точка с ней соединяется, как с узлом, брошенным на узел
+    if (!g.onto && g.on?.length) g.onto = app.joinAt(toView(app.frame(), app.sc.p(g.id!)), g.on) ?? undefined;
     if (g.onto && mergeNodes(app.sc, g.onto, g.id!)) {
       const ch = app.chain, kept = app.sc.nodes.has(g.onto) ? g.onto : g.id!;
       if (ch && ch.node === g.id) ch.node = kept;
@@ -269,7 +271,7 @@ export class Input {
     }
     app.tidy();
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
-    app.snap = null; app.refs = []; app.render();
+    app.snap = null; app.unref(); app.render();
   }
 
   /**
@@ -277,7 +279,7 @@ export class Input {
    * этой точке, остаётся на месте (точка расщепляется). Сама точка: она и выбрана, всё, что к ней сходится, тянется за ней.
    */
   startDrag(g: NonNullable<Input['gesture']>): void {
-    const id = g.id!; this.app.refs = [];                               // опорные — свои у каждого перетаскивания
+    const id = g.id!; this.app.unref();                               // опорные — свои у каждого перетаскивания
     g.pairs = isPlan(this.app.look) ? this.app.wallPairs(id) : [];       // угол ровной стены на плане — вертикальное ребро (052)
     if (!g.grip) { this.app.sel = new Set([`n:${id}`]); return; }
     const parts = this.app.parts();

@@ -1,0 +1,120 @@
+"""Прилипание к линиям (решение 059, research/018-snap-lines). Сервер разработки на 5173, затем
+python3 e2e_snap_lines.py [папка]. Случай автора: угол и от него косая стена; линию надо провести на стену, от стены —
+под прямым углом и вдоль неё. Точка встаёт на линию у курсора и соединяется с ней (на плане ровная стена получает угол);
+от точки на стене — перпендикуляр и параллель; на пересечении направляющей со стеной — точно; дальше порога — сетка.
+В 3D точка ложится на низ стены, стену не ломая. Пальцем — так же. Много линий — не тормозит."""
+import sys, json, math
+from playwright.sync_api import sync_playwright
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+ok = []
+def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
+INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app.screenOf(q);
+  window.__v = (id) => { const a = window.__app, f = a.frame(), p = a.sc.p(id), r = [0,1,2].map(k => p[k] - f.origin[k]);
+    const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)].map(x => Math.round(x * 10) / 10); }; }"""
+C, W, E = [0, 0, 0], [2000, -1500, 0], [-2000, 0, 0]                    # угол, косая стена 2500 мм (3 : 4 : 5), прямая стена
+U, N = (0.8, -0.6), (0.6, 0.8)                                            # вдоль косой стены и нормаль к ней (в комнату)
+def on_wall(q, d=0): return [q[0] + N[0] * d, q[1] + N[1] * d, q[2]]
+def dist_line(q, a=C, b=W):
+    ux, uy = b[0] - a[0], b[1] - a[1]; return abs((q[0] - a[0]) * uy - (q[1] - a[1]) * ux) / math.hypot(ux, uy)
+
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    for touch in (False, True):
+        ctx = b.new_context(viewport={'width': 1180, 'height': 820}, has_touch=touch)
+        if touch: ctx.add_init_script("Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 })")
+        pg = ctx.new_page(); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+        S = lambda js: pg.evaluate(js)
+        pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
+        S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(INSTALL)
+        at = lambda q: S(f"window.__scr({json.dumps(q)})")
+        tag = 'пальцем: ' if touch else ''
+        def press(q, dx=0, dy=0):
+            x, y = at(q)
+            if touch: pg.touchscreen.tap(x + dx, y + dy)
+            else: pg.mouse.click(x + dx, y + dy)
+        def hover(q, dx=0, dy=0): x, y = at(q); pg.mouse.move(x + dx, y + dy)
+        def center(q, s): S(f"(() => {{ const a = window.__app; a.cam.s = {s}; const B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = a.cam.px - a.cam.s*d(q, B.r); a.cam.cy = a.cam.py + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
+        nodes = lambda: S("[...window.__app.sc.nodes.keys()].map(id => [id, window.__v(id)])")
+        node_at = lambda q, tol=0.6: next((i for i, v in nodes() if math.dist(v, q) <= tol), None)
+        deg = lambda nid: S(f"[...window.__app.sc.lines.values()].filter(l => l.a === '{nid}' || l.b === '{nid}').length")
+        snap = lambda: S("window.__app.snap && { kind: window.__app.snap.kind, q: window.__app.snap.q.map(v => Math.round(v * 10) / 10), lines: window.__app.snap.lines || [] }")
+        corners = lambda: S("window.__app.z.walls.map(w => w.bottom.length)")
+        k = S("window.__app.screenK ? window.__app.screenK() : 1")
+        px = lambda mm: mm * S("window.__app.cam.s")                         # мм на экране в пикселях
+
+        # --- стена: прямая и от угла косая ---
+        pg.click('button[data-tool="wall"]'); center([0, -500, 0], 0.2)
+        for q in (E, C, W): press(q)
+        pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")
+        check(corners() == [3], f'{tag}стена из двух отрезков: прямой и косой')
+        pg.click('button[data-tool="line"]')
+
+        # (а) линия на косую стену: курсор в 5 пикселях от неё
+        press([-1000, 600, 0]); d = 5 / S("window.__app.cam.s")
+        if not touch:
+            hover(on_wall([1000, -750, 0], d)); sn = snap()
+            check(sn and sn['kind'] == 'line' and dist_line(sn['q']) < 0.01 and len(sn['lines']) == 1, f'курсор в 5 пикселях от косой стены — точка на ней: {sn}')
+            pg.screenshot(path=f'{OUT}/sl_onwall.png')
+        press(on_wall([1000, -750, 0], d))
+        n1 = node_at([1000, -750, 0])
+        check(n1 is not None and deg(n1) >= 4, f'{tag}точка встала на стену и соединилась: стена поделилась, к точке сходятся её части, угол и линия ({n1 and deg(n1)})')
+        check(corners() == [4], f'{tag}стена осталась ровной — у неё новый угол ребром (056): {corners()}')
+        pg.keyboard.press('Escape')
+
+        # (б) от точки на стене — под прямым углом
+        P = [400, -300, 0]; press(on_wall(P, 4 / S("window.__app.cam.s")))
+        check(S("!!window.__app.chain && (window.__app.chain.on || []).length === 1"), f'{tag}начало линии — на стене')
+        Q = [P[0] + N[0] * 1000, P[1] + N[1] * 1000, 0]
+        if not touch:
+            hover([Q[0] + U[0] * 15, Q[1] + U[1] * 15, 0]); sn = snap()
+            check(sn and sn['kind'] == 'track' and abs((sn['q'][0] - P[0]) * U[0] + (sn['q'][1] - P[1]) * U[1]) < 0.01, f'от точки на стене — перпендикуляр к ней (курсор в 3 пикселях): {sn}')
+            pg.screenshot(path=f'{OUT}/sl_perp.png')
+        press([Q[0] + U[0] * 15, Q[1] + U[1] * 15, 0])
+        nP, nQ = node_at(P), node_at(Q)
+        check(nP and nQ and deg(nP) >= 4, f'{tag}линия под прямым углом к стене, 1000 мм, начало соединено со стеной')
+        check(corners() == [5], f'{tag}стена всё ещё ровная: {corners()}')
+        pg.keyboard.press('Escape')
+
+        if not touch:
+            # (в) вдоль стены от свободной точки: стену «взял» курсором — от точки идёт параллель
+            hover([1500, -1125, 0]); check(len(S("window.__app.refLines")) >= 1, 'коснулся стены курсором — она опорная')
+            R = [-500, -1500, 0]; press(R)
+            T = [R[0] + U[0] * 1500, R[1] + U[1] * 1500, 0]
+            hover([T[0] + N[0] * 12, T[1] + N[1] * 12, 0]); sn = snap()
+            check(sn and sn['kind'] == 'track' and abs(dist_line(sn['q']) - dist_line(R)) < 0.01, f'от точки — параллельно стене (точно на том же расстоянии от неё): {sn}')
+            pg.screenshot(path=f'{OUT}/sl_parallel.png')
+            pg.keyboard.press('Escape')
+            # (г) след опорной точки по оси пересёк стену — точно на пересечении
+            press([1600, 600, 0])                                              # от этой точки — по оси вниз, к стене
+            hover([1600, -1200 + 3, 0]); sn = snap()
+            check(sn and sn['q'] == [1600, -1200, 0] and len(sn['lines']) == 1, f'вниз по оси от точки — ровно там, где ось пересекла стену: {sn}')
+            pg.keyboard.press('Escape')
+            # (д) не магнитит: в 15 пикселях от стены — сетка
+            press([-1500, 800, 0]); hover(on_wall([1200, -900, 0], 15 / S("window.__app.cam.s"))); sn = snap()
+            check(sn and sn['kind'] == 'grid', f'в 15 пикселях от стены — шаг сетки, к стене не тянет: {sn}')
+            pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+
+            # (е) 3D: на полу линия к низу косой стены — точка на нём, стена не ломается
+            S("(() => { const a = window.__app; a.sel.clear(); a.go3d(); a.finishAnim(); Object.assign(a.cam, { yaw: -0.5, pitch: 1.1 }); a.views.frameCam(a.cam); a.render(); })()")
+            c0 = corners()
+            pg.click('button[data-tool="line"]'); press([1500, 400, 0])
+            check(S("window.__app.chain && Math.abs(window.__app.chain.q[2]) < 0.01"), 'в 3D начата линия на полу')
+            (x, y), (xt, yt) = at([1500, -1125, 0]), at([1500, -1125, 2900])   # курсор в 4 пикселях от низа — в сторону от стены
+            L = math.hypot(x - xt, y - yt); x, y = x + (x - xt) / L * 4, y + (y - yt) / L * 4
+            pg.mouse.move(x, y); sn = snap()
+            check(sn and sn['kind'] in ('line', 'face') and dist_line(sn['q']) < 0.01 and abs(sn['q'][2]) < 0.01, f'в 3D курсор у низа стены — точка на нём: {sn}')
+            pg.mouse.click(x, y); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+            nf = node_at([1500, -1125, 0])
+            check(corners() == c0 and nf and deg(nf) == 1, f'в 3D точка лежит на низу стены, стена не ломается — новых углов нет: {corners()}')
+            pg.screenshot(path=f'{OUT}/sl_3d.png')
+
+            # (ж) много линий — прилипание не тормозит
+            S("""(() => { const a = window.__app, sc = a.sc, f = a.frame(), V = (x, y) => sc.node([0,1,2].map(k => f.origin[k] + x*f.x[k] + y*f.y[k]));
+              a.change(() => { for (let i = 0; i < 400; i++) { const x = (i % 20) * 300 - 3000, y = Math.floor(i / 20) * 300 - 3000; sc.line(V(x, y), V(x + 170, y + 90)); } }); })()""")
+            S("window.__app.show('top'); window.__app.finishAnim()"); center([0, 0, 0], 0.1); pg.click('button[data-tool="line"]')
+            ms = S("(() => { const a = window.__app; const t = performance.now(); for (let i = 0; i < 60; i++) a.snapAt(300 + i * 7, 200 + i * 5); return (performance.now() - t) / 60; })()")
+            check(ms < 12, f'420 линий: прилипание за {ms:.2f} мс на движение')
+        check(not errors, f'{tag}ошибок нет {errors}')
+        ctx.close()
+    b.close()
+print(f'{sum(ok)}/{len(ok)}')

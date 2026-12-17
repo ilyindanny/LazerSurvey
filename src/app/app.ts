@@ -5,7 +5,7 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { deleteFace, deleteLine, deleteNode, splitLine, weldNodes } from '../engine/edit.ts';
+import { deleteFace, deleteLine, deleteNode, mergeNodes, splitLine, weldNodes } from '../engine/edit.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { FLAT_MM, flatness, inPolygon, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
@@ -67,12 +67,17 @@ export class App {
   arch: boolean;
   /** Нажатый инструмент (его id) — сам инструмент: current(). */
   tool: string | null = null;
-  /** Начатая цепочка (линии или змейка стены): последний узел (или точка, где он встанет), первый узел, линии цепочки, запись стены. */
-  chain: { node: string | null; q: V3; first: string | null; count: number; lines: string[]; wall?: string } | null = null;
+  /**
+   * Начатая цепочка (линии или змейка стены): последний узел (или точка, где он встанет; on — линии, на которых она
+   * стоит), первый узел, линии цепочки, запись стены.
+   */
+  chain: { node: string | null; q: V3; on?: string[]; first: string | null; count: number; lines: string[]; wall?: string } | null = null;
   sel = new Set<string>();
   snap: Snap | null = null;
   /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
   refs: string[] = [];
+  /** Опорные линии, взятые курсором (решение 059): от предыдущей точки — параллель и перпендикуляр к ним, их продолжения. */
+  refLines: string[] = [];
   /** Числа шага (решение 055): набранное держит следующую точку цепочки, пока она не встанет (длина — 'len'). */
   held = new Map<string, number>();
   notice = '';
@@ -211,28 +216,42 @@ export class App {
     return [...this.sc.faces.values()].filter(fc => !fc.loop.some(id => exclude.includes(id))).map(fc => ({ id: fc.id, pts: fc.loop.map(id => toView(f, this.sc.p(id))) }));
   }
   /**
-   * Куда встанет точка. Плоский вид — в рабочей плоскости (глубина depth, обычно — через последнюю точку цепочки или
-   * через выбранное): узел на плоскости — соединиться, узел с другой глубины — его проекция. 3D — узел, ось от
-   * предыдущей точки (from), грань, уровень предыдущей точки. exclude — узлы, которые сейчас тянут (точка и едущие с
-   * ней — угол ровной стены на плане): к ним не прилипают и опорными они не становятся, иначе точка цеплялась бы за себя.
+   * Куда встанет точка (решения 054, 059). Плоский вид — в рабочей плоскости (глубина depth, обычно — через последнюю
+   * точку цепочки или через выбранное): узел на плоскости — соединиться, узел с другой глубины — его проекция; линии —
+   * как видно. 3D — узел, ось от предыдущей точки (from), грань, уровень предыдущей точки; линии — лежащие в плоскости.
+   * Ведут: опорные точки, от предыдущей — параллель и перпендикуляр к линиям у неё, к линиям цепочки и к опорным линиям,
+   * продолжения опорных линий. exclude — узлы, которые сейчас тянут (точка и едущие с ней — угол ровной стены на плане):
+   * к ним и к их линиям не прилипают и опорными они не становятся, иначе точка цеплялась бы за себя.
    */
   snapAt(x: number, y: number, exclude: string[] = [], from?: V3, depth?: number): Snap | null {
-    const B = this.B(); const prev = from ?? (this.chain ? this.chainFrom() : undefined);
+    const B = this.B(), f = this.frame(), prev = from ?? (this.chain ? this.chainFrom() : undefined);
     const nodes = this.pts().filter(p => !exclude.includes(p.id)), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
-    this.acquire(nodes, x, y);
-    const refs = this.refPts(prev, exclude), trackPx = this.snapPx(appCfg.snapTrackPx);
-    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { refs, step, nodePx, trackPx, grid: true });
-    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { from: prev, refs, step, nodePx, axisPx: this.snapPx(appCfg.snapAxisPx), trackPx });
+    const free = [...this.sc.lines.values()].filter(l => !exclude.includes(l.a) && !exclude.includes(l.b));
+    const seg = (id: string): [V3, V3] | null => { const l = this.sc.lines.get(id); return l && !exclude.includes(l.a) && !exclude.includes(l.b) ? [toView(f, this.sc.p(l.a)), toView(f, this.sc.p(l.b))] : null; };
+    const segs: Seg[] = free.map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) }));
+    const linePx = this.snapPx(appCfg.snapLinePx), trackPx = this.snapPx(appCfg.snapTrackPx);
+    this.acquire(nodes, segs, x, y, linePx);
+    const at = this.chain?.node, own = at ? free.filter(l => l.a === at || l.b === at).map(l => l.id) : [];
+    const dirs = [...new Set([...own, ...(this.chain?.lines ?? []), ...this.refLines])].map(seg).filter((v): v is [V3, V3] => !!v);
+    const ext = this.refLines.map(seg).filter((v): v is [V3, V3] => !!v);
+    const ctx = { refs: this.refPts(prev, exclude), dirs, ext, segs, step, nodePx, trackPx, linePx };
+    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { ...ctx, prev, grid: true });
+    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { ...ctx, from: prev, axisPx: this.snapPx(appCfg.snapAxisPx) });
   }
   /**
-   * Опорные точки (решение 054, как в AutoCAD, SketchUp, Fusion): провёл курсор или палец мимо точки (ближе refPx) — она
-   * стала опорной, помнятся последние refsMax. Живут, пока нажат инструмент или идёт одно перетаскивание.
+   * Опорные (решения 054, 059, как в AutoCAD, SketchUp, Fusion): провёл курсор или палец мимо точки (ближе refPx) — она
+   * стала опорной; коснулся линии (ближе linePx — туда, где точка на неё встаёт) — линия стала опорной. Помнятся последние
+   * refsMax точек и столько же линий; живут, пока нажат инструмент или идёт одно перетаскивание.
    */
-  acquire(nodes: Pt[], x: number, y: number): void {
+  acquire(nodes: Pt[], segs: Seg[], x: number, y: number, linePx: number): void {
     const B = this.B(), r = this.snapPx(appCfg.refPx); let best: { id: string; d: number } | null = null;
     for (const p of nodes) { const s = project(this.cam, B, p.q), d = Math.hypot(s.x - x, s.y - y); if (s.z > NEAR_MM && d <= r && (!best || d < best.d)) best = { id: p.id, d }; }
     if (best && this.refs[0] !== best.id) this.refs = [best.id, ...this.refs.filter(id => id !== best!.id)].slice(0, appCfg.refsMax);
+    const line = pickList(this.cam, B, [], segs, [], x, y, { nodePx: 0, linePx })[0];
+    if (line && this.refLines[0] !== line.id) this.refLines = [line.id, ...this.refLines.filter(id => id !== line.id)].slice(0, appCfg.refsMax);
   }
+  /** Забыть опорные точки и линии. */
+  unref(): void { this.refs = []; this.refLines = []; }
   /** Опорные точки сейчас: предыдущая (от неё — ортогональ), точки начатой цепочки, взятые курсором; без той, что тянут. */
   refPts(prev?: V3, exclude: string[] = []): V3[] {
     const f = this.frame(), ids = new Set<string>(this.refs);
@@ -241,12 +260,57 @@ export class App {
     const out = [...ids].filter(id => !exclude.includes(id) && this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id)));
     return prev ? [prev, ...out] : out;
   }
+  /**
+   * Узел точки шага (внутри change): стоящий узел; точка на линиях чертежа (snap.lines) — линии делятся в ней, точка с
+   * ними соединена (splitAt), но ровную стену точка не ломает: на плане её линия делится новым углом (стена остаётся
+   * ровной), на других видах точка лежит на ребре стены, не деля его (сущность главнее, 059); иначе — новый узел.
+   */
+  place(s: { q: V3; node?: string | null; lines?: string[] }): string {
+    return s.node ?? this.joinAt(s.q, s.lines ?? []) ?? this.sc.node(fromView(this.frame(), s.q));
+  }
+  /** Точка q (координаты вида) на линиях lines: делит их по правилу place; ответ — узел в ней, null — не с чем соединиться. */
+  joinAt(q: V3, lines: string[]): string | null {
+    let id: string | null = null;
+    for (const lid of lines) {
+      if (!isPlan(this.look) && this.wallOf(lid)) continue;
+      const n = this.splitAt(lid, q); if (n && id && n !== id) mergeNodes(this.sc, id, n); else id ??= n;
+    }
+    return id;
+  }
+  /** Ровная стена, чья это линия (низ, верх или ребро), и отрезок змейки по низу или верху (i, −1 — ребро). */
+  wallOf(lid: string): { w: WallRec; i: number } | null {
+    const l = this.sc.lines.get(lid); if (!l) return null;
+    const ends = (u: string, v: string) => (l.a === u && l.b === v) || (l.a === v && l.b === u);
+    for (const w of this.z.walls) {
+      if (![...w.bottom, ...w.top].includes(l.a) || ![...w.bottom, ...w.top].includes(l.b)) continue;
+      const i = w.bottom.findIndex((b, i) => { const j = (i + 1) % w.bottom.length; return i < w.faces.length && (ends(b, w.bottom[j]!) || ends(w.top[i]!, w.top[j]!)); });
+      if (i >= 0 || w.bottom.some((b, k) => ends(b, w.top[k]!))) return { w, i };
+    }
+    return null;
+  }
+  /**
+   * Точка на линии (решения 056, 059), q — в координатах вида: линия делится в ней, грани с этим ребром получают точку.
+   * Ровная стена на плане — новый угол ребром (низ и верх), стена остаётся ровной; на других видах — точка, стена
+   * становится линиями и гранями (как при перетаскивании, 052). Ответ — узел в этой точке (у конца — сам конец, null —
+   * линию делить нельзя: она часть объекта).
+   */
+  splitAt(lid: string, q: V3): string | null {
+    const l = this.sc.lines.get(lid); if (!l) return null;
+    const f = this.frame(), wall = isPlan(this.look) ? this.wallOf(lid) : null;
+    if (wall && wall.i >= 0) {                                         // доля вдоль отрезка змейки — по плану (верх над низом)
+      const n = wall.w.bottom.length, b0 = toView(f, this.sc.p(wall.w.bottom[wall.i]!)), b1 = toView(f, this.sc.p(wall.w.bottom[(wall.i + 1) % n]!));
+      const e = [b1[0] - b0[0], b1[1] - b0[1]], L = Math.hypot(e[0]!, e[1]!), t = ((q[0] - b0[0]) * e[0]! + (q[1] - b0[1]) * e[1]!) / (L * L);
+      return t * L <= this.sc.snapTol ? wall.w.bottom[wall.i]! : (1 - t) * L <= this.sc.snapTol ? wall.w.bottom[(wall.i + 1) % n]! : wallSplit(this.sc, wall.w, wall.i, t);
+    }
+    const p = fromView(f, q), A = this.sc.p(l.a), Z = this.sc.p(l.b);
+    return splitLine(this.sc, lid, p) ?? (norm(sub(p, A)) <= this.sc.snapTol ? l.a : norm(sub(p, Z)) <= this.sc.snapTol ? l.b : null);
+  }
 
   /** Нажатый инструмент. */
   current(): Tool | null { return toolById(this.tool); }
   /** Нажать или отжать инструмент: цепочка и поле длины сбрасываются. */
   setTool(id: string | null): void {
-    this.tool = this.tool === id ? null : id; this.chain = null; this.held.clear(); this.snap = null; this.aim = null; this.refs = []; this.notice = ''; this.edit.close();
+    this.tool = this.tool === id ? null : id; this.chain = null; this.held.clear(); this.snap = null; this.aim = null; this.unref(); this.notice = ''; this.edit.close();
     this.current()?.activate?.(this); this.render();
   }
 
@@ -268,7 +332,7 @@ export class App {
 
   /** Начало цепочки: выбор сбрасывается — дальше выбрано то, что рисуешь. */
   startChain(s: Snap): void {
-    this.chain = { node: s.node ?? null, q: s.q, first: s.node ?? null, count: 0, lines: [] }; this.held.clear(); this.aim = null;
+    this.chain = { node: s.node ?? null, q: s.q, on: s.lines, first: s.node ?? null, count: 0, lines: [] }; this.held.clear(); this.aim = null;
     this.sel = new Set(); this.render();
   }
   selIds(kind: 'n' | 'l' | 'f'): string[] {
@@ -330,20 +394,8 @@ export class App {
     let q = add(A, scale(sub(Z, A), Math.max(0, Math.min(1, t))));     // ближайшее к лучу под касанием (и в перспективе)
     const d = sub(Z, A), k = [0, 1, 2].find(i => Math.abs(d[i]!) > norm(d) * (1 - 1e-6));
     if (k !== undefined) { const st = this.step(), v = Math.round(q[k]! / st) * st; if ((v - A[k]!) * (v - Z[k]!) < 0) { q = [...q] as V3; q[k] = v; } }
-    const plan = isPlan(this.look), wall = plan ? this.z.walls.map(w => ({ w, i: w.bottom.findIndex((b, i) => {
-      const j = (i + 1) % w.bottom.length; if (i >= w.faces.length) return false;
-      const ends = (u: string, v: string) => (l.a === u && l.b === v) || (l.a === v && l.b === u);
-      return ends(b, w.bottom[j]!) || ends(w.top[i]!, w.top[j]!);
-    }) })).find(x => x.i >= 0) : undefined;
     let nid: string | null = null;
-    const done = this.change(() => {
-      if (wall) {                                                      // доля вдоль отрезка змейки — по плану (верх над низом)
-        const b0 = toView(f, this.sc.p(wall.w.bottom[wall.i]!)), b1 = toView(f, this.sc.p(wall.w.bottom[(wall.i + 1) % wall.w.bottom.length]!));
-        const e = [b1[0] - b0[0], b1[1] - b0[1]], t = ((q[0] - b0[0]) * e[0]! + (q[1] - b0[1]) * e[1]!) / (e[0]! ** 2 + e[1]! ** 2);
-        nid = wallSplit(this.sc, wall.w, wall.i, t);
-      } else nid = splitLine(this.sc, lid, fromView(f, q));
-      return !!nid;
-    });
+    const done = this.change(() => { nid = this.splitAt(lid, q); return !!nid; });
     if (!done || !nid || !this.sc.nodes.has(nid)) return false;
     this.sel = new Set([`n:${nid}`]); this.notice = ''; this.render(); return true;
   }
