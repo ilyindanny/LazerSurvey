@@ -23,7 +23,7 @@ canvas#plan { position: absolute; inset: 0; width: 100%; height: 100%; touch-act
 #info .m { color: var(--textMuted); }
 #info .notice { color: var(--textPrimary); font-weight: 600; white-space: normal; line-height: 18px; }
 .finish { flex: none; border: 0; border-radius: 12px; padding: 10px; font: 600 14px var(--font); background: var(--snapGuide); color: var(--textPrimary); cursor: pointer; }
-#props { flex: 0 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+#props { flex: none; display: flex; flex-direction: column; gap: 4px; }   /* не сжимается в ноль: не влезло — листается всё меню */
 #props .m { font-size: 13px; color: var(--textMuted); }
 .hdr .lbl { color: var(--textPrimary); font-weight: 600; }
 .vrow { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 4px; align-items: center; }
