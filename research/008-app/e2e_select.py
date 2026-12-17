@@ -25,7 +25,7 @@ with sync_playwright() as p:
     ctx, pg, errors = page(viewport={'width': 1366, 'height': 900})
     S = lambda js, arg=None: pg.evaluate(js, arg)
     at = lambda q: S(f"window.__scr({json.dumps(q)})")
-    def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.render(); }})()")
+    def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
     def drag(p0, p1):
         pg.mouse.move(*p0); pg.mouse.down(); pg.mouse.move((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, steps=4); pg.mouse.move(*p1, steps=4); pg.mouse.up()
     nodes = lambda: S("[...window.__app.sc.nodes.keys()].map(id => window.__v(id))")
@@ -83,7 +83,7 @@ with sync_playwright() as p:
     ctx, pg, errors = page(**p.devices['iPhone 13'])
     S = lambda js, arg=None: pg.evaluate(js, arg)
     ids = S(LINES, SQUARE)
-    S("(() => { const a = window.__app; a.go3d(); Object.assign(a.cam, { yaw: 0.4, pitch: 0.4, s: 0.2 }); const B = a.B(), q = [1000, 0, 1000]; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 400 - a.cam.s*d(q, B.r); a.cam.cy = 250 + a.cam.s*d(q, B.u); a.render(); })()")
+    S("(() => { const a = window.__app; a.go3d(); Object.assign(a.cam, { yaw: 0.4, pitch: 0.4, s: 0.2 }); const B = a.B(), q = [1000, 0, 1000]; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 400 - a.cam.s*d(q, B.r); a.cam.cy = 250 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); })()")
     before = S("[...window.__app.sc.nodes.keys()].map(id => window.__v(id))"); yaw0 = S("window.__app.cam.yaw")
     x, y = S("window.__scr([1000, 0, 1000])")                     # касания CDP — в точках раскладки, как и экран чертежа
     cdp = ctx.new_cdp_session(pg)
@@ -113,9 +113,9 @@ with sync_playwright() as p:
     check(S("window.__app.sc.lines.size") == n0 + 2, 'касание с дрожью пальца ставит точку')
     pg.screenshot(path=f'{OUT}/sel_phone_line.png')
     pg.tap('button[data-act="finish"]'); S("window.__app.sel.clear(); window.__app.render()")
-    walls = S(FACES, [[[0, -y, 0], [2000, -y, 0], [2000, -y, 2000], [0, -y, 2000]] for y in (3000, 4000)])
-    S("(() => { const a = window.__app; a.go3d(); Object.assign(a.cam, { yaw: 0.3, pitch: 0.25, s: 0.15 }); const B = a.B(), q = [1000, -3500, 1000]; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 400 - a.cam.s*d(q, B.r); a.cam.cy = 300 + a.cam.s*d(q, B.u); a.render(); })()")
-    x, y = S("window.__scr([1000, -3000, 1000])"); got = []
+    walls = S(FACES, [[[10000, -y, 0], [12000, -y, 0], [12000, -y, 2000], [10000, -y, 2000]] for y in (3000, 4000)])   # в стороне от прежних линий
+    S("(() => { const a = window.__app; a.go3d(); Object.assign(a.cam, { yaw: 0.3, pitch: 0.25, s: 0.15 }); const B = a.B(), q = [11000, -3500, 1000]; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 400 - a.cam.s*d(q, B.r); a.cam.cy = 300 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); })()")
+    x, y = S("window.__scr([11000, -3000, 700])"); got = []                 # ниже верха дальней стены: в перспективе её верх виден сквозь ближнюю
     for dx, dy in [(0, 0), (9, -6), (-6, 9)]:                     # палец каждый раз чуть мимо (2–3 пункта)
         cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': pt(x + dx, y + dy)})
         cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); pg.wait_for_timeout(30)

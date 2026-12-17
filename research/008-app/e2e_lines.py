@@ -5,8 +5,7 @@ from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
-INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
-  const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; };
+INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app.screenOf(q);
   window.__v = (id) => { const a = window.__app, f = a.frame(), p = a.sc.p(id), r = [0,1,2].map(k => p[k] - f.origin[k]);
     const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)].map(x => Math.round(x * 10) / 10); }; }"""
 with sync_playwright() as p:
@@ -21,7 +20,7 @@ with sync_playwright() as p:
     def drag(q0, q1):
         x0, y0 = at(q0); x1, y1 = at(q1); pg.mouse.move(x0, y0); pg.mouse.down()
         pg.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, steps=4); pg.mouse.move(x1, y1, steps=4); pg.mouse.up()
-    def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.render(); }})()")
+    def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
     views = lambda: S("[...window.__app.sc.nodes.keys()].map(id => window.__v(id))")
     node_at = lambda q: S(f"[...window.__app.sc.nodes.keys()].find(id => JSON.stringify(window.__v(id)) === JSON.stringify({json.dumps(q)})) || null")
     lines_at = lambda nid: S(f"[...window.__app.sc.lines.values()].filter(l => l.a === '{nid}' || l.b === '{nid}').length")

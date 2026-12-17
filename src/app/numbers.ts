@@ -23,6 +23,7 @@ export class Numbers {
     if (app.chain) out.push({ key: 'len', label: 'Длина', value: app.held.get('len') ?? null, step: true, set: v => app.hold('len', v) });
     out.push(...(app.current()?.fields?.(app) ?? []));
     for (const t of TOOLS) out.push(...(t.selFields?.(app) ?? []));
+    if (!app.look && !app.anim) out.push({ key: 'fov', label: 'Перспектива', value: app.fov3d, set: v => app.setFov(v) });   // в 3D (057)
     return out;
   }
   field(key: string | null): Field | undefined { return key ? this.fields().find(f => f.key === key) : undefined; }

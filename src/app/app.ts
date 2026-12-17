@@ -11,20 +11,27 @@ import { add, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
-import { AXES, axisView, basis, isPlan, newell, project, type Basis, type Cam, type Turn, type View } from './camera.ts';
+import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit } from './field.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
 import { draw, type Colors } from './render.ts';
-import { boxPick, gridStep, pickList, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
+import { alongRay, boxPick, gridStep, pickList, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
 import { flatCells, loopOf, wallSplit } from './tools/ops.ts';
 import type { Tool } from './tools/tool.ts';
 import { Views } from './views.ts';
 
 const deg = (d: number) => (d * Math.PI) / 180;
+
+const FOV_KEY = 'laser-survey-app.fov';
+/** Перспектива в 3D — с прошлого раза (настройка этого браузера, не чертежа). */
+function storedFov(): number {
+  try { const v = localStorage.getItem(FOV_KEY); if (v !== null && Number(v) >= 0) return Number(v); } catch { /* нет хранилища */ }
+  return appCfg.view3dFovDeg;
+}
 
 export class App {
   root: HTMLElement; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D;
@@ -46,7 +53,9 @@ export class App {
   /** Последнее касание для выбора: где, что было под ним и что из этого взято (для перебора наложенного). */
   cycle: { x: number; y: number; i: number; n: number; got: string } | null = null;
   /** Плавный поворот камеры между видами; время — в настройках. */
-  anim: { from: Turn; to: Turn; s0: number; s1: number; p: V3; x0: number; y0: number; x1: number; y1: number; t0: number; ms: number; target: View | null } | null = null;
+  anim: { from: Turn; to: Turn; s0: number; s1: number; fov0: number; fov1: number; p: V3; x0: number; y0: number; x1: number; y1: number; t0: number; ms: number; target: View | null } | null = null;
+  /** Перспектива в 3D (решение 057): угол обзора по ширине экрана, градусы; 0 — без перспективы. Запоминается в браузере. */
+  fov3d: number = storedFov();
   turnMs: number = appCfg.viewTurnMs;
   /** Обычный 3D — поворот, к которому чуть подкручивается вид при переходе в 3D. */
   readonly std: Turn = { yaw: deg(appCfg.view3dYawDeg), pitch: deg(appCfg.view3dPitchDeg) };
@@ -162,7 +171,7 @@ export class App {
     const B = this.B(), f = this.frame(), r = this.snapPx(appCfg.snapNodePx); let best: { id: string; d: number; z: number } | null = null;
     for (const id of this.parts().nodes) {
       const p = project(this.cam, B, toView(f, this.sc.p(id))), d = Math.hypot(p.x - x, p.y - y);
-      if (d <= r && (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && p.d < best.z))) best = { id, d, z: p.d };
+      if (p.z > NEAR_MM && d <= r && (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && p.d < best.z))) best = { id, d, z: p.d };
     }
     return best?.id ?? null;
   }
@@ -215,7 +224,7 @@ export class App {
    */
   acquire(nodes: Pt[], x: number, y: number): void {
     const B = this.B(), r = this.snapPx(appCfg.refPx); let best: { id: string; d: number } | null = null;
-    for (const p of nodes) { const s = project(this.cam, B, p.q), d = Math.hypot(s.x - x, s.y - y); if (d <= r && (!best || d < best.d)) best = { id: p.id, d }; }
+    for (const p of nodes) { const s = project(this.cam, B, p.q), d = Math.hypot(s.x - x, s.y - y); if (s.z > NEAR_MM && d <= r && (!best || d < best.d)) best = { id: p.id, d }; }
     if (best && this.refs[0] !== best.id) this.refs = [best.id, ...this.refs.filter(id => id !== best!.id)].slice(0, appCfg.refsMax);
   }
   /** Опорные точки сейчас: предыдущая (от неё — ортогональ), точки начатой цепочки, взятые курсором; без той, что тянут. */
@@ -307,9 +316,8 @@ export class App {
     const lines = hits.filter(h => h.kind === 'line').map(h => h.id);
     const lid = lines.find(id => this.sel.has(`l:${id}`)) ?? lines[0]; if (!lid) return false;
     const f = this.frame(), B = this.B(), l = this.sc.lines.get(lid)!, A = toView(f, this.sc.p(l.a)), Z = toView(f, this.sc.p(l.b));
-    const pa = project(this.cam, B, A), pz = project(this.cam, B, Z), dx = pz.x - pa.x, dy = pz.y - pa.y, L2 = dx * dx + dy * dy;
-    if (L2 < 1e-9) return false;                                       // линия смотрит на тебя — точки на ней не показать
-    let q = add(A, scale(sub(Z, A), Math.max(0, Math.min(1, ((x - pa.x) * dx + (y - pa.y) * dy) / L2))));
+    const t = alongRay(this.cam, B, x, y, A, sub(Z, A)); if (t === null) return false;   // линия вдоль взгляда — точки на ней не показать
+    let q = add(A, scale(sub(Z, A), Math.max(0, Math.min(1, t))));     // ближайшее к лучу под касанием (и в перспективе)
     const d = sub(Z, A), k = [0, 1, 2].find(i => Math.abs(d[i]!) > norm(d) * (1 - 1e-6));
     if (k !== undefined) { const st = this.step(), v = Math.round(q[k]! / st) * st; if ((v - A[k]!) * (v - Z[k]!) < 0) { q = [...q] as V3; q[k] = v; } }
     const plan = isPlan(this.look), wall = plan ? this.z.walls.map(w => ({ w, i: w.bottom.findIndex((b, i) => {
@@ -329,6 +337,18 @@ export class App {
     if (!done || !nid || !this.sc.nodes.has(nid)) return false;
     this.sel = new Set([`n:${nid}`]); this.notice = ''; this.render(); return true;
   }
+  /**
+   * Перспектива в 3D (057): угол обзора в градусах, 0 — без перспективы; запоминается. В 3D меняется сразу, середина
+   * выбранного (или чертежа) стоит на экране на месте.
+   */
+  setFov(v: number): string | void {
+    if (v < 0 || v > 120) return 'Перспектива — от 0 до 120°';
+    this.fov3d = v; try { localStorage.setItem(FOV_KEY, String(v)); } catch { /* не запомнится — не беда */ }
+    if (!this.look && !this.anim) { const B = this.B(); regauge(this.cam, B, dot(this.views.pivot(), B.f)); this.cam.fov = (v * Math.PI) / 180; }
+    this.render();
+  }
+  /** Где на экране точка вида (для проверок в браузере): с перспективой, как её рисует render. */
+  screenOf(q: V3): [number, number] { const p = project(this.cam, this.B(), q); return [p.x, p.y]; }
   /** Рамка выбора по экранным точкам (snap.ts, boxPick). */
   boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] { return boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1); }
   /** Что под курсором: первое из списка, части выбранного — первыми. */
@@ -397,6 +417,7 @@ export class App {
   resize(): void {
     const r = this.root.getBoundingClientRect(); const dpr = window.devicePixelRatio || 1;
     if (this.w && this.h) { this.cam.cx += (r.width - this.w) / 2; this.cam.cy += (r.height - this.h) / 2; }
+    const a = this.views.area(); this.cam.px = a.x + a.w / 2; this.cam.py = a.y + a.h / 2; this.cam.pw = a.w / 2;   // глаз — в середину места под чертёж
     this.w = r.width; this.h = r.height;
     this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

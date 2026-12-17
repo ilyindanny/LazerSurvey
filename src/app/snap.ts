@@ -1,6 +1,6 @@
 // Куда встанет точка и что под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
-import { newell, project, unproject, type Basis, type Cam } from './camera.ts';
+import { clipPoly, clipSeg, newell, NEAR_MM, project, ray, unproject, type Basis, type Cam } from './camera.ts';
 import { triangulate } from '../engine/field.ts';
 import { FLAT_MM, faceFrame, flatness, to2 } from '../engine/scene.ts';
 
@@ -17,27 +17,41 @@ export interface Poly { id: string; pts: V3[] }
  */
 export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'track' | 'face' | 'grid' | 'free' | 'held'; axis?: 0 | 1 | 2; of?: string; guides?: [V3, V3][]; aim?: V3 }
 
-/** Точка на луче взгляда под курсором, где он пересекает плоскость n·p = c (null — луч вдоль плоскости). */
+/** Точка на луче взгляда под курсором, где он пересекает плоскость n·p = c (null — луч вдоль плоскости или за спиной). */
 export function rayPlane(cam: Cam, B: Basis, x: number, y: number, n: V3, c: number): V3 | null {
-  const a = (x - cam.cx) / cam.s, b = (cam.cy - y) / cam.s, nf = dot(n, B.f);
-  if (Math.abs(nf) < 1e-9) return null;
-  const d = (c - a * dot(n, B.r) - b * dot(n, B.u)) / nf;
-  return [0, 1, 2].map(k => a * B.r[k]! + b * B.u[k]! + d * B.f[k]!) as V3;
+  const r = ray(cam, B, x, y), nd = dot(n, r.dir); if (Math.abs(nd) < 1e-9) return null;
+  const q = add(r.o, scale(r.dir, (c - dot(n, r.o)) / nd));
+  return project(cam, B, q).z > NEAR_MM ? q : null;
+}
+
+/**
+ * Как на экране видна прямая через T вдоль dir: расстояние до неё от точки экрана (x, y) в пикселях; не видна —
+ * бесконечность. Прямая и в перспективе видна прямой — хватает двух её точек.
+ */
+export function screenDist(cam: Cam, B: Basis, x: number, y: number, T: V3, dir: V3): number {
+  const a = project(cam, B, T); if (a.z <= NEAR_MM) return Infinity;
+  const k = 10 / Math.max(norm(dir), 1e-12); let b = project(cam, B, add(T, scale(dir, k)));
+  if (b.z <= NEAR_MM) b = project(cam, B, add(T, scale(dir, -k)));
+  const vx = b.x - a.x, vy = b.y - a.y, L = Math.hypot(vx, vy);
+  return L < 1e-9 ? Math.hypot(x - a.x, y - a.y) : Math.abs((x - a.x) * vy - (y - a.y) * vx) / L;
+}
+
+/** Где на прямой p0 + e·t ближе всего к лучу взгляда под (x, y): t; null — прямая идёт вдоль луча. */
+export function alongRay(cam: Cam, B: Basis, x: number, y: number, p0: V3, e: V3): number | null {
+  const r = ray(cam, B, x, y), w = sub(p0, r.o), a = dot(e, e), b = dot(e, r.dir), c = dot(r.dir, r.dir), d = dot(e, w), f = dot(r.dir, w);
+  const den = a * c - b * b; return den < 1e-12 * a * c ? null : (b * f - c * d) / den;
 }
 
 /** Узел под курсором: ближе всех на экране; совпали на экране (в пределах пикселя) — ближе к глубине pref. */
 function nearNode(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number, px: number, pref: number): { p: Pt; d: number; z: number } | null {
   let best: { p: Pt; d: number; z: number } | null = null;
   for (const p of nodes) {
-    const s = project(cam, B, p.q); const d = Math.hypot(s.x - x, s.y - y); if (d > px) continue;
+    const s = project(cam, B, p.q); const d = Math.hypot(s.x - x, s.y - y); if (d > px || s.z <= NEAR_MM) continue;   // за спиной не видно
     const z = Math.abs(s.d - pref);
     if (!best || d < best.d - 1 || (Math.abs(d - best.d) <= 1 && z < best.z)) best = { p, d, z };
   }
   return best;
 }
-
-/** На сколько пикселей уходит точка на экране при сдвиге на 1 мм вдоль e. */
-const onScreen = (cam: Cam, B: Basis, e: V3) => ({ x: cam.s * dot(e, B.r), y: -cam.s * dot(e, B.u) });
 
 /**
  * Точка на плоскости-носителе (решение 054): рабочая плоскость вида, уровень в 3D, грань. raw — точка плоскости под
@@ -47,12 +61,11 @@ const onScreen = (cam: Cam, B: Basis, e: V3) => ({ x: cam.s * dot(e, B.r), y: -c
  * (её основания на плоскости) к найденной.
  */
 export function onPlane(cam: Cam, B: Basis, raw: V3, n: V3, axes: V3[], refs: V3[], step: number, trackPx: number): { q: V3; guides: [V3, V3][]; tracked: boolean } {
-  let q = raw; const from: V3[] = [];
+  let q = raw; const from: V3[] = [], s = project(cam, B, raw);
   for (const e of axes) {
-    const c = dot(raw, e), ve = onScreen(cam, B, e), vd = onScreen(cam, B, cross(n, e)), L = Math.hypot(vd.x, vd.y);
-    const k = L > 1e-9 ? Math.abs(ve.x * vd.y - ve.y * vd.x) / L : 0;            // пикселей на мм поперёк следа
+    const c = dot(raw, e), along = cross(n, e);                                // след опорной — прямая в плоскости вдоль along
     let best: { R: V3; d: number } | null = null;
-    if (k > 1e-9) for (const R of refs) { const d = Math.abs(dot(R, e) - c) * k; if (d <= trackPx && (!best || d < best.d - 1e-9)) best = { R, d }; }
+    for (const R of refs) { const d = screenDist(cam, B, s.x, s.y, add(raw, scale(e, dot(R, e) - c)), along); if (d <= trackPx && (!best || d < best.d - 1e-9)) best = { R, d }; }
     const v = best ? dot(best.R, e) : step > 0 ? Math.round(c / step) * step : c;
     q = add(q, scale(e, v - c)); if (best) from.push(best.R);
   }
@@ -96,17 +109,21 @@ export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number
   const n = nearNode(cam, B, nodes, x, y, opts.nodePx, NEAR);  // совпали на экране — ближний к тебе
   if (n) return { q: n.p.q, node: n.p.id, kind: 'node' };
   const from = opts.from, step = opts.step;
-  if (from) {
-    const P0 = project(cam, B, from); let best: { k: 0 | 1 | 2; d: number; t: number; L: number } | null = null;
+  const P0 = from ? project(cam, B, from) : null;
+  if (from && P0 && P0.z > NEAR_MM) {
+    const scr = (q: V3) => project(cam, B, q), px = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+    const ks = px(P0, scr(add(from, scale(B.r, 10)))) / 10;          // пикселей на мм у предыдущей точки
+    let best: { k: 0 | 1 | 2; d: number; t: number } | null = null;
     AX.forEach((e, k) => {
-      const v = onScreen(cam, B, e), L = Math.hypot(v.x, v.y); if (L < 0.05 * cam.s) return;   // ось смотрит на тебя
-      const t = ((x - P0.x) * v.x + (y - P0.y) * v.y) / (L * L), d = Math.abs((x - P0.x) * v.y - (y - P0.y) * v.x) / L;
-      if (d <= opts.axisPx && (!best || d < best.d)) best = { k: k as 0 | 1 | 2, d, t, L };
+      const P1 = scr(add(from, scale(e, 10))); if (P1.z <= NEAR_MM || px(P0, P1) < 0.05 * ks * 10) return;   // ось смотрит на тебя
+      const d = screenDist(cam, B, x, y, from, e), t = alongRay(cam, B, x, y, from, e);
+      if (t !== null && d <= opts.axisPx && (!best || d < best.d)) best = { k: k as 0 | 1 | 2, d, t };
     });
     if (best) {
-      const b = best as { k: 0 | 1 | 2; t: number; L: number }; let ref: V3 | null = null, dr = Infinity;
+      const b = best as { k: 0 | 1 | 2; t: number }, at = scr(add(from, scale(AX[b.k]!, b.t))); let ref: V3 | null = null, dr = Infinity;
       for (const R of opts.refs) {                                    // длина до уровня опорной точки по этой оси
-        const tR = R[b.k] - from[b.k], d = Math.abs(b.t - tR) * b.L; if (Math.abs(tR) > 0.5 && d <= opts.trackPx && d < dr) { ref = R; dr = d; }
+        const tR = R[b.k] - from[b.k], pR = scr(add(from, scale(AX[b.k]!, tR))), d = px(pR, at);
+        if (Math.abs(tR) > 0.5 && pR.z > NEAR_MM && d <= opts.trackPx && d < dr) { ref = R; dr = d; }
       }
       const t = ref ? ref[b.k] - from[b.k] : step > 0 ? Math.round(b.t / step) * step : b.t, q = add(from, scale(AX[b.k]!, t));
       return { q, kind: 'axis', axis: b.k, guides: ref ? [[ref, q]] : [] };
@@ -119,9 +136,9 @@ export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number
   };
   const f = pickFace(cam, B, faces, x, y);
   if (f) { const pts = faces.find(p => p.id === f)!.pts; const nn = unit(newell(pts)); const s = at(rayPlane(cam, B, x, y, nn, dot(nn, pts[0]!)), nn, 'face'); if (s) return s; }
-  const o = from ?? [0, 0, 0];
-  if (Math.abs(B.f[2]) > 0.1) return at(rayPlane(cam, B, x, y, [0, 0, 1], o[2]), [0, 0, 1], 'plane');   // уровень предыдущей точки
-  const h = unit([B.f[0], B.f[1], 0]); return at(rayPlane(cam, B, x, y, h, dot(h, o)), h, 'plane');       // вертикаль лицом к тебе
+  const o = from ?? [0, 0, 0], v = unit(ray(cam, B, x, y).dir);       // луч взгляда под курсором (в перспективе свой у каждой точки)
+  if (Math.abs(v[2]) > 0.1) return at(rayPlane(cam, B, x, y, [0, 0, 1], o[2]), [0, 0, 1], 'plane');   // уровень предыдущей точки
+  const h = unit([v[0], v[1], 0]); return at(rayPlane(cam, B, x, y, h, dot(h, o)), h, 'plane');       // вертикаль лицом к тебе
 }
 
 /** Что выбрано и его части: узлы выбранного (у линии — концы, у грани — углы) и линии (у грани — её рёбра). */
@@ -152,23 +169,23 @@ export function pickList(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], faces: Po
   const ns: C[] = [], ls: C[] = [], fs: C[] = [];
   for (const p of nodes) {
     const s = project(cam, B, p.q), d = Math.hypot(s.x - x, s.y - y);
-    if (d <= o.nodePx) ns.push({ hit: { kind: 'node', id: p.id }, cut: away(s.d), d, z: s.d, L: 0 });
+    if (d <= o.nodePx && s.z > NEAR_MM) ns.push({ hit: { kind: 'node', id: p.id }, cut: away(s.d), d, z: s.d, L: 0 });
   }
   for (const l of segs) {
-    const a = project(cam, B, l.a), b = project(cam, B, l.b), ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
+    const c = clipSeg(cam, B, l.a, l.b); if (!c) continue;            // видимая часть: за спиной глаза — отсечено
+    const a = project(cam, B, c[0]), b = project(cam, B, c[1]), ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
     const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / L2)) : 0, d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y);
-    if (d <= o.linePx) ls.push({ hit: { kind: 'line', id: l.id }, cut: away(Math.max(a.d, b.d)), d, z: a.d + t * (b.d - a.d), L: Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]) });
+    if (d <= o.linePx) ls.push({ hit: { kind: 'line', id: l.id }, cut: away(Math.max(dot(l.a, B.f), dot(l.b, B.f))), d, z: a.d + t * (b.d - a.d), L: Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]) });
   }
-  const u = (x - cam.cx) / cam.s, v = (cam.cy - y) / cam.s;
   for (const f of faces) for (const pts of pieces(f.pts)) {
-    const P = pts.map(q => project(cam, B, q));
+    const P = clipPoly(cam, B, pts).map(q => project(cam, B, q)); if (P.length < 3) continue;
     let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
     if (Math.abs(area) / 2 < 20) continue;
     let inside = false;
     for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i]!, b = P[j]!; if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside; }
     if (!inside) continue;
-    const n = newell(pts), nf = dot(n, B.f);           // глубина самой грани под курсором: где луч взгляда пересекает её плоскость
-    const z = Math.abs(nf) > 1e-12 ? (dot(n, pts[0]!) - u * dot(n, B.r) - v * dot(n, B.u)) / nf : P.reduce((s, p) => s + p.d, 0) / P.length;
+    const n = newell(pts), hitq = rayPlane(cam, B, x, y, n, dot(n, pts[0]!));   // глубина самой грани под курсором: где луч её пересекает
+    const z = hitq ? dot(hitq, B.f) : P.reduce((s, p) => s + p.d, 0) / P.length;
     fs.push({ hit: { kind: 'face', id: f.id }, cut: away(z), d: 0, z, L: Math.abs(area) });
   }
   const own = o.prefer ? [...ns.filter(c => o.prefer!.nodes.has(c.hit.id)).sort(cmp), ...ls.filter(c => o.prefer!.lines.has(c.hit.id)).sort(cmp)] : [];
@@ -191,12 +208,12 @@ export function boxPick(cam: Cam, B: Basis, segs: Seg[], faces: Poly[], x0: numb
   const corners = [{ x: l, y: t }, { x: r, y: t }, { x: r, y: b }, { x: l, y: b }];
   const segHits = (p: { x: number; y: number }, q: { x: number; y: number }) => inR(p) || inR(q) || corners.some((c, i) => cross(p, q, c, corners[(i + 1) % 4]!));
   const out: Hit[] = [];
-  for (const s of segs) {
-    const p = project(cam, B, s.a), q = project(cam, B, s.b);
+  for (const s of segs) {                                          // видимые части (за спиной глаза — отсечено)
+    const c = clipSeg(cam, B, s.a, s.b); if (!c) continue; const p = project(cam, B, c[0]), q = project(cam, B, c[1]);
     if (crossing ? segHits(p, q) : inR(p) && inR(q)) out.push({ kind: 'line', id: s.id });
   }
   for (const f of faces) {
-    const P = f.pts.map(q => project(cam, B, q));
+    const P = clipPoly(cam, B, f.pts).map(q => project(cam, B, q)); if (P.length < 3) continue;
     const inside = (x: number, y: number) => { let k = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i]!, c = P[j]!; if ((a.y > y) !== (c.y > y) && x < ((c.x - a.x) * (y - a.y)) / (c.y - a.y) + a.x) k = !k; } return k; };
     const hit = crossing ? P.some((p, i) => segHits(p, P[(i + 1) % P.length]!)) || inside((l + r) / 2, (t + b) / 2) : P.every(inR);
     if (hit) out.push({ kind: 'face', id: f.id });

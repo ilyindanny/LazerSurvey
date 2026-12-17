@@ -18,7 +18,7 @@ with sync_playwright() as p:
         S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(INSTALL)
     at = lambda q: S(f"window.__scr({json.dumps(q)})")
     def click(q): x, y = at(q); pg.mouse.click(x, y)
-    def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.render(); }})()")
+    def center(q): S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
     turn = lambda yaw, pitch: S(f"(() => {{ const a = window.__app; a.go3d(); Object.assign(a.cam, {{ yaw: {yaw}, pitch: {pitch}, s: 0.2 }}); a.render(); }})()")
     ortho = lambda: (pg.click('button[data-act="ortho"]'), S("window.__app.look.name"))[1]
     view_f = lambda: S("window.__app.B().f").copy()

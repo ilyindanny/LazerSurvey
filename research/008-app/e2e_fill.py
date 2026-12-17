@@ -40,7 +40,7 @@ with sync_playwright() as p:
       sc.face(loop); }); a.sel.clear(); a.render(); })()""")
     picked = []
     for yaw in [0.6, 0.6 + 3.14159]:
-        S(f"(() => {{ const a = window.__app, q = [1000, 250, 0]; Object.assign(a.cam, {{ yaw: {yaw}, pitch: 0.5, s: 0.25 }}); const B = a.B(); const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.render(); }})()")
+        S(f"(() => {{ const a = window.__app, q = [1000, 250, 0]; Object.assign(a.cam, {{ yaw: {yaw}, pitch: 0.5, s: 0.25 }}); const B = a.B(); const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
         x, y = S("window.__scr([1000, 250, 0])")
         hit = S(f"window.__app.pickAt({x}, {y})"); picked.append(hit and hit['kind'])
         pg.screenshot(path=f'{OUT}/fill_bent_{len(picked)}.png')

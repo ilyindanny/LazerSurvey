@@ -4,7 +4,7 @@ import { mergeNodes, detachNode } from '../engine/edit.ts';
 import { dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
-import { isPlan, project, wheelPx, wheelZooms, zoomAt } from './camera.ts';
+import { isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
 import { zoneToText } from './doc.ts';
 import { fillLoop } from './tools/ops.ts';
 
@@ -147,9 +147,11 @@ export class Input {
     if (g.kind === 'box') { this.box = { x0: g.x0!, y0: g.y0!, x1: x, y1: y }; app.render(); return; }
     if (g.kind === 'orbit') {
       // модель идёт за пальцем; середина выбранного (или всего чертежа) стоит на экране на месте
-      const c = app.cam, P = g.pivot!, B0 = app.B(); const sx = c.cx + c.s * dot(P, B0.r), sy = c.cy - c.s * dot(P, B0.u);
+      // плоскость резкости — через середину (в перспективе картинка от этого не сдвигается): на ней экран как в
+      // параллельном виде, и середина стоит на месте при любом повороте; глаз ходит вокруг неё на том же расстоянии
+      const c = app.cam, P = g.pivot!, B0 = app.B(); regauge(c, B0, dot(P, B0.f)); const sx = c.cx + c.s * dot(P, B0.r), sy = c.cy - c.s * dot(P, B0.u);
       c.yaw += (x - g.x) * 0.008; c.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, c.pitch + (y - g.y) * 0.008));   // от прямо снизу до прямо сверху
-      const B1 = app.B(); c.cx = sx - c.s * dot(P, B1.r); c.cy = sy + c.s * dot(P, B1.u);
+      const B1 = app.B(); c.fd = dot(P, B1.f); c.cx = sx - c.s * dot(P, B1.r); c.cy = sy + c.s * dot(P, B1.u);
       g.x = x; g.y = y; app.render(); return;
     }
     if (g.kind === 'start') {                                       // кольцо начала едет с тем же прилипанием

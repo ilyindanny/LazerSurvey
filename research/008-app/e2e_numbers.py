@@ -4,8 +4,7 @@ from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
-INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
-  const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; };
+INSTALL = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app.screenOf(q);
   window.__v = (id) => { const a = window.__app, f = a.frame(), p = a.sc.p(id), r = [0,1,2].map(k => p[k] - f.origin[k]);
     const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)].map(x => Math.round(x * 10) / 10); }; }"""
 with sync_playwright() as p:
@@ -20,7 +19,7 @@ with sync_playwright() as p:
     def click(q): x, y = at(q); pg.mouse.click(x, y)
     def hover(q): x, y = at(q); pg.mouse.move(x, y)
     def center(q):                                                # поставить точку чертежа в середину поля (тест не зависит от кадра)
-        S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.render(); }})()")
+        S(f"(() => {{ const a = window.__app, B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
     def zoom_out(): pg.mouse.move(500, 500); pg.keyboard.down('Control'); pg.mouse.wheel(0, 100); pg.keyboard.up('Control')
     views = lambda: [n['q'] for n in S("[...window.__app.sc.nodes.keys()].map(id => ({ q: window.__v(id) }))")]
     fld = lambda key: pg.inner_text(f'button.fld[data-key="{key}"] .pv')
@@ -146,6 +145,9 @@ with sync_playwright() as p:
     for yaw, label in [(0.4, 'с одной стороны'), (3.4, 'с другой стороны')]:
         S(f"window.__app.sel.clear(); window.__app.go3d(); Object.assign(window.__app.cam, {{ yaw: {yaw}, pitch: 0.3 }}); window.__app.render()")
         pt = [mid[0] + 250, mid[1], mid[2] + 450]; center(pt); click(pt)
+        for _ in range(3):                                          # в перспективе перед ней может оказаться другое — касание ещё раз
+            if S("[...window.__app.sel][0]") == f'f:{fid}': break
+            pg.wait_for_timeout(400); click(pt)
         ok_sel = S("[...window.__app.sel][0]") == f'f:{fid}'
         t0 = json.dumps(S("({ yaw: window.__app.cam.yaw, pitch: window.__app.cam.pitch })"))
         pg.click('button[data-act="ortho"]'); side = S("""(() => { const a = window.__app, B = a.B(), t = """ + t0 + """, c = Math.cos(t.pitch), s = Math.sin(t.pitch);

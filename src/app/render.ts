@@ -1,9 +1,9 @@
 // Рисование чертежа на canvas: сетка проекции, грани, линии, узлы, крестик нуля, выделение, прилипание.
 import { FLAT_MM, flatness, type Scene } from '../engine/scene.ts';
-import type { V3 } from '../engine/vec.ts';
+import { add, scale, type V3 } from '../engine/vec.ts';
 import { toView, type ViewFrame } from '../engine/view.ts';
 import sceneCfg from '../config/scene.json' with { type: 'json' };
-import { project, type Basis, type Cam } from './camera.ts';
+import { clipPoly, clipSeg, NEAR_MM, project, type Basis, type Cam } from './camera.ts';
 import { pieces, type Snap } from './snap.ts';
 
 export type Colors = Record<string, string>;
@@ -40,29 +40,32 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   const { sc, frame, cam, B, c } = st;
   ctx.fillStyle = c.canvasBg!; ctx.fillRect(0, 0, st.w, st.h);
   const q = new Map<string, V3>(); for (const n of sc.nodes.values()) q.set(n.id, toView(frame, n.p));
-  const P = (v: V3) => project(cam, B, v);
+  const P = (v: V3) => project(cam, B, v), seen = (v: V3) => P(v).z > NEAR_MM;   // за спиной глаза (перспектива) — не видно
+  /** Отрезок как он виден: отсечён по ближней плоскости; весь за спиной — не рисуется. */
+  const seg = (a: V3, b: V3, move = true) => { const k = clipSeg(cam, B, a, b); if (!k) return; const p = P(k[0]), r = P(k[1]); if (move) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); ctx.lineTo(r.x, r.y); };
+  const line = (a: V3, b: V3) => { ctx.beginPath(); seg(a, b); ctx.stroke(); };
   if (st.ortho) grid(ctx, st); else floor3d(ctx, st, [...q.values()]);
 
   // разрез: что целиком между тобой и рабочей плоскостью — перед разрезом
   const front = (ds: number[]) => st.cut !== undefined && ds.every(d => d < st.cut! - 1);
   // грани: от дальних к ближним; перед разрезом — без заливки (не закрывают то, на что смотришь)
-  const faces = [...sc.faces.values()].map(f => ({ f, pts: f.loop.map(id => P(q.get(id)!)) }))
-    .map(x => ({ ...x, d: x.pts.reduce((s, p) => s + p.d, 0) / x.pts.length })).sort((a, b) => b.d - a.d);
-  for (const { f, pts } of faces) {
-    const sel = st.sel.has(`f:${f.id}`), cut = front(pts.map(p => p.d)); if (cut && !sel) continue;
-    const path = (ps: { x: number; y: number }[]) => { ctx.beginPath(); ps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); };
-    const V = f.loop.map(id => q.get(id)!), bent = flatness(V) > FLAT_MM;
+  const faces = [...sc.faces.values()].map(f => ({ f, V: f.loop.map(id => q.get(id)!) }))
+    .map(x => ({ ...x, d: x.V.reduce((s, v) => s + P(v).d, 0) / x.V.length })).sort((a, b) => b.d - a.d);
+  for (const { f, V } of faces) {
+    const sel = st.sel.has(`f:${f.id}`), cut = front(V.map(v => P(v).d)); if (cut && !sel) continue;
+    const path = (W: V3[]) => { const ps = clipPoly(cam, B, W).map(P); ctx.beginPath(); ps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); return ps.length >= 3; };
+    const bent = flatness(V) > FLAT_MM;
     // неплоская — треугольниками, каждый отдельно (как в DXF): одним контуром с какой-то стороны она «пропадала»
     if (!cut) for (const t of bent ? pieces(V) : [V]) {
-      path(bent ? t.map(P) : pts); ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
+      if (!path(t)) continue; ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
       if (bent) { ctx.globalAlpha = 0.3; ctx.fillStyle = c.warnLine!; ctx.fill(); ctx.globalAlpha = 1; }   // грань не плоская — оранжевый тон
     }
-    if (sel) { path(pts); ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
+    if (sel && path(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
   }
   // линии: сначала подсветка выделенных, потом сами; перед разрезом — бледнее (выбрать их можно)
   for (const l of sc.lines.values()) {
-    if (!st.sel.has(`l:${l.id}`)) continue; const a = P(q.get(l.a)!), b = P(q.get(l.b)!);
-    ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    if (!st.sel.has(`l:${l.id}`)) continue;
+    ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 6; ctx.lineCap = 'round'; line(q.get(l.a)!, q.get(l.b)!);
   }
   // задвоенное: разные узлы в одной точке и линии с концами в одних и тех же точках — не соединены, видно оранжевым
   const key = (v: V3) => v.map(x => Math.round(x * 10)).join(',');
@@ -71,21 +74,20 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   const lcount = new Map<string, number>(); for (const l of sc.lines.values()) lcount.set(lkey(l), (lcount.get(lkey(l)) ?? 0) + 1);
   ctx.lineWidth = 1.6; ctx.lineCap = 'round';
   for (const l of sc.lines.values()) {
-    const a = P(q.get(l.a)!), b = P(q.get(l.b)!); ctx.globalAlpha = front([a.d, b.d]) ? 0.3 : 1;
+    const A = q.get(l.a)!, Z = q.get(l.b)!; ctx.globalAlpha = front([P(A).d, P(Z).d]) ? 0.3 : 1;
     const twin = (lcount.get(lkey(l)) ?? 0) > 1;
-    ctx.strokeStyle = twin ? c.warnLine! : c.archLine!; ctx.lineWidth = twin ? 3 : 1.6;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.strokeStyle = twin ? c.warnLine! : c.archLine!; ctx.lineWidth = twin ? 3 : 1.6; line(A, Z);
   }
   ctx.globalAlpha = 1; ctx.lineWidth = 1.6;
   for (const ids of at.values()) {
-    if (ids.length < 2) continue; const p = P(q.get(ids[0]!)!);
+    if (ids.length < 2 || !seen(q.get(ids[0]!)!)) continue; const p = P(q.get(ids[0]!)!);
     ctx.strokeStyle = c.warnLine!; ctx.lineWidth = 1.5;
     for (const r of [5, 8]) { ctx.beginPath(); ctx.arc(p.x, p.y, r * st.mark, 0, Math.PI * 2); ctx.stroke(); }
   }
   // узлы; узлы выбранного — ручки
   const zero = sc.zero?.node;
   for (const n of sc.nodes.values()) {
-    if (n.id === zero) continue; const p = P(q.get(n.id)!);
+    if (n.id === zero || !seen(q.get(n.id)!)) continue; const p = P(q.get(n.id)!);
     if (st.grips.has(n.id)) continue;
     ctx.globalAlpha = front([p.d]) ? 0.3 : 1;
     ctx.fillStyle = c.archLine!; ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill();
@@ -93,50 +95,44 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   ctx.globalAlpha = 1;
   const g = 4.5 * st.mark;
   for (const id of st.grips) {
-    const v = q.get(id); if (!v) continue; const p = P(v);
+    const v = q.get(id); if (!v || !seen(v)) continue; const p = P(v);
     ctx.fillStyle = c.selectHalo!; ctx.fillRect(p.x - g - 2, p.y - g - 2, 2 * g + 4, 2 * g + 4);
     ctx.fillStyle = c.canvasBg!; ctx.fillRect(p.x - g, p.y - g, 2 * g, 2 * g);
     ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5; ctx.strokeRect(p.x - g, p.y - g, 2 * g, 2 * g);
   }
   // ноль — неподвижный знак: три тонкие черты осей в цветах лазера (вдоль — зелёная, вглубь — синяя, высота — сиреневая)
   const z = P([0, 0, 0]); ctx.lineWidth = 1.5; ctx.lineCap = 'round';
-  AXIS_COLOR.forEach((k, i) => {
+  if (z.z > NEAR_MM) AXIS_COLOR.forEach((k, i) => {
     const e: V3 = [0, 0, 0]; e[i] = (i === 1 ? -22 : 22) / cam.s; const p = P(e);   // вглубь — от лазера к фронту (y вида — к лазеру)
     if (Math.hypot(p.x - z.x, p.y - z.y) < 1) return;                // ось смотрит на тебя — черты не видно
     ctx.strokeStyle = c[k]!; ctx.beginPath(); ctx.moveTo(z.x, z.y); ctx.lineTo(p.x, p.y); ctx.stroke();
   });
-  ctx.fillStyle = c.textMuted!; ctx.beginPath(); ctx.arc(z.x, z.y, 2.2, 0, Math.PI * 2); ctx.fill();
+  if (z.z > NEAR_MM) { ctx.fillStyle = c.textMuted!; ctx.beginPath(); ctx.arc(z.x, z.y, 2.2, 0, Math.PI * 2); ctx.fill(); }
 
   // прилипание и резинка
-  if (st.snap) {
+  if (st.snap && seen(st.snap.q)) {
     const s = P(st.snap.q);
     for (const [a, b] of st.snap.guides ?? []) {                     // направляющие от опорных точек: вдоль оси — в её цвете
       const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0]!, d[1]!, d[2]!); if (L < 1e-6) continue;
-      const k = d.findIndex(v => Math.abs(v) > L * (1 - 1e-6)), pa = P(a), pb = P(b);
-      ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
-      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.setLineDash([]);
+      const k = d.findIndex(v => Math.abs(v) > L * (1 - 1e-6));
+      ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); line(a, b); ctx.setLineDash([]);
     }
     if (st.snap.kind === 'held' && st.snap.aim) {                  // числа шага держат точку; указатель показывает направление
-      const a = P(st.snap.aim); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([2, 4]);
-      ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(a.x, a.y); ctx.stroke(); ctx.setLineDash([]);
-      ctx.beginPath(); ctx.arc(a.x, a.y, 3 * st.mark, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); line(st.snap.q, st.snap.aim); ctx.setLineDash([]);
+      if (seen(st.snap.aim)) { const a = P(st.snap.aim); ctx.beginPath(); ctx.arc(a.x, a.y, 3 * st.mark, 0, Math.PI * 2); ctx.stroke(); }
     }
     if (st.snap.axis !== undefined && st.prev) {                    // по оси — след оси в её цвете через всё поле
-      const p = P(st.prev), dx = s.x - p.x, dy = s.y - p.y, L = Math.hypot(dx, dy) || 1, k = (st.w + st.h) / L;
-      ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
-      ctx.beginPath(); ctx.moveTo(p.x - dx * k, p.y - dy * k); ctx.lineTo(p.x + dx * k, p.y + dy * k); ctx.stroke(); ctx.setLineDash([]);
+      const e: V3 = [0, 0, 0]; e[st.snap.axis] = 1e6;                  // далеко в обе стороны — видно до горизонта, за спиной отсечено
+      ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); line(add(st.prev, scale(e, -1)), add(st.prev, e)); ctx.setLineDash([]);
     }
-    if (st.from) {
-      const f = P(st.from); ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.4; ctx.setLineDash([6, 4]);
-      ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(s.x, s.y); ctx.stroke(); ctx.setLineDash([]);
-    }
+    if (st.from) { ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.4; ctx.setLineDash([6, 4]); line(st.from, st.snap.q); ctx.setLineDash([]); }
     // к узлу — соединится (сплошное кольцо); проекция узла с другой глубины — не соединится (пунктирное)
     ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5; if (st.snap.kind === 'proj') ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
   }
   ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.5;                // опорные точки — плюсом, как в AutoCAD
-  for (const r of st.refs) { const p = P(r), m = 4 * st.mark; ctx.beginPath(); ctx.moveTo(p.x - m, p.y); ctx.lineTo(p.x + m, p.y); ctx.moveTo(p.x, p.y - m); ctx.lineTo(p.x, p.y + m); ctx.stroke(); }
-  if (st.start) {                                                    // начало цепочки — поверх нуля, чтобы видно было и на нём
+  for (const r of st.refs.filter(seen)) { const p = P(r), m = 4 * st.mark; ctx.beginPath(); ctx.moveTo(p.x - m, p.y); ctx.lineTo(p.x + m, p.y); ctx.moveTo(p.x, p.y - m); ctx.lineTo(p.x, p.y + m); ctx.stroke(); }
+  if (st.start && seen(st.start)) {                                  // начало цепочки — поверх нуля, чтобы видно было и на нём
     const p = P(st.start); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * st.mark, 0, Math.PI * 2); ctx.stroke();
   }
   if (st.box) {                                                    // рамка выбора
@@ -179,7 +175,8 @@ function floor3d(ctx: CanvasRenderingContext2D, st: DrawState, qs: V3[]): void {
   const y0 = Math.floor((Math.min(0, ...ys) - pad) / step) * step, y1 = Math.ceil((Math.max(0, ...ys) + pad) / step) * step;
   ctx.strokeStyle = st.c.gridMinor!; ctx.lineWidth = 1; ctx.beginPath();
   const P = (v: V3) => project(st.cam, st.B, v);
-  for (let x = x0; x <= x1; x += step) { const a = P([x, y0, 0]), b = P([x, y1, 0]); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
-  for (let y = y0; y <= y1; y += step) { const a = P([x0, y, 0]), b = P([x1, y, 0]); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+  const seg = (a: V3, b: V3) => { const k = clipSeg(st.cam, st.B, a, b); if (!k) return; const p = P(k[0]), r = P(k[1]); ctx.moveTo(p.x, p.y); ctx.lineTo(r.x, r.y); };
+  for (let x = x0; x <= x1; x += step) seg([x, y0, 0], [x, y1, 0]);
+  for (let y = y0; y <= y1; y += step) seg([x0, y, 0], [x1, y, 0]);
   ctx.stroke();
 }

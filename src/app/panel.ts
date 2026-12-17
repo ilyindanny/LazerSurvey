@@ -34,6 +34,7 @@ export class Panel {
     const props: string[] = [];
     if (byKey.has('len')) props.push(fld('len'));
     if (byKey.has('wallh')) props.push(fld('wallh'));
+    if (byKey.has('fov')) props.push(fld('fov'));
     const faces = this.app.selIds('f'), nodes = this.app.selIds('n'), lines = this.app.selIds('l');
     const hdr = (t: string) => props.push(`<div class="hdr"><span class="lbl">${t}</span></div>`);
     const one = nodes.length + lines.length + faces.length === 1;

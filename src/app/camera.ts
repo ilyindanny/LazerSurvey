@@ -1,12 +1,17 @@
-// Камера — одна на всё приложение. Поворот (yaw — вокруг вертикали, pitch — наклон вниз), масштаб и сдвиг; без
-// перспективы. Плоские виды («Орто») — та же камера, повёрнутая точно на плоскость; 3D — та же камера, повёрнутая
-// свободно. Поэтому переход между видами — просто плавный поворот этой камеры.
-import { cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
+// Камера — одна на всё приложение. Поворот (yaw — вокруг вертикали, pitch — наклон вниз), масштаб и сдвиг; в 3D —
+// перспектива (решение 057, research/015-perspective). Плоские виды («Орто») — та же камера, повёрнутая точно на
+// плоскость, без перспективы; 3D — та же камера, повёрнутая свободно. Переход между видами — плавный поворот этой камеры.
+import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 
 /** Поворот камеры. */
 export interface Turn { yaw: number; pitch: number }
-/** Камера: поворот, масштаб (пикселей на мм) и где на экране начало координат вида. */
-export interface Cam extends Turn { s: number; cx: number; cy: number }
+/**
+ * Камера: поворот, масштаб s (пикселей на мм) и где на экране начало координат вида (cx, cy) — так видна плоскость
+ * резкости. Перспектива (057): fov — угол обзора по ширине экрана, радианы (0 или нет — параллельный вид); fd — глубина
+ * плоскости резкости (на ней масштаб ровно s); px, py — середина места под чертёж, куда смотрит глаз; pw — половина
+ * его ширины (по ней угол обзора; нет — px).
+ */
+export interface Cam extends Turn { s: number; cx: number; cy: number; fov?: number; fd?: number; px?: number; py?: number; pw?: number }
 
 /** Оси экрана в координатах вида: r — вправо, u — вверх, f — в глубину экрана (от зрителя). */
 export interface Basis { r: V3; u: V3; f: V3 }
@@ -129,15 +134,76 @@ export const wheelPx = (dy: number, mode: number): number => Math.max(-300, Math
 /** Угол поворота кратчайшим путём (для плавного перехода). */
 export const angleDiff = (a: number, b: number): number => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
 
-/** Координаты вида → экран; d — глубина вдоль f (чем больше, тем дальше от зрителя). */
-export function project(cam: Cam, B: Basis, q: V3): { x: number; y: number; d: number } {
-  return { x: cam.cx + cam.s * dot(q, B.r), y: cam.cy - cam.s * dot(q, B.u), d: dot(q, B.f) };
+/** Ближе этого к глазу (мм) не рисуется и не выбирается: то, что за спиной или вплотную, отсекается. */
+export const NEAR_MM = 20;
+
+/**
+ * Перспектива камеры: D — от глаза до плоскости резкости (мм), E — глаз, F — середина экрана на плоскости резкости
+ * (координаты вида); null — параллельный вид. Глаз стоит напротив середины места под чертёж на D = pw / (s · tg(fov/2)): угол
+ * обзора по ширине места под чертёж постоянен, приблизил (s больше) — глаз ближе, перспектива не пропадает.
+ */
+export function eye(cam: Cam, B: Basis): { D: number; E: V3; F: V3 } | null {
+  const fov = cam.fov ?? 0, px = cam.px ?? 0, py = cam.py ?? 0; if (fov < 1e-4 || px <= 0) return null;
+  const D = (cam.pw ?? px) / (cam.s * Math.tan(fov / 2)), a = (px - cam.cx) / cam.s, b = (cam.cy - py) / cam.s;
+  const F = add(add(scale(B.r, a), scale(B.u, b)), scale(B.f, cam.fd ?? 0));
+  return { D, E: sub(F, scale(B.f, D)), F };
 }
 
-/** Экран → координаты вида на глубине d. */
+/**
+ * Координаты вида → экран. d — глубина вдоль f (чем больше, тем дальше от зрителя: по ней порядок и разрез); z — от
+ * глаза (в параллельном виде — бесконечность); видно только z > NEAR_MM. На плоскости резкости — как в параллельном виде.
+ */
+export function project(cam: Cam, B: Basis, q: V3): { x: number; y: number; d: number; z: number } {
+  const P = eye(cam, B), d = dot(q, B.f);
+  if (!P) return { x: cam.cx + cam.s * dot(q, B.r), y: cam.cy - cam.s * dot(q, B.u), d, z: Infinity };
+  const z = d - dot(P.E, B.f), k = P.D / Math.max(z, 1e-6), w = sub(q, P.F);
+  return { x: (cam.px ?? 0) + cam.s * k * dot(w, B.r), y: (cam.py ?? 0) - cam.s * k * dot(w, B.u), d, z };
+}
+
+/** Луч взгляда под точкой экрана: начало o и направление dir (dir · f = 1). Параллельный вид — лучи параллельны f. */
+export function ray(cam: Cam, B: Basis, x: number, y: number): { o: V3; dir: V3 } {
+  const P = eye(cam, B);
+  if (!P) return { o: add(scale(B.r, (x - cam.cx) / cam.s), scale(B.u, (cam.cy - y) / cam.s)), dir: B.f };
+  const k = cam.s * P.D;
+  return { o: P.E, dir: add(B.f, add(scale(B.r, (x - (cam.px ?? 0)) / k), scale(B.u, ((cam.py ?? 0) - y) / k))) };
+}
+
+/** Экран → точка на глубине d (вдоль f) под этой точкой экрана. */
 export function unproject(cam: Cam, B: Basis, x: number, y: number, d: number): V3 {
-  const a = (x - cam.cx) / cam.s, b = (cam.cy - y) / cam.s;
-  return [0, 1, 2].map(k => B.r[k]! * a + B.u[k]! * b + B.f[k]! * d) as V3;
+  const r = ray(cam, B, x, y); return add(r.o, scale(r.dir, d - dot(r.o, B.f)));
+}
+
+/**
+ * Перенести плоскость резкости на глубину fd так, чтобы на экране ничего не сдвинулось: глаз и угол те же, меняются
+ * масштаб и сдвиг (в параллельном виде — только запись fd). Так при повороте середина выбранного стоит на месте, а
+ * плавный переход между видами ведёт её ровно. Глубина за спиной глаза — не переносится.
+ */
+export function regauge(cam: Cam, B: Basis, fd: number): void {
+  const P = eye(cam, B); if (!P) { cam.fd = fd; return; }
+  const D = fd - dot(P.E, B.f); if (D <= NEAR_MM) return;
+  const s = (cam.s * P.D) / D, px = cam.px ?? 0, py = cam.py ?? 0;
+  cam.s = s; cam.cx = px - s * dot(P.E, B.r); cam.cy = py + s * dot(P.E, B.u); cam.fd = fd;
+}
+
+/** Отрезок a–b, видимый глазу: отсечённый по ближней плоскости (null — целиком за спиной). Параллельный вид — как есть. */
+export function clipSeg(cam: Cam, B: Basis, a: V3, b: V3): [V3, V3] | null {
+  const P = eye(cam, B); if (!P) return [a, b];
+  const c = dot(P.E, B.f) + NEAR_MM, da = dot(a, B.f) - c, db = dot(b, B.f) - c;
+  if (da <= 0 && db <= 0) return null; if (da > 0 && db > 0) return [a, b];
+  const m = add(a, scale(sub(b, a), da / (da - db)));
+  return da > 0 ? [a, m] : [m, b];
+}
+
+/** Многоугольник, видимый глазу: отсечённый по ближней плоскости (Сазерленд — Ходжмен; пусто — за спиной). */
+export function clipPoly(cam: Cam, B: Basis, P: V3[]): V3[] {
+  const e = eye(cam, B); if (!e) return P;
+  const c = dot(e.E, B.f) + NEAR_MM, out: V3[] = [];
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i]!, b = P[(i + 1) % P.length]!, da = dot(a, B.f) - c, db = dot(b, B.f) - c;
+    if (da > 0) out.push(a);
+    if ((da > 0) !== (db > 0)) out.push(add(a, scale(sub(b, a), da / (da - db))));
+  }
+  return out;
 }
 
 
@@ -154,4 +220,5 @@ export function fit(cam: Cam, B: Basis, qs: V3[], x0: number, y0: number, w: num
   if (amax - amin < 1 && bmax - bmin < 1) { const s0 = w / emptyMm; cam.s = s0; cam.cx = x0 + w / 2 - s0 * amin; cam.cy = y0 + h / 2 + s0 * bmin; return; }
   const s = Math.min(5, Math.max(0.005, Math.min((w * 0.8) / Math.max(amax - amin, 500), (h * 0.8) / Math.max(bmax - bmin, 500))));
   cam.s = s; cam.cx = x0 + w / 2 - s * (amin + amax) / 2; cam.cy = y0 + h / 2 + s * (bmin + bmax) / 2;
+  const d = qs.map(q => dot(q, B.f)); cam.fd = (Math.min(...d) + Math.max(...d)) / 2;   // плоскость резкости — через середину
 }

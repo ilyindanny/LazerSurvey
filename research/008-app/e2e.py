@@ -17,8 +17,7 @@ with sync_playwright() as p:
     pg.evaluate("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app')
     S = lambda js: pg.evaluate(js)
     # точка экрана для координат вида — через камеру приложения
-    install = """() => { window.__app.turnMs = 0; window.__scr = (q) => { const a = window.__app; const B = a.B(); const c = a.cam;
-      const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [c.cx + c.s*d(q,B.r), c.cy - c.s*d(q,B.u)]; }; }"""
+    install = """() => { window.__app.turnMs = 0; window.__scr = (q) => window.__app.screenOf(q); }"""
     pg.evaluate(install)
     at = lambda q: pg.evaluate(f"window.__scr({json.dumps(q)})")
     def click(q, dbl=False):
