@@ -617,14 +617,14 @@
     {
       "id": "T049",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub (поле одной моделью — 071; стенд поля)",
       "do": "Как T048: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Решение 071 и research/020-field (стенд, разбор). Код и проверки сделал ведущий; не переделывать."
+      "notes": "Решение 071 и research/020-field (стенд, разбор). Код и проверки сделал ведущий; не переделывать. Сделано: запушено 68800f8, Actions №80 зелёный."
     }
   ]
 }
