@@ -2,7 +2,7 @@
 // (стена помнит высоту, пока её не сломали). Отмена — прежний текст документа.
 import appCfg from '../config/app.json' with { type: 'json' };
 import { laserPose, placeLaser } from '../engine/laser.ts';
-import { Scene, type SceneData } from '../engine/scene.ts';
+import { faceFrame, inPolygon, Scene, to2, type SceneData } from '../engine/scene.ts';
 import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 
 export const ZONE_FORMAT = 'laser-survey-zone';
@@ -103,17 +103,28 @@ export function setWallHeight(sc: Scene, w: WallRec, h: number, walls: WallRec[]
   seat(sc, seats); w.height = h;
 }
 
-/** Точка на кромке стены: на прямой от угла c к углу o, в d от c (c — ближний угол). */
-export interface Seat { n: string; c: string; o: string; d: number }
 /**
- * Точки на кромках ровных стен (решение 065): у каждой — ближний угол и расстояние до него. Правка стены как стены —
- * высота, угол на плане ребром — держит их на кромках (seat), стена остаётся ровной; точку, взятую рукой, двигаешь
- * только её.
+ * Место точки на стене: на кромке — на прямой от угла c к углу o, в d от c (c — ближний угол); внутри грани (h задано)
+ * — от ближнего нижнего угла c вдоль низа к o на d и на h выше, как окно.
+ */
+export interface Seat { n: string; c: string; o: string; d: number; h?: number }
+/**
+ * Точки ровных стен (решения 065, 066): на кромках — ближний угол и расстояние до него; на самой стене (точки грани) —
+ * ближний нижний угол, расстояние вдоль низа и высота, как у окна. Правка стены как стены — высота, угол на плане
+ * ребром — держит их на местах (seat), стена остаётся ровной; точку, взятую рукой, двигаешь только её.
  */
 export function wallSeats(sc: Scene, walls: WallRec[]): Seat[] {
   const out = new Map<string, Seat>();
   for (const w of walls) {
     const corner = new Set([...w.bottom, ...w.top]);
+    w.faces.forEach((fid, k) => {
+      const f = sc.faces.get(fid); if (!f) return;
+      const b0 = w.bottom[k]!, b1 = w.bottom[(k + 1) % w.bottom.length]!, A = sc.p(b0), e = sub(sc.p(b1), A), u = [e[0], e[1], 0] as V3, Lh = norm(u);
+      if (Lh > 1e-9) for (const x of f.inner) {                       // точки на самой стене — как окно
+        if (out.has(x)) continue; const p = sc.p(x), t = dot(sub(p, A), u) / Lh;
+        out.set(x, t <= Lh / 2 ? { n: x, c: b0, o: b1, d: t, h: p[2] - A[2] } : { n: x, c: b1, o: b0, d: Lh - t, h: p[2] - sc.p(b1)[2] });
+      }
+    });
     for (const fid of w.faces) {
       const L = sc.faces.get(fid)?.loop; if (!L) continue; const m = L.length;
       L.forEach((x, i) => {
@@ -131,7 +142,12 @@ export function wallSeats(sc: Scene, walls: WallRec[]): Seat[] {
 export function seat(sc: Scene, seats: Seat[]): void {
   for (const t of seats) {
     if (![t.n, t.c, t.o].every(id => sc.nodes.has(id))) continue;
-    const A = sc.p(t.c), e = sub(sc.p(t.o), A), L = norm(e); if (L < 1e-9) continue;
+    const A = sc.p(t.c), e = sub(sc.p(t.o), A);
+    if (t.h !== undefined) {                                           // на стене: вдоль низа и вверх, грань её держит
+      const u = [e[0], e[1], 0] as V3, L = norm(u); if (L < 1e-9) continue;
+      sc.moveNode(t.n, add(add(A, scale(u, t.d / L)), [0, 0, t.h])); continue;
+    }
+    const L = norm(e); if (L < 1e-9) continue;
     const d = Math.min(t.d, L); sc.moveNode(t.n, add(A, scale(e, d / L)));
     sc.rels = sc.rels.filter(r => r.a !== t.n || r.kind !== 'on'); sc.rels.push({ kind: 'on', a: t.n, from: t.c, to: t.o, d });
   }
@@ -149,4 +165,32 @@ export class History {
   redo(current: string): string | null { const f = this.future.pop(); if (f === undefined) return null; this.past.push(current); return f; }
   get canUndo(): boolean { return this.past.length > 0; }
   get canRedo(): boolean { return this.future.length > 0; }
+}
+
+/** Точка лежит на грани: в её плоскости (до 0,5 мм) и внутри контура (на кромке — тоже: кромка держит своё, 064). */
+export function liesOn(sc: Scene, fid: string, id: string): boolean {
+  const f = sc.faces.get(fid); if (!f || f.obj || f.loop.includes(id)) return false;
+  const P = f.loop.map(n => sc.p(n)), fr = faceFrame(P), p = sc.p(id);
+  return Math.abs(dot(sub(p, fr.o), fr.n)) <= 0.5 && inPolygon(to2(fr, p), P.map(q => to2(fr, q)));
+}
+/**
+ * Точка на грани держится за неё (решение 066, движок 4.5): узел, оказавшийся на грани, — в её точках (inner): поле
+ * держит его на грани, едет с ней, место — от ближнего края и от низа, как окно. Узлы ids (по умолчанию все), кроме
+ * нуля и узлов ровных объектов.
+ */
+export function holdOnFaces(sc: Scene, ids?: Iterable<string>): void {
+  const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), list = [...(ids ?? sc.nodes.keys())].filter(id => sc.nodes.has(id) && id !== sc.zero?.node && !objN.has(id));
+  for (const f of sc.faces.values()) {
+    if (f.obj) continue;
+    for (const id of list) if (!f.inner.includes(id) && liesOn(sc, f.id, id)) f.inner.push(id);
+  }
+}
+/** Правка рукой (065): точки, что уже не лежат на своих гранях (сдвинули точку или саму грань), их отпускают. */
+export function releaseOffFaces(sc: Scene, faces: Iterable<string>, nodes: Iterable<string> = []): void {
+  const ns = new Set(nodes);
+  for (const f of sc.faces.values()) {
+    if (f.obj) continue;
+    const touched = [...faces].includes(f.id);
+    f.inner = f.inner.filter(id => sc.nodes.has(id) && (!(touched || ns.has(id)) || liesOn(sc, f.id, id)));
+  }
 }

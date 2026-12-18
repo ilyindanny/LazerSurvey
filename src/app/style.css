@@ -43,6 +43,11 @@ canvas#plan { position: absolute; inset: 0; width: 100%; height: 100%; touch-act
 button.fld { border: 0; background: transparent; padding: 0; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
 .fld.on .pv { background: var(--focusBg); box-shadow: inset 0 0 0 2px var(--snapGuide); }
 .fld.held .pv { box-shadow: inset 0 0 0 2px var(--snapGuide); }
+.fld.field .pv { color: var(--textMuted); }
+.pv .by { float: left; font-weight: 400; font-size: 11px; color: var(--textMuted); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; background: var(--textMuted); opacity: .55; }
+.dot.meas { opacity: 1; }
+.dot.meas.a0 { background: var(--blueAxis); } .dot.meas.a1 { background: var(--greenAxis); } .dot.meas.a2 { background: var(--heightTriangle); }
 /* поле в фокусе: записанное число выделено целиком; набор подчёркнут, пока не записан */
 .sel { background: var(--snapGuide); border-radius: 4px; padding: 0 3px; color: var(--textPrimary); font-weight: 600; }
 .typing { color: var(--textPrimary); font-weight: 600; border-bottom: 2px solid var(--snapGuide); }

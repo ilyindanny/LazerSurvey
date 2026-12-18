@@ -137,7 +137,7 @@ with sync_playwright() as p:
         pg.click('button[data-act="ortho"]'); S("window.__app.finishAnim()")
         check(S("window.__app.look && window.__app.look.name") in ('Спереди', 'Сзади'), f'{who}: «Орто» — прямо на выбранную стену: {S("window.__app.look && window.__app.look.name")}')
         pg.keyboard.press('Delete')
-        check(S("window.__app.sc.faces.size") == 10 and 'не удаляются' in S("window.__app.notice"), f'{who}: Delete в образмерке стену не удаляет')
+        check(S("window.__app.sc.faces.size") == 10 and 'не удаляется' in S("window.__app.notice"), f'{who}: Delete в образмерке стену не удаляет')
         pg.click('button[data-act="arch"]'); check(S("window.__app.arch") and pg.locator('button[data-tool="wall"]').count() == 1, f'{who}: снова «Архитектура» — инструменты вернулись')
         pg.screenshot(path=f'{OUT}/laser_end_{int(touch)}.png')
 

@@ -6,7 +6,7 @@ import { add, dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
-import { seat, wallSeats, zoneToText, type Seat } from './doc.ts';
+import { releaseOffFaces, seat, wallSeats, zoneToText, type Seat } from './doc.ts';
 import { hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
 
@@ -270,6 +270,9 @@ export class Input {
       for (const k of [...app.sel]) if (!app.exists(k)) app.sel.delete(k);
       if (app.sc.nodes.has(g.onto) && g.onto !== app.sc.zero?.node && !g.grip) app.sel = new Set([`n:${g.onto}`]);
     }
+    // правка рукой (065, 066): что сдвинули, то и проверяем — точка, ушедшая с грани, и точки грани, которую сдвинули, если уже не на ней
+    const moved = [g.onto && app.sc.nodes.has(g.onto) ? g.onto : g.id!, ...(g.pairs ?? [])].filter(id => app.sc.nodes.has(id));
+    releaseOffFaces(app.sc, [...app.sc.faces.values()].filter(f => moved.some(id => f.loop.includes(id))).map(f => f.id), moved);
     app.tidy();
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
     app.snap = null; app.unref(); app.render();

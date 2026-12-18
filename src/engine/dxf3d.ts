@@ -46,11 +46,14 @@ export function exportDxf3d(sc: Scene, frame: ViewFrame = viewFrame(sc)): Dxf3dR
   }
   for (const f of sc.faces.values()) {
     const layer = f.obj ? 'OBJECTS' : 'ARCH';
-    const shape = corners(sc, f.loop), ids = [...shape, ...f.inner]; const P = ids.map(id => sc.p(id));
+    const shape = corners(sc, f.loop), Pc = shape.map(id => sc.p(id)), fr0 = faceFrame(Pc);
+    // точки на грани (труба на стене) в грань идут, только если её гнут (замер по нормали); на плоской — форму не меняют
+    const bend = f.inner.filter(id => Math.abs(dot(sub(sc.p(id), fr0.o), fr0.n)) > FLAT_MM || flatness(Pc) > FLAT_MM);
+    const ids = [...shape, ...bend]; const P = ids.map(id => sc.p(id));
     const n = shape.length;
     // одна грань — один объект: треугольник и плоский четырёхугольник — 3DFACE; остальное — многогранная сеть (POLYLINE 64),
     // внутри неё треугольники с невидимыми внутренними рёбрами — в AutoCAD это одна грань, а не россыпь треугольников
-    if (!f.inner.length && (n === 3 || (n === 4 && flatness(P) <= FLAT_MM))) {
+    if (!bend.length && (n === 3 || (n === 4 && flatness(P) <= FLAT_MM))) {
       ent.push(pair(0, '3DFACE') + pair(8, layer) + [0, 1, 2, 3].map(k => xyz(k, V(ids[Math.min(k, n - 1)]!))).join('')); counts.faces++; continue;
     }
     const fr = faceFrame(P.slice(0, n)); const tris = triangulate(P.slice(0, n).map(p => to2(fr, p)), P.slice(n).map(p => to2(fr, p)));

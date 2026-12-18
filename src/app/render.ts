@@ -116,13 +116,15 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.strokeStyle = c.warnLine!; ctx.lineWidth = 1.5;
     for (const r of [5, 8]) { ctx.beginPath(); ctx.arc(p.x, p.y, r * st.mark, 0, Math.PI * 2); ctx.stroke(); }
   }
-  // узлы; узлы выбранного — ручки
-  const zero = sc.zero?.node;
+  // узлы; узлы выбранного — ручки; замеренные — кольцом, выбранная точка в образмерке — ореолом (066)
+  const zero = sc.zero?.node, measured = new Set(sc.meas.flatMap(m => (m.kind === 'coord' ? [m.node] : [m.from, m.to])));
   for (const n of sc.nodes.values()) {
     if (n.id === zero || !seen(q.get(n.id)!)) continue; const p = P(q.get(n.id)!);
     if (st.grips.has(n.id)) continue;
     ctx.globalAlpha = front([p.d]) ? 0.3 : 1;
-    ctx.fillStyle = c.archLine!; ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill();
+    if (st.sel.has(`n:${n.id}`)) { ctx.fillStyle = c.selectHalo!; ctx.beginPath(); ctx.arc(p.x, p.y, 7 * st.mark, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = c.archLine!; ctx.beginPath(); ctx.arc(p.x, p.y, 2.6 * st.mark, 0, Math.PI * 2); ctx.fill();
+    if (measured.has(n.id)) { ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * st.mark, 0, Math.PI * 2); ctx.stroke(); }
   }
   ctx.globalAlpha = 1;
   const g = 4.5 * st.mark;

@@ -27,7 +27,7 @@ export class Panel {
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
     else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
     else if (tool) info.push(`<div>${tool.hint(this.app)}</div>`);
-    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. Точки — следующим шагом; стены и лазер правятся в «Архитектуре»</div>`);
+    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, Enter — пересчёт; по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. Чертёж и лазер правятся в «Архитектуре»</div>`);
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.parts().nodes.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.app.views.lookName()}</div>`);
@@ -47,7 +47,8 @@ export class Panel {
       props.push(`<div class="m">стоит на ${mm(L.h - horizonAboveFoot())} · горизонт на ${mm(L.h)} (от пола чертежа) · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
       props.push('<div class="m">Корпус тянуть — переедет (липнет дном); на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже</div>');
     }
-    if (one && nodes.length) hdr(nodes[0] === this.app.sc.zero?.node ? 'Ноль' : 'Узел');
+    if (one && nodes.length) hdr(nodes[0] === this.app.sc.zero?.node ? 'Ноль' : this.app.arch ? 'Узел' : 'Точка');
+    for (const k of ['m0', 'm1', 'm2']) if (byKey.has(k)) props.push(fld(k));   // числа точки (066)
     else if (one && lines.length) hdr('Линия');
     else if (one && faces.length) {
       const w = this.app.wallOfFace(faces[0]!), fr = this.app.frame(), dev = flatness(this.app.sc.faces.get(faces[0]!)!.loop.map(id => toView(fr, this.app.sc.p(id))));
@@ -71,7 +72,10 @@ export class Panel {
     if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
     else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
     const held = !!x.step && this.app.held.has(x.key);              // число шага держит шаг (055)
-    return `<button class="vrow fld${on ? ' on' : ''}${held ? ' held' : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${v}</span></button>`;
+    // число точки (034, 066): кружок в цвет оси — залит ярко, если число замерено; серым, как и цифры, если его даёт поле
+    const dot = x.axis !== undefined ? `<i class="dot a${x.axis} ${x.state}"></i>` : '';
+    const by = x.state === 'field' && !on ? '<small class="by">поле</small>' : '';
+    return `<button class="vrow fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${dot}${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
   }
   /** Калькулятор: история, табло (касание — обычный калькулятор, Enter — «равно»), кнопки. */
   calcHtml(): string {

@@ -6,6 +6,7 @@ import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, healNode, mergeNodes, splitLine, weldNodes } from '../engine/edit.ts';
+import { solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { FLAT_MM, flatness, inPolygon, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
@@ -13,7 +14,7 @@ import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
-import { History, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
+import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit } from './field.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
@@ -120,6 +121,7 @@ export class App {
     const near = (p: V3 | null) => (p ? [...this.sc.nodes.values()].find(n => norm(sub(n.p, p)) <= this.sc.snapTol)?.id ?? null : null);
     if (ch?.node && !this.sc.nodes.has(ch.node)) { ch.node = near(pn); if (!ch.node) this.chain = null; }
     if (ch?.first && !this.sc.nodes.has(ch.first)) ch.first = near(pf);
+    holdOnFaces(this.sc);                                              // точка, оказавшаяся на грани, держится за неё (066)
     this.z.walls = pruneWalls(this.sc, this.z.walls);
   }
 
@@ -311,6 +313,23 @@ export class App {
     return this.cut(lid, q);
   }
 
+  /**
+   * Число точки (решения 039, 066): ось лазера (0 — от синего, 1 — от зелёного, 2 — высота от горизонта), число без
+   * знака — знак с той стороны луча, где точка стоит. Замер записывается (тот же по этой оси заменяет прежний), движок
+   * пересчитывает чертёж — сразу видно; отмена — шагом. Ответ — ошибка, если число не принято.
+   */
+  measure(id: string, axis: 0 | 1 | 2, v: number): string | void {
+    if (!this.sc.nodes.has(id)) return 'Точки уже нет';
+    if (v < 0) return 'Число без знака: сторона — та, где точка стоит от луча';
+    const now = this.sc.p(id)[axis]!, sign = now < 0 ? -1 : 1; let problems: string[] = [];
+    this.change(() => { this.sc.coord(id, axis, sign * v); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
+    if (problems.length) this.note(problems.join('; '));
+  }
+  /** Замер точки по оси, если есть. */
+  measured(id: string, axis: 0 | 1 | 2): number | null {
+    const m = this.sc.meas.find(x => x.kind === 'coord' && x.node === id && x.axis === axis); return m && m.kind === 'coord' ? m.value : null;
+  }
+
   /** Нажатый инструмент. */
   current(): Tool | null { return toolById(this.tool); }
   /** Нажать или отжать инструмент: цепочка и поле длины сбрасываются. */
@@ -379,9 +398,9 @@ export class App {
   hits(x: number, y: number, own: boolean): Hit[] {
     const B = this.B();
     const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
-    // образмерка (030, автор 2026-12-18): из архитектуры берётся только плоскость — стена целиком, чтобы открыть на неё
-    // «Орто»; её контур не правится, линии, узлы и лазер не берутся
-    if (!this.arch) return list.filter(h => h.kind === 'face');
+    // образмерка (030, 066): берутся точки — их числа — и плоскость, стена целиком, чтобы открыть на неё «Орто»; контур
+    // не правится, линии и лазер не берутся
+    if (!this.arch) return list.filter(h => h.kind === 'face' || h.kind === 'node');
     return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
   /**
@@ -452,7 +471,7 @@ export class App {
 
   deleteSelected(): void {
     if (!this.sel.size) return;
-    if (!this.arch) { this.note('В образмерке стены не удаляются — это в «Архитектуре»'); return; }
+    if (!this.arch) { this.note('В образмерке чертёж не удаляется — это в «Архитектуре»'); return; }
     if (this.sel.size === 1 && this.sel.has(LASER_KEY)) { this.note('Лазер не удаляется: от него меряется всё'); return; }
     const reasons: string[] = [];
     this.change(() => {

@@ -82,9 +82,13 @@ test('DXF: трёхмерные линии, грани (многоугольни
   const { text, counts } = exportDxf3d(s);
   assert.ok(text.startsWith('0\nSECTION\n2\nHEADER')); assert.ok(text.trimEnd().endsWith('EOF'));
   assert.equal(counts.lines, s.lines.size); assert.equal(counts.points, 1);
-  // каждая грань — один объект: 5 стен-четырёхугольников — 3DFACE; стена с точкой внутри и пол-шестиугольник — сетью
+  // каждая грань — один объект: стены-четырёхугольники — 3DFACE, и та, на которой точка (плоская — точка формы не
+  // меняет, решение 066; точка — отдельно, POINT); пол-шестиугольник — сетью
   assert.equal(counts.faces, s.faces.size);
-  assert.equal(text.split('\n0\n3DFACE\n').length - 1, 5); assert.equal(text.split('\n0\nPOLYLINE\n').length - 1, 2);
+  assert.equal(text.split('\n0\n3DFACE\n').length - 1, 6); assert.equal(text.split('\n0\nPOLYLINE\n').length - 1, 1);
+  const bent = s.clone(); const P0 = bent.faces.get(w)!.loop.map(id => bent.p(id)), nrm = [P0[1]![1]! - P0[0]![1]!, P0[0]![0]! - P0[1]![0]!, 0], L = Math.hypot(nrm[0]!, nrm[1]!);
+  bent.p(P).splice(0, 3, ...bent.p(P).map((v, k) => v + (nrm[k]! / L) * 30));   // точку вдавили на 30 мм — стена гнётся через неё
+  const tb = exportDxf3d(bent).text; assert.equal(tb.split('\n0\nPOLYLINE\n').length - 1, 2, 'гнутая через точку стена — сетью');
   assert.ok(text.includes('\n8\nLASER\n'));
   const f = viewFrame(s); const v = toView(f, s.p(P)); assert.ok(text.includes(`10\n${v[0].toFixed(3)}\n20\n${(-v[1]).toFixed(3)}\n30\n${v[2].toFixed(3)}`), 'точка: X вдоль, Y вглубь (−y вида), Z высота');
 });

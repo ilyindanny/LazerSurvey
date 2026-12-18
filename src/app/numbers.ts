@@ -6,9 +6,10 @@ import { TOOLS } from './tools/index.ts';
 /**
  * Поле ввода в меню: подпись, записанное число, что сделать с новым (вернуть текст — ошибка, поле не записано).
  * step — число шага (решение 055): набранное держит следующую точку, пока она не встанет; иначе — число величины:
- * настройка инструмента или выбранного, записывается сразу и остаётся.
+ * настройка инструмента или выбранного, записывается сразу и остаётся. axis, state — число точки (066): ось лазера и
+ * откуда число — замер или поле.
  */
-export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean }
+export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'field' }
 
 export class Numbers {
   constructor(private app: App) {}
@@ -23,6 +24,14 @@ export class Numbers {
     if (app.chain) out.push({ key: 'len', label: 'Длина', value: app.held.get('len') ?? null, step: true, set: v => app.hold('len', v) });
     out.push(...(app.current()?.fields?.(app) ?? []));
     if (app.arch) for (const t of TOOLS) out.push(...(t.selFields?.(app) ?? []));          // правка выбранного — только в архитектуре
+    const pts = app.selIds('n');                                         // образмерка: числа выбранной точки (066)
+    if (!app.arch && pts.length === 1 && app.sel.size === 1 && pts[0] !== app.sc.zero?.node) {
+      const id = pts[0]!;
+      for (const [axis, label] of [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const) {
+        const m = app.measured(id, axis);
+        out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m === null ? 'field' : 'meas', set: v => app.measure(id, axis, v) });
+      }
+    }
     if (!app.look && !app.anim) out.push({ key: 'fov', label: 'Перспектива', value: app.fov3d, set: v => app.setFov(v) });   // в 3D (057)
     return out;
   }
