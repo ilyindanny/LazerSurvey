@@ -15,7 +15,7 @@ export const lineTool: Tool = {
     if (s.node && s.node === app.chain.node) { app.endChain(); return; }
     const ch = app.chain; let b = '', lid = '';
     const done = app.change(() => {
-      const a = app.place({ q: ch.q, node: ch.node, lines: ch.on });    // точка на линии — с ней соединена (059)
+      const a = app.place({ q: ch.q, node: ch.node, lines: ch.on });    // точка на линии — с ней соединена (059, 064)
       b = app.place(s);
       if (a === b) return false;                                      // в ту же точку — отрезка нет
       lid = app.sc.line(a, b);

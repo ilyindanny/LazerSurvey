@@ -1,4 +1,4 @@
-"""Прилипание к линиям (решения 059, 060), граница внутри плоскости (061); research/018-snap-lines. Сервер разработки на
+"""Прилипание к линиям (решения 059, 060, 062, 063), граница внутри плоскости (061), точка на стене (064); research/018-snap-lines. Сервер разработки на
 5173, затем python3 e2e_snap_lines.py [папка]. Случай автора: угол и от него косая стена; линию надо провести на стену,
 от стены — под прямым углом и вдоль неё. Точка встаёт на линию у курсора: на простую линию — соединяется (линия
 делится), на стену — ложится, стену не меняя (без вертикалей); от точки — перпендикуляр и параллель к любой линии
@@ -59,8 +59,9 @@ with sync_playwright() as p:
             pg.screenshot(path=f'{OUT}/sl_onwall.png')
         press(on_wall([1000, -750, 0], d))
         n1 = node_at([1000, -750, 0])
-        check(n1 is not None and deg(n1) == 1, f'{tag}точка легла на стену, стену не деля ({n1 and deg(n1)} линия)')
-        check(corners() == [3] and S("window.__app.sc.faces.size") == 2, f'{tag}стена без новых углов и вертикалей: {corners()}')
+        check(n1 is not None and deg(n1) == 3, f'{tag}точка встала на кромку стены и соединилась: две половины низа и линия ({n1 and deg(n1)})')
+        check(corners() == [3] and S("window.__app.sc.faces.size") == 2, f'{tag}стена ровная, без новых углов и вертикалей: {corners()}')
+        check(S(f"window.__app.sc.rels.some(r => r.kind === 'on' && r.a === '{n1}')"), f'{tag}точка держится за стену (связь «на линии»)')
         pg.keyboard.press('Escape')
 
         # (б) от точки на стене — под прямым углом
@@ -75,7 +76,7 @@ with sync_playwright() as p:
             pg.screenshot(path=f'{OUT}/sl_perp.png')
         press([Q[0] + U[0] * 15, Q[1] + U[1] * 15, 0])
         nP, nQ = node_at(P), node_at(Q)
-        check(nP and nQ and deg(nP) == 1, f'{tag}линия под прямым углом к стене, 1000 мм, от точки на стене')
+        check(nP and nQ and deg(nP) == 3, f'{tag}линия под прямым углом к стене, 1000 мм, от точки на стене — точка на кромке')
         pg.keyboard.press('Escape')
         # на простую линию — соединяется: линия делится в точке
         Ql = [Q[0] + U[0] * 1200, Q[1] + U[1] * 1200, 0]; M = [(Q[0] + Ql[0]) / 2, (Q[1] + Ql[1]) / 2, 0]
@@ -87,8 +88,12 @@ with sync_playwright() as p:
         pg.keyboard.press('Escape')
 
         if not touch:
-            # (в) вдоль стены от свободной точки — параллель, стены не касаясь
+            # (в) вдоль стены от свободной точки: не навёл — не ведёт; навёл на стену — параллель
+            pg.keyboard.press('Escape'); pg.click('button[data-tool="line"]')     # инструмент заново — наведённое забыто
             R = [-500, -1500, 0]; press(R)
+            T0 = [R[0] + U[0] * 1500, R[1] + U[1] * 1500, 0]; hover([T0[0] + N[0] * 12, T0[1] + N[1] * 12, 0]); sn = snap()
+            check(sn and sn['kind'] != 'track', f'стену не навёл — её направление не ведёт (сетка): {sn}')
+            hover([1500, -1125, 0]); check(len(S("window.__app.refLines")) >= 1, 'навёл на стену — она опорная (видна тонким пунктиром)')
             T = [R[0] + U[0] * 1500, R[1] + U[1] * 1500, 0]
             hover([T[0] + N[0] * 12, T[1] + N[1] * 12, 0]); sn = snap()
             check(sn and sn['kind'] == 'track' and abs(dist_line(sn['q']) - dist_line(R)) < 0.01, f'от точки — параллельно стене (точно на том же расстоянии от неё): {sn}')
@@ -116,7 +121,7 @@ with sync_playwright() as p:
             check(sn and sn['kind'] in ('line', 'face') and dist_line(sn['q']) < 0.01 and abs(sn['q'][2]) < 0.01, f'в 3D курсор у низа стены — точка на нём: {sn}')
             pg.mouse.click(x, y); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
             nf = node_at([1500, -1125, 0])
-            check(corners() == c0 and nf and deg(nf) == 1, f'в 3D точка лежит на низу стены, стена не ломается — новых углов нет: {corners()}')
+            check(corners() == c0 and nf and deg(nf) == 3, f'в 3D точка на низу стены — на кромке, соединена, стена ровная: {corners()}')
             pg.screenshot(path=f'{OUT}/sl_3d.png')
 
             # (ж) угол двойным касанием (056) и удалить его ребро — плоскость одна, стена снова ровная (061)

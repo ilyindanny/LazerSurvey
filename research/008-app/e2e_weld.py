@@ -21,9 +21,12 @@ with sync_playwright() as p:
     pg.click('button[data-tool="wall"]'); pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2900'); pg.keyboard.press('Enter')
     center([500, 0, 0]); click([0, 0, 0]); click([1000, 0, 0]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
     wf = S("window.__app.z.walls[0].faces[0]")
-    # спереди — линия на 2400 от угла до угла
+    # спереди — линия на 2400 там, где рёбра стены, но не на них (поставлена числами, не прилипанием: нарисованная
+    # прилипла бы к рёбрам и держалась бы за них — 064)
     S("window.__app.sel.clear(); window.__app.show('front')"); center([500, 0, 1500])
-    pg.click('button[data-tool="line"]'); click([0, 0, 2400]); click([1000, 0, 2400]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    S("""(() => { const a = window.__app, f = a.frame(), V = (p) => [0,1,2].map(k => f.origin[k] + p[0]*f.x[k] + p[1]*f.y[k] + p[2]*f.z[k]);
+      a.change(() => { const p = V([0, 0, 2400]), q = V([1000, 0, 2400]); const n1 = a.sc.newId('n'), n2 = a.sc.newId('n');
+        a.sc.nodes.set(n1, { id: n1, p }); a.sc.nodes.set(n2, { id: n2, p: q }); a.sc.line(n1, n2); }); })()""")
     n0 = S("window.__app.sc.nodes.size"); l0 = S("window.__app.sc.lines.size")
     # выбрать стену и опустить до 2400
     S(f"window.__app.sel = new Set(['f:{wf}']); window.__app.render()")

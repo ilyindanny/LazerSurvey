@@ -147,13 +147,14 @@ function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] 
 
 /**
  * Срастить линию в точке (решение 061): узел, у которого остались ровно две линии на одной прямой и ничего больше (ни
- * связей, ни замеров, ни объектов, не ноль), ничего не значит — две линии становятся одной, грани обходят его. Так после
+ * замеров, ни объектов, ни чужих связей на него, не ноль), ничего не значит — две линии становятся одной, грани обходят его. Так после
  * слияния граней уходит угол, который делил плоскость. Ответ — сросли.
  */
 export function healNode(sc: Scene, id: string): boolean {
   if (!sc.nodes.has(id) || sc.zero?.node === id || sc.zero?.dir === id) return false;
   if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return false;
-  if (sc.rels.some(r => r.a === id || (r.kind === 'on' ? r.from === id || r.to === id : r.b === id))) return false;
+  // своя связь «на линии» не держит ничего сверх того, что точка на прямой; чужие связи на неё — держат
+  if (sc.rels.some(r => (r.a === id && r.kind !== 'on') || (r.kind === 'on' ? r.from === id || r.to === id : r.b === id))) return false;
   if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) return false;
   if ([...sc.faces.values()].some(f => f.inner.includes(id))) return false;
   const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id); if (ls.length !== 2) return false;
@@ -163,14 +164,16 @@ export function healNode(sc: Scene, id: string): boolean {
   const keep = ls[0]!.id;
   for (const l of ls) sc.lines.delete(l.id); sc.line(A, Z, keep);
   for (const f of sc.faces.values()) f.loop = f.loop.filter(n => n !== id);
-  sc.nodes.delete(id);
+  sc.rels = sc.rels.filter(r => r.a !== id); sc.nodes.delete(id);
   return true;
 }
 
 /**
  * Точка на линии (решение 056): новый узел в точке p на отрезке (не у его концов), линия a–b становится двумя: a–n
  * (прежний id) и n–b. Каждая грань с ребром a–b получает n в обходе между a и b — плоскость тянется и за новой точкой.
- * Связь «узел на линии» переходит на ту половину, где узел стоит. Линию ровного объекта не разделить. Ответ — id узла.
+ * Новая точка остаётся на этой прямой (связь on от ближнего конца, как у точки, поставленной на ребро: поле держит её
+ * на линии, сдвиг концов рукой везёт её с линией). Прежние связи «узел на линии» переходят на ту половину, где узел
+ * стоит. Линию ровного объекта не разделить. Ответ — id узла.
  */
 export function splitLine(sc: Scene, id: string, p: V3): string | null {
   const l = sc.lines.get(id); if (!l) return null;
@@ -193,6 +196,7 @@ export function splitLine(sc: Scene, id: string, p: V3): string | null {
     const fromA = r.from === a, d0 = fromA ? dn : L - dn;                      // от «своего» конца до новой точки
     if (r.d <= d0) r.to = n; else { r.from = n; r.d -= d0; }
   }
+  sc.rels.push(dn <= L / 2 ? { kind: 'on', a: n, from: a, to: b, d: dn } : { kind: 'on', a: n, from: b, to: a, d: L - dn });
   return n;
 }
 

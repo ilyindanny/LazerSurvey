@@ -3,7 +3,7 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { laserPose, placeLaser } from '../engine/laser.ts';
 import { Scene, type SceneData } from '../engine/scene.ts';
-import { add, dist, type V3 } from '../engine/vec.ts';
+import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 
 export const ZONE_FORMAT = 'laser-survey-zone';
 
@@ -53,17 +53,30 @@ export function zoneFromText(text: string | null): Zone | null {
  */
 const ownTop = (walls: WallRec[], w: WallRec, t: string): boolean => walls.find(x => x.top.includes(t)) === w;
 
-/** Стена ещё ровная: все узлы и грани на месте, свой верх точно над низом на высоте стены (стык со старой — её). */
+/**
+ * Стена ещё ровная: все узлы и грани на месте, свой верх точно над низом на высоте стены (стык со старой — её), у грани
+ * отрезка — четыре угла змейки по порядку, а остальные точки её обхода лежат на кромках между углами (точка, поставленная
+ * на стену, стену не ломает; сдвинули её с кромки — стена становится линиями и гранями).
+ */
 export function wallRegular(sc: Scene, w: WallRec, walls: WallRec[] = [w]): boolean {
   if (w.top.length !== w.bottom.length || w.faces.length !== w.bottom.length - (w.closed ? 0 : 1)) return false;
   for (let i = 0; i < w.bottom.length; i++) {
     const b = w.bottom[i]!, t = w.top[i]!; if (!sc.nodes.has(b) || !sc.nodes.has(t)) return false;
     if (ownTop(walls, w, t) && dist(add(sc.p(b), [0, 0, w.height]), sc.p(t)) > 0.01) return false;
   }
-  // грань отрезка — ровно четыре угла змейки: низ i, низ i+1, верх i+1, верх i (точку на ребре дала правка — уже не ровная)
   return w.faces.every((fid, k) => {
-    const f = sc.faces.get(fid), j = (k + 1) % w.bottom.length, want = [w.bottom[k], w.bottom[j], w.top[j], w.top[k]];
-    return !!f && f.loop.length === 4 && f.loop.every((x, m) => x === want[m]);
+    const f = sc.faces.get(fid), j = (k + 1) % w.bottom.length, want = [w.bottom[k]!, w.bottom[j]!, w.top[j]!, w.top[k]!];
+    if (!f) return false;
+    const at = want.map(c => f.loop.indexOf(c)); if (at.some(i => i < 0)) return false;
+    for (let m = 0; m < 4; m++) {                                     // углы по порядку, между ними — точки на кромке
+      const i0 = at[m]!, i1 = at[(m + 1) % 4]!, n = f.loop.length, span = (i1 - i0 + n) % n;
+      const A = sc.p(want[m]!), Z = sc.p(want[(m + 1) % 4]!), u = sub(Z, A), L2 = dot(u, u);
+      for (let s = 1; s < span; s++) {
+        const p = sc.p(f.loop[(i0 + s) % n]!), t = L2 > 1e-12 ? dot(sub(p, A), u) / L2 : -1;
+        if (t <= 0 || t >= 1 || norm(sub(p, add(A, scale(u, t)))) > 0.5) return false;
+      }
+    }
+    return at.reduce((s, _, m) => s + ((at[(m + 1) % 4]! - at[m]! + f.loop.length) % f.loop.length), 0) === f.loop.length;   // обошли один раз
   });
 }
 

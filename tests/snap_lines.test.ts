@@ -1,6 +1,6 @@
-// Прилипание к линиям (решение 060): от опорных точек — прямые по направлениям чертежа (оси, вдоль и поперёк линий),
-// сами линии чертежа; пересечение двух — точно; один — на нём; дальше порога — сетка. Из узлов рядом — тот, к которому
-// линия от предыдущей ляжет по направлению чертежа.
+// Прилипание к линиям (решения 060, 063): от опорных точек — прямые по осям и по направлениям линий, вокруг которых
+// работаешь (вдоль и поперёк), сами линии чертежа; пересечение двух — точно; один — на нём; дальше порога — сетка. Из
+// узлов рядом — тот, к которому линия от предыдущей ляжет по такому направлению.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basis, project, type Cam, type Turn } from '../src/app/camera.ts';
@@ -50,18 +50,20 @@ test('план: линия с другой глубины ведёт проек�
   assert.deepEqual(both.lines, ['w'], 'низ и верх на экране совпали — соединится с низом');
 });
 
-test('план: от предыдущей — перпендикуляр и параллель к любой линии чертежа, не касаясь её', () => {
+test('план: от предыдущей — перпендикуляр и параллель к линии, вокруг которой работаешь; без неё — только оси', () => {
   const { c, B, at } = plan();
   const prev: V3 = [800, -600, 0], perp = at([800 + 600 + 8, -600 + 800, 0]);
-  const s = snapPoint(c, B, [], perp.x, perp.y, 0, { ...O, refs: [prev], prev, segs: [wall] })!;
+  const s = snapPoint(c, B, [], perp.x, perp.y, 0, { ...O, refs: [prev], prev, segs: [wall], dirLines: [wall] })!;
   assert.equal(s.kind, 'track'); near(dot(sub(s.q, prev), sub(W, C)), 0, 1e-6, 'перпендикуляр к стене');
   near(norm(sub(s.q, prev)), 1000, 1e-6, 'длина — по шагу от точки');
   assert.equal(s.hl, undefined, 'перпендикуляр: стена не горит — она не параллельна');
   assert.equal(s.marks!.length, 1, 'знак прямого угла у стены'); nearV(s.marks![0]!.at, prev, 1e-9, 'в точке, откуда перпендикуляр');
   const p20: V3 = [12, 16, 0], par = at([p20[0] + 1000 + 10, p20[1] - 750, 0]);   // фартук: 20 мм от стены, вдоль неё
-  const t = snapPoint(c, B, [], par.x, par.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall] })!;
+  const t = snapPoint(c, B, [], par.x, par.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall], dirLines: [wall] })!;
   near(off(t.q, C, W), 20, 1e-6, 'параллель: 20 мм от стены по всей длине');
   assert.ok(t.hl!.every(h => h.kind === 'par') && t.hl!.length === 1, 'параллель: горит сама стена'); assert.equal(t.marks, undefined);
+  const free = snapPoint(c, B, [], par.x, par.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall] })!;
+  assert.ok(Math.abs(off(free.q, C, W) - 20) > 1, 'стену не навёл и не от неё рисуешь — её направление не ведёт');
 });
 
 test('план: параллельно стене и «напротив» точки — поперёк стены от неё; продолжение линии от её конца', () => {
@@ -69,15 +71,15 @@ test('план: параллельно стене и «напротив» точ
   const p20: V3 = [12, 16, 0], R: V3 = [1500, 200, 0];               // R: от неё поперёк стены — до параллели
   const foot = (() => { const u: V3 = [0.8, -0.6, 0], v = dot(sub(R, p20), u); return [p20[0] + u[0] * v, p20[1] + u[1] * v, 0] as V3; })();
   const p = at([foot[0] + 4, foot[1] + 3, 0]);
-  const s = snapPoint(c, B, [], p.x, p.y, 0, { ...O, refs: [p20, R], prev: p20, segs: [wall] })!;
+  const s = snapPoint(c, B, [], p.x, p.y, 0, { ...O, refs: [p20, R], prev: p20, segs: [wall], dirLines: [wall] })!;
   nearV(s.q, foot, 1e-6, 'на параллели ровно напротив опорной точки');
   assert.ok(s.guides!.length >= 2, 'направляющие: параллель и перпендикуляр'); assert.equal(s.marks!.length, 1, 'перпендикуляр — от стены, со знаком прямого угла');
   assert.ok(s.hl!.some(h => h.kind === 'par'), 'параллель — стена горит');
   const e = at([2000 + 0.8 * 520, -1500 - 0.6 * 520 + 4, 0]);       // за концом стены
-  const ex = snapPoint(c, B, [], e.x, e.y, 0, { ...O, refs: [W], segs: [wall] })!;
+  const ex = snapPoint(c, B, [], e.x, e.y, 0, { ...O, refs: [W], segs: [wall], dirLines: [wall] })!;
   near(off(ex.q, C, W), 0, 1e-9, 'конец стены опорный — продолжение'); near(norm(sub(ex.q, W)), 500, 1e-6, 'от конца — по шагу');
   assert.equal(ex.lines, undefined, 'продолжение только ведёт');
-  const none = snapPoint(c, B, [], e.x, e.y, 0, { ...O, segs: [wall] })!;
+  const none = snapPoint(c, B, [], e.x, e.y, 0, { ...O, segs: [wall], dirLines: [wall] })!;
   assert.equal(none.kind, 'grid', 'мимо конца не вёл — продолжения нет');
 });
 
@@ -85,15 +87,15 @@ test('план: что держит точку — держит дальше (п
   const { c, B, at } = plan();
   const p20: V3 = [12, 16, 0], u: V3 = [0.8, -0.6, 0], n: V3 = [0.6, 0.8, 0];
   const on = (L: number, side: number): V3 => [p20[0] + u[0] * L + n[0] * side, p20[1] + u[1] * L + n[1] * side, 0];
-  const a = at(on(1000, 5)), first = snapPoint(c, B, [], a.x, a.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall] })!;
+  const a = at(on(1000, 5)), first = snapPoint(c, B, [], a.x, a.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall], dirLines: [wall] })!;
   near(off(first.q, C, W), 20, 1e-6, 'поймал параллель'); assert.equal(first.keys!.length, 1);
   const b = at(on(1600, 60));                                         // 12 пикселей мимо — дальше порога, но ближе двух
-  const loose = snapPoint(c, B, [], b.x, b.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall] })!;
+  const loose = snapPoint(c, B, [], b.x, b.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall], dirLines: [wall] })!;
   assert.ok(Math.abs(off(loose.q, C, W) - 20) > 1, 'без удержания — соскочил');
-  const held = snapPoint(c, B, [], b.x, b.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall], hold: first.keys })!;
+  const held = snapPoint(c, B, [], b.x, b.y, 0, { ...O, refs: [p20], prev: p20, segs: [wall], dirLines: [wall], hold: first.keys })!;
   near(off(held.q, C, W), 20, 1e-6, 'держит — всё ещё параллель');
   const R: V3 = [1500, 200, 0], v = dot(sub(R, p20), u), foot = on(v, 0), f = at(on(v + 15, 55));   // ведёшь по параллели мимо «напротив R»
-  const both = snapPoint(c, B, [], f.x, f.y, 0, { ...O, refs: [p20, R], prev: p20, segs: [wall], hold: first.keys })!;
+  const both = snapPoint(c, B, [], f.x, f.y, 0, { ...O, refs: [p20, R], prev: p20, segs: [wall], dirLines: [wall], hold: first.keys })!;
   nearV(both.q, foot, 1e-6, 'на удержанной параллели ловится перпендикуляр от опорной');
 });
 

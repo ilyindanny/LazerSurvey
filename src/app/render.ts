@@ -37,6 +37,8 @@ export interface DrawState {
   prev: V3 | null;
   /** Опорные точки, взятые курсором: помечены плюсом, от них направляющие (решение 054). */
   refs: V3[];
+  /** Линии, которые навёл (решение 063): их направления ведут — видно тонким пунктиром. */
+  refLines: [V3, V3][];
   /** Начало цепочки: видно сразу после первого касания (на касании резинки нет). */
   start: V3 | null;
   /** Плоский вид — разрез по рабочей плоскости (глубина): что между тобой и ней — без заливки и бледнее. 3D — нет. */
@@ -178,6 +180,9 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * m; if (st.snap.kind === 'proj') ctx.setLineDash([3 * m, 3 * m]);
     ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
   }
+  ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.5 * st.mark; ctx.setLineDash([2 * st.mark, 4 * st.mark]);   // наведённые линии — тонким пунктиром
+  for (const [a, b] of st.refLines) line(a, b);
+  ctx.setLineDash([]);
   ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.5 * st.mark;      // опорные точки — плюсом, как в AutoCAD
   for (const r of st.refs.filter(seen)) { const p = P(r), m = 4 * st.mark; ctx.beginPath(); ctx.moveTo(p.x - m, p.y); ctx.lineTo(p.x + m, p.y); ctx.moveTo(p.x, p.y - m); ctx.lineTo(p.x, p.y + m); ctx.stroke(); }
   if (st.start && seen(st.start)) {                                  // начало цепочки — поверх нуля, чтобы видно было и на нём

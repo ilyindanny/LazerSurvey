@@ -105,19 +105,32 @@ export function wallSegment(sc: Scene, w: WallRec, a: string, b: string): string
 const lineOf = (sc: Scene, a: string, b: string): string | undefined => [...sc.lines.values()].find(l => (l.a === a && l.b === b) || (l.a === b && l.b === a))?.id;
 
 /**
- * Точка на ровной стене на плане (решение 056): новый угол змейки — вертикальное ребро, как угол, что тянется ребром
- * (052). Отрезок i (низ i → i+1) делится на доле t: новый низ и верх над ним, грань отрезка — две; грани с теми же
- * рёбрами (пол, потолок) получают новые точки (splitLine). Ответ — новый узел низа; стена остаётся ровной.
+ * Точка на ровной стене на плане (решения 056, 064): новый угол змейки — вертикальное ребро, как угол, что тянется ребром
+ * (052). Отрезок i (низ i → i+1) делится на доле t по плану: на низу и на верху встаёт по точке (на той части кромки, где
+ * доля, — на кромке могут стоять точки), грань отрезка режется ребром между ними на две; грани с теми же рёбрами (пол,
+ * потолок) получают точки (splitLine). Ответ — новый узел низа; стена остаётся ровной.
  */
 export function wallSplit(sc: Scene, w: WallRec, i: number, t: number): string | null {
-  const n = w.bottom.length, j = (i + 1) % n, f = w.faces[i];
-  const b0 = w.bottom[i]!, b1 = w.bottom[j]!, t0 = w.top[i]!, t1 = w.top[j]!;
-  const lb = lineOf(sc, b0, b1), lt = lineOf(sc, t0, t1); if (!f || !lb || !lt) return null;
+  const n = w.bottom.length, j = (i + 1) % n, fid = w.faces[i]; const f = fid ? sc.faces.get(fid) : undefined; if (!f) return null;
   const at = (a: string, b: string) => add(sc.p(a), scale(sub(sc.p(b), sc.p(a)), t));
-  const nb = splitLine(sc, lb, at(b0, b1)); if (!nb) return null;
-  const nt = splitLine(sc, lt, at(t0, t1)); if (!nt) return null;
-  sc.faces.delete(f);
-  const f1 = sc.face([b0, nb, nt, t0]), f2 = sc.face([nb, b1, t1, nt]);
+  /** Точка p на кромке грани: стоящая точка обхода — она; иначе делится та линия обхода, на которой p. */
+  const onEdge = (p: V3): string | null => {
+    const L = f.loop; const hit = L.find(x => norm(sub(sc.p(x), p)) <= sc.snapTol); if (hit) return hit;
+    for (let k = 0; k < L.length; k++) {
+      const a = L[k]!, b = L[(k + 1) % L.length]!, A = sc.p(a), u = sub(sc.p(b), A), L2 = dot(u, u), s = L2 > 1e-12 ? dot(sub(p, A), u) / L2 : -1;
+      if (s > 0 && s < 1 && norm(sub(p, add(A, scale(u, s)))) <= sc.snapTol) { const id = lineOf(sc, a, b); return id ? splitLine(sc, id, p) : null; }
+    }
+    return null;
+  };
+  const nb = onEdge(at(w.bottom[i]!, w.bottom[j]!)); if (!nb) return null;
+  const nt = onEdge(at(w.top[i]!, w.top[j]!)); if (!nt) return null;
+  if ([w.bottom[i], w.bottom[j]].includes(nb) || [w.top[i], w.top[j]].includes(nt)) return null;   // у угла — это уже угол
+  const L = f.loop, ib = L.indexOf(nb), it = L.indexOf(nt), m = L.length;
+  const arc = (from: number, to: number) => { const out: string[] = []; for (let k = from; ; k = (k + 1) % m) { out.push(L[k]!); if (k === to) break; } return out; };
+  const right = arc(ib, it), left = arc(it, ib);                      // режем обход ребром низ–верх: правая часть от нового низа, левая — до него
+  const s0 = left.indexOf(w.bottom[i]!), leftLoop = [...left.slice(s0), ...left.slice(0, s0)];
+  sc.faces.delete(f.id);
+  const f1 = sc.face(leftLoop), f2 = sc.face(right);
   w.bottom.splice(i + 1, 0, nb); w.top.splice(i + 1, 0, nt); w.faces.splice(i, 1, f1, f2);
   return nb;
 }

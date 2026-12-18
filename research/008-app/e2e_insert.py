@@ -63,10 +63,10 @@ with sync_playwright() as p:
     check(node_at([3000, -1700, 0]) is not None and node_at([3000, -1700, h]) is not None and S("window.__app.z.walls.length") == walls0, 'потянул новый угол — низ и верх вместе, стена ровная')
     pg.screenshot(path=f'{OUT}/insert_wall.png')
 
-    # --- в 3D по нижней линии стены — точка, стена становится линиями и гранями ---
+    # --- в 3D по нижней линии стены — точка на кромке, стена остаётся ровной (064); потянул точку с кромки — линии и грани ---
     S("(() => { const a = window.__app; a.sel.clear(); a.go3d(); a.finishAnim(); Object.assign(a.cam, { yaw: -0.4, pitch: 0.35 }); a.render(); })()"); center([3800, -2700, 600], 0.2)
     x, y = at([4000, -3000, 0]); pg.mouse.dblclick(x, y)
-    check(S("window.__app.z.walls.length") == walls0 - 1 and node_at([4000, -3000, 0]) is not None, 'в 3D точка на нижней линии стены — стена стала линиями и гранями')
+    check(S("window.__app.z.walls.length") == walls0 and node_at([4000, -3000, 0]) is not None, 'в 3D точка на нижней линии стены — на кромке, стена ровная')
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f'{sum(ok)}/{len(ok)}')

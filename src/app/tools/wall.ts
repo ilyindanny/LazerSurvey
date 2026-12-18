@@ -36,7 +36,7 @@ class WallTool implements Tool {
     if (s.node && s.node === app.chain.node) { app.endChain(); return; }
     const ch = app.chain; let b = '', closed = false, early = false, lid = '', face = '', fresh: string[] = [];
     const done = app.change(() => {
-      const a = app.place({ q: ch.q, node: ch.node, lines: ch.on });    // угол на стене или линии — с ней соединён (059)
+      const a = app.place({ q: ch.q, node: ch.node, lines: ch.on });    // угол на стене или линии — с ней соединён (059, 064)
       b = app.place(s);
       if (a === b) return false;
       let w = app.z.walls.find(x => x.id === ch.wall);
