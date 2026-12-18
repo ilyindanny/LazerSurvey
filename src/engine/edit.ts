@@ -3,7 +3,7 @@
  * Работают по текущему положению чертежа (после последнего пересчёта).
  */
 import { triangulate } from './field.ts';
-import { faceFrame, to2, type Scene } from './scene.ts';
+import { faceFrame, FLAT_MM, flatness, to2, type Scene } from './scene.ts';
 import { add, cols, cross, dist, dot, eigSym, mean, mv, norm, rotVec, rotZ, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
 
 export type Tri = { face: string; a: V3; b: V3; c: V3 };
@@ -108,23 +108,63 @@ function minimalRot(a: V3, b: V3): M3 {
 }
 
 /**
- * Удалить линию. Грань, у которой это ребро, перестаёт быть гранью (её остальные линии остаются свободными линиями).
- * Линию ровного объекта удалить нельзя — объект удаляется целиком.
+ * Удалить линию (решение 061, как в SketchUp). Ребро между двумя гранями одной плоскости (общее у них только оно) —
+ * граница внутри плоскости: грани сливаются в одну (остаётся первая, обход — с её начала). Иначе грань с этим ребром
+ * перестаёт быть гранью (её остальные линии остаются свободными линиями). Линию ровного объекта удалить нельзя —
+ * объект удаляется целиком.
  */
 export function deleteLine(sc: Scene, id: string): { ok: boolean; facesRemoved: string[]; reason?: string } {
   const l = sc.lines.get(id); if (!l) return { ok: false, facesRemoved: [], reason: 'нет линии' };
   for (const o of sc.objs.values()) if (o.lines.includes(id)) return { ok: false, facesRemoved: [], reason: `линия объекта ${o.id}` };
-  const removed: string[] = [];
-  for (const f of [...sc.faces.values()]) {
-    if (f.obj) continue;
-    const L = f.loop; let edge = false;
-    for (let i = 0; i < L.length; i++) { const a = L[i]!, b = L[(i + 1) % L.length]!; if ((a === l.a && b === l.b) || (a === l.b && b === l.a)) edge = true; }
-    if (edge) { sc.faces.delete(f.id); removed.push(f.id); }
+  const edged = [...sc.faces.values()].filter(f => !f.obj && f.loop.some((a, i) => { const b = f.loop[(i + 1) % f.loop.length]!; return (a === l.a && b === l.b) || (a === l.b && b === l.a); }));
+  const merged = edged.length === 2 ? mergeLoops(edged[0]!.loop, edged[1]!.loop, l.a, l.b) : null;
+  const flat = merged && flatness(merged.map(n => sc.p(n))) <= FLAT_MM;
+  const removed = flat ? [edged[1]!.id] : edged.map(f => f.id), keep = flat ? edged[0]! : null;
+  if (keep && merged) { keep.loop = merged; keep.inner = [...new Set([...keep.inner, ...edged[1]!.inner])]; }
+  for (const fid of removed) sc.faces.delete(fid);
+  // объекты, приклеенные к удалённой грани, — к слитой; если грани больше нет — свободны
+  for (const o of sc.objs.values()) if (o.attach && 'face' in o.attach.parent && removed.includes(o.attach.parent.face)) {
+    if (keep) o.attach.parent = { face: keep.id }; else { o.attach = undefined; o.turn = 'yaw'; }
   }
-  // объекты, приклеенные к удалённой грани, становятся свободными
-  for (const o of sc.objs.values()) if (o.attach && 'face' in o.attach.parent && removed.includes(o.attach.parent.face)) { o.attach = undefined; o.turn = 'yaw'; }
   sc.lines.delete(id);
   return { ok: true, facesRemoved: removed };
+}
+
+/**
+ * Обход двух граней с общим ребром a–b без этого ребра: от начала первой, в её направлении. null — у граней общее не
+ * только это ребро (слитый обход прошёл бы по точке дважды).
+ */
+function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] | null {
+  /** Обход без ребра u–v: от v до u, прочь от u. */
+  const around = (L: string[], u: string, v: string): string[] => {
+    const n = L.length, i = L.indexOf(u), dir = L[(i + 1) % n] === v ? 1 : -1;
+    return Array.from({ length: n }, (_, k) => L[(((i + dir * (k + 1)) % n) + n) % n]!);
+  };
+  const p1 = around(L1, a, b), p2 = around(L2, b, a), m = [...p1, ...p2.slice(1, -1)];
+  if (new Set(m).size !== m.length) return null;
+  const s = m.indexOf(L1[0]!); return [...m.slice(s), ...m.slice(0, s)];
+}
+
+/**
+ * Срастить линию в точке (решение 061): узел, у которого остались ровно две линии на одной прямой и ничего больше (ни
+ * связей, ни замеров, ни объектов, не ноль), ничего не значит — две линии становятся одной, грани обходят его. Так после
+ * слияния граней уходит угол, который делил плоскость. Ответ — сросли.
+ */
+export function healNode(sc: Scene, id: string): boolean {
+  if (!sc.nodes.has(id) || sc.zero?.node === id || sc.zero?.dir === id) return false;
+  if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return false;
+  if (sc.rels.some(r => r.a === id || (r.kind === 'on' ? r.from === id || r.to === id : r.b === id))) return false;
+  if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) return false;
+  if ([...sc.faces.values()].some(f => f.inner.includes(id))) return false;
+  const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id); if (ls.length !== 2) return false;
+  const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string];
+  const pa = sc.p(A), pz = sc.p(Z), p = sc.p(id), u = sub(pz, pa), L2 = dot(u, u), t = L2 > 1e-12 ? dot(sub(p, pa), u) / L2 : -1;
+  if (t <= 0 || t >= 1 || norm(sub(p, add(pa, scale(u, t)))) > sc.snapTol) return false;
+  const keep = ls[0]!.id;
+  for (const l of ls) sc.lines.delete(l.id); sc.line(A, Z, keep);
+  for (const f of sc.faces.values()) f.loop = f.loop.filter(n => n !== id);
+  sc.nodes.delete(id);
+  return true;
 }
 
 /**

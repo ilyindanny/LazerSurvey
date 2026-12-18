@@ -10,6 +10,8 @@ import { pieces, type Snap } from './snap.ts';
 export type Colors = Record<string, string>;
 /** Цвета осей вида — как у лазера: вдоль (x) — зелёная, вглубь (y) — синяя, высота (z) — сиреневая. */
 const AXIS_COLOR = ['greenAxis', 'blueAxis', 'heightTriangle'] as const;
+/** Насколько направляющая идёт навылет за точку (пиксели): видно, куда она ведёт, и под пальцем. */
+const GUIDE_OVER_PX = 40;
 /** Отпечатки лучей на полу чертежа (не грань): ключ в LaserDraw.prints. */
 export const FLOOR_PRINTS = '#floor';
 /** Цвета лучей лазера по номеру его оси: синий, зелёный, горизонт. */
@@ -141,13 +143,14 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // прилипание и резинка
   if (st.snap && seen(st.snap.q)) {
     const s = P(st.snap.q);
-    for (const h of st.snap.hl ?? []) {                              // линия, по которой встала точка: сплошная — соединится, пунктир — ведёт
-      ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = h.own ? 3 : 1.5; if (!h.own) ctx.setLineDash([6, 4]); line(h.a, h.b); ctx.setLineDash([]);
+    for (const h of st.snap.hl ?? []) {                              // линия: сплошная — точка с ней соединится; пунктир — ведёт (направлением, проекцией)
+      ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = h.own ? 3 : 2; if (!h.own) ctx.setLineDash([7, 4]); line(h.a, h.b); ctx.setLineDash([]);
     }
-    for (const [a, b] of st.snap.guides ?? []) {                     // направляющие от того, что ведёт: вдоль оси — в её цвете
+    for (const [a, b] of st.snap.guides ?? []) {                     // направляющие — от того, что ведёт, и навылет за точку; вдоль оси — в её цвете
       const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0]!, d[1]!, d[2]!); if (L < 1e-6) continue;
-      const k = d.findIndex(v => Math.abs(v) > L * (1 - 1e-6));
-      ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); line(a, b); ctx.setLineDash([]);
+      const k = d.findIndex(v => Math.abs(v) > L * (1 - 1e-6)), pa = P(a), pb = P(b), Lp = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+      const end = Lp > 1e-6 ? add(b, scale(d as V3, (GUIDE_OVER_PX * st.mark) / Lp)) : b;
+      ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1.2; ctx.setLineDash([3, 4]); line(a, end); ctx.setLineDash([]);
     }
     if (st.snap.kind === 'held' && st.snap.aim) {                  // числа шага держат точку; указатель показывает направление
       ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); line(st.snap.q, st.snap.aim); ctx.setLineDash([]);

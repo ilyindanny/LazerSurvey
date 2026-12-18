@@ -1,8 +1,10 @@
-"""Прилипание к линиям (решение 059, research/018-snap-lines). Сервер разработки на 5173, затем
-python3 e2e_snap_lines.py [папка]. Случай автора: угол и от него косая стена; линию надо провести на стену, от стены —
-под прямым углом и вдоль неё. Точка встаёт на линию у курсора и соединяется с ней (на плане ровная стена получает угол);
-от точки на стене — перпендикуляр и параллель; на пересечении направляющей со стеной — точно; дальше порога — сетка.
-В 3D точка ложится на низ стены, стену не ломая. Пальцем — так же. Много линий — не тормозит."""
+"""Прилипание к линиям (решения 059, 060), граница внутри плоскости (061); research/018-snap-lines. Сервер разработки на
+5173, затем python3 e2e_snap_lines.py [папка]. Случай автора: угол и от него косая стена; линию надо провести на стену,
+от стены — под прямым углом и вдоль неё. Точка встаёт на линию у курсора: на простую линию — соединяется (линия
+делится), на стену — ложится, стену не меняя (без вертикалей); от точки — перпендикуляр и параллель к любой линии
+чертежа, не касаясь её; пересечение направляющей со стеной — точно; дальше порога к стене не тянет. В 3D — на низ стены.
+Угол, поставленный двойным касанием, удалил — плоскость одна, стена снова ровная. Пальцем — так же. Много линий — не
+тормозит."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -57,13 +59,13 @@ with sync_playwright() as p:
             pg.screenshot(path=f'{OUT}/sl_onwall.png')
         press(on_wall([1000, -750, 0], d))
         n1 = node_at([1000, -750, 0])
-        check(n1 is not None and deg(n1) >= 4, f'{tag}точка встала на стену и соединилась: стена поделилась, к точке сходятся её части, угол и линия ({n1 and deg(n1)})')
-        check(corners() == [4], f'{tag}стена осталась ровной — у неё новый угол ребром (056): {corners()}')
+        check(n1 is not None and deg(n1) == 1, f'{tag}точка легла на стену, стену не деля ({n1 and deg(n1)} линия)')
+        check(corners() == [3] and S("window.__app.sc.faces.size") == 2, f'{tag}стена без новых углов и вертикалей: {corners()}')
         pg.keyboard.press('Escape')
 
         # (б) от точки на стене — под прямым углом
         P = [400, -300, 0]; press(on_wall(P, 4 / S("window.__app.cam.s")))
-        check(S("!!window.__app.chain && (window.__app.chain.on || []).length === 1"), f'{tag}начало линии — на стене')
+        check(S("!!window.__app.chain && Math.abs(window.__app.chain.q[0] * 0.6 + window.__app.chain.q[1] * 0.8) < 0.01"), f'{tag}начало линии — на стене')
         Q = [P[0] + N[0] * 1000, P[1] + N[1] * 1000, 0]
         if not touch:
             hover([Q[0] + U[0] * 15, Q[1] + U[1] * 15, 0]); sn = snap()
@@ -71,17 +73,24 @@ with sync_playwright() as p:
             pg.screenshot(path=f'{OUT}/sl_perp.png')
         press([Q[0] + U[0] * 15, Q[1] + U[1] * 15, 0])
         nP, nQ = node_at(P), node_at(Q)
-        check(nP and nQ and deg(nP) >= 4, f'{tag}линия под прямым углом к стене, 1000 мм, начало соединено со стеной')
-        check(corners() == [5], f'{tag}стена всё ещё ровная: {corners()}')
+        check(nP and nQ and deg(nP) == 1, f'{tag}линия под прямым углом к стене, 1000 мм, от точки на стене')
+        pg.keyboard.press('Escape')
+        # на простую линию — соединяется: линия делится в точке
+        Ql = [Q[0] + U[0] * 1200, Q[1] + U[1] * 1200, 0]; M = [(Q[0] + Ql[0]) / 2, (Q[1] + Ql[1]) / 2, 0]
+        S("(() => { const a = window.__app, f = a.frame(), V = (p) => a.sc.node([0,1,2].map(k => f.origin[k] + p[0]*f.x[k] + p[1]*f.y[k] + p[2]*f.z[k])); a.change(() => { a.sc.line(V(" + json.dumps(Q) + "), V(" + json.dumps(Ql) + ")); }); })()")
+        press([M[0] - 800, M[1] + 1000, 0]); 
+        press([M[0] + N[0] * 20, M[1] + N[1] * 20, 0])
+        nm = node_at(M)
+        check(nm and deg(nm) == 3, f'{tag}на простую линию — точка соединилась, линия поделилась ({nm and deg(nm)})')
         pg.keyboard.press('Escape')
 
         if not touch:
-            # (в) вдоль стены от свободной точки: стену «взял» курсором — от точки идёт параллель
-            hover([1500, -1125, 0]); check(len(S("window.__app.refLines")) >= 1, 'коснулся стены курсором — она опорная')
+            # (в) вдоль стены от свободной точки — параллель, стены не касаясь
             R = [-500, -1500, 0]; press(R)
             T = [R[0] + U[0] * 1500, R[1] + U[1] * 1500, 0]
             hover([T[0] + N[0] * 12, T[1] + N[1] * 12, 0]); sn = snap()
             check(sn and sn['kind'] == 'track' and abs(dist_line(sn['q']) - dist_line(R)) < 0.01, f'от точки — параллельно стене (точно на том же расстоянии от неё): {sn}')
+            check(S("(window.__app.snap.hl || []).some(h => !h.own)"), 'стена, параллельно которой идёшь, подсвечена пунктиром')
             pg.screenshot(path=f'{OUT}/sl_parallel.png')
             pg.keyboard.press('Escape')
             # (г) след опорной точки по оси пересёк стену — точно на пересечении
@@ -89,9 +98,9 @@ with sync_playwright() as p:
             hover([1600, -1200 + 3, 0]); sn = snap()
             check(sn and sn['q'] == [1600, -1200, 0] and len(sn['lines']) == 1, f'вниз по оси от точки — ровно там, где ось пересекла стену: {sn}')
             pg.keyboard.press('Escape')
-            # (д) не магнитит: в 15 пикселях от стены — сетка
-            press([-1500, 800, 0]); hover(on_wall([1200, -900, 0], 15 / S("window.__app.cam.s"))); sn = snap()
-            check(sn and sn['kind'] == 'grid', f'в 15 пикселях от стены — шаг сетки, к стене не тянет: {sn}')
+            # (д) не магнитит: в 15 пикселях от стены к ней не тянет
+            hover(on_wall([1200, -900, 0], 15 / S("window.__app.cam.s"))); sn = snap()
+            check(sn and dist_line(sn['q']) > 50 and not sn['lines'], f'в 15 пикселях от стены — к стене не тянет: {sn}')
             pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
 
             # (е) 3D: на полу линия к низу косой стены — точка на нём, стена не ломается
@@ -108,7 +117,16 @@ with sync_playwright() as p:
             check(corners() == c0 and nf and deg(nf) == 1, f'в 3D точка лежит на низу стены, стена не ломается — новых углов нет: {corners()}')
             pg.screenshot(path=f'{OUT}/sl_3d.png')
 
-            # (ж) много линий — прилипание не тормозит
+            # (ж) угол двойным касанием (056) и удалить его ребро — плоскость одна, стена снова ровная (061)
+            S("(() => { const a = window.__app; a.show('top'); a.finishAnim(); a.render(); })()"); center([0, -500, 0], 0.2)
+            pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); f0, c0 = S("window.__app.sc.faces.size"), corners()
+            x, y = at([1800, -1350, 0]); pg.mouse.dblclick(x, y)
+            check(corners() == [c0[0] + 1] and S("window.__app.sc.faces.size") == f0 + 1, f'двойное касание по стене — новый угол ребром: {corners()}')
+            edge = S("(() => { const a = window.__app, sc = a.sc, b = [...sc.nodes.keys()].find(id => Math.hypot(...window.__v(id).map((v, k) => v - [1800, -1350, 0][k])) < 0.6); return [...sc.lines.values()].find(l => (l.a === b || l.b === b) && Math.abs(window.__v(l.a === b ? l.b : l.a)[2] - 2900) < 0.6).id; })()")
+            S(f"window.__app.sel = new Set(['l:{edge}']); window.__app.render()"); pg.click('button[data-act="delete"]')
+            check(corners() == c0 and S("window.__app.sc.faces.size") == f0 and node_at([1800, -1350, 0]) is None, f'удалил ребро угла — грань одна, угла нет, стена ровная: {corners()}')
+
+            # (з) много линий — прилипание не тормозит
             S("""(() => { const a = window.__app, sc = a.sc, f = a.frame(), V = (x, y) => sc.node([0,1,2].map(k => f.origin[k] + x*f.x[k] + y*f.y[k]));
               a.change(() => { for (let i = 0; i < 400; i++) { const x = (i % 20) * 300 - 3000, y = Math.floor(i / 20) * 300 - 3000; sc.line(V(x, y), V(x + 170, y + 90)); } }); })()""")
             S("window.__app.show('top'); window.__app.finishAnim()"); center([0, 0, 0], 0.1); pg.click('button[data-tool="line"]')

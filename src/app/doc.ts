@@ -67,9 +67,16 @@ export function wallRegular(sc: Scene, w: WallRec, walls: WallRec[] = [w]): bool
   });
 }
 
-/** Сломанные стены — уже просто линии и грани. По кругу: со сломанной стеной её стык переходит к следующей. */
+/**
+ * Запись стены сверяется со сценой: угол, у которого ушли оба узла (грани по обе стороны слились в одну, 061), и
+ * ушедшие грани уходят из записи; остальное должно сходиться (wallRegular). Сломанные стены — уже просто линии и грани.
+ * По кругу: со сломанной стеной её стык переходит к следующей.
+ */
 export function pruneWalls(sc: Scene, walls: WallRec[]): WallRec[] {
-  let cur = walls;
+  let cur = walls.map(w => {
+    const keep = w.bottom.map((b, i) => sc.nodes.has(b) || sc.nodes.has(w.top[i]!));
+    return { ...w, bottom: w.bottom.filter((_, i) => keep[i]), top: w.top.filter((_, i) => keep[i]), faces: w.faces.filter(f => sc.faces.has(f)) };
+  });
   for (;;) { const next = cur.filter(w => wallRegular(sc, w, cur)); if (next.length === cur.length) return next; cur = next; }
 }
 
