@@ -553,6 +553,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Решения 062–064 (research/018-snap-lines, research/019-order). Код и проверки сделал ведущий; не переделывать. Сделано: запушено c612893, Actions №68 зелёный."
+    },
+    {
+      "id": "T044",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub (рукой двигается только то, что взял)",
+      "do": "Как T043: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Решение 065 (research/019-order). Код и проверки сделал ведущий; не переделывать."
     }
   ]
 }

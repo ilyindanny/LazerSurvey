@@ -240,25 +240,14 @@ export class Scene {
   relate(kind: 'vertical' | 'level', a: string, b: string): void { this.rels.push({ kind, a, b }); }
 
   /**
-   * Сдвиг узла рукой: узел встаёт в новое место, его связи прилипания снимаются (теперь его место задано рукой). Точки,
-   * поставленные на линию от него (связь on), остаются на этой линии на прежнем расстоянии от своего конца — едут с ней,
-   * а за ними — точки на их линиях.
+   * Сдвиг узла рукой: узел встаёт в новое место, его связи прилипания снимаются — и те, где он конец линии, на которой
+   * стоит другая точка (решение 065): рукой двигаешь только то, что взял, остальные точки стоят на своих местах.
    */
   moveNode(id: string, p: V3): void {
     this.p(id).splice(0, 3, ...p);
-    this.rels = this.rels.filter(r => r.a !== id && (r.kind === 'on' || r.b !== id));
-    const moved = new Set([id]);
-    for (let pass = 0; pass < this.rels.length; pass++) {                 // по цепочке: точка на линии, чей конец — точка на линии
-      let more = false;
-      for (const r of this.rels) {
-        if (r.kind !== 'on' || moved.has(r.a) || !(moved.has(r.from) || moved.has(r.to)) || !this.nodes.has(r.from) || !this.nodes.has(r.to)) continue;
-        const a = this.p(r.from), e = sub(this.p(r.to), a), L = norm(e);
-        if (L > 1e-9) this.p(r.a).splice(0, 3, ...add(a, scale(e, Math.min(r.d, L) / L)));
-        moved.add(r.a); more = true;
-      }
-      if (!more) break;
-    }
+    this.rels = this.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
   }
+
 
   // ---------- замеры ----------
   coord(node: string, axis: Axis, value: number, id?: string): string {

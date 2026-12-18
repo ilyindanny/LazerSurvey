@@ -98,8 +98,43 @@ export function pruneWalls(sc: Scene, walls: WallRec[]): WallRec[] {
  * остаётся на её высоте — первый отрезок новой стены идёт к нему наклонно.
  */
 export function setWallHeight(sc: Scene, w: WallRec, h: number, walls: WallRec[] = [w]): void {
+  const seats = wallSeats(sc, [w]);
   for (let i = 0; i < w.bottom.length; i++) if (ownTop(walls, w, w.top[i]!)) sc.moveNode(w.top[i]!, add(sc.p(w.bottom[i]!), [0, 0, h]) as V3);
-  w.height = h;
+  seat(sc, seats); w.height = h;
+}
+
+/** Точка на кромке стены: на прямой от угла c к углу o, в d от c (c — ближний угол). */
+export interface Seat { n: string; c: string; o: string; d: number }
+/**
+ * Точки на кромках ровных стен (решение 065): у каждой — ближний угол и расстояние до него. Правка стены как стены —
+ * высота, угол на плане ребром — держит их на кромках (seat), стена остаётся ровной; точку, взятую рукой, двигаешь
+ * только её.
+ */
+export function wallSeats(sc: Scene, walls: WallRec[]): Seat[] {
+  const out = new Map<string, Seat>();
+  for (const w of walls) {
+    const corner = new Set([...w.bottom, ...w.top]);
+    for (const fid of w.faces) {
+      const L = sc.faces.get(fid)?.loop; if (!L) continue; const m = L.length;
+      L.forEach((x, i) => {
+        if (corner.has(x) || out.has(x)) return;
+        let a = i; while (!corner.has(L[a]!)) a = (a - 1 + m) % m;
+        let b = i; while (!corner.has(L[b]!)) b = (b + 1) % m;
+        const da = dist(sc.p(x), sc.p(L[a]!)), db = dist(sc.p(x), sc.p(L[b]!));
+        out.set(x, da <= db ? { n: x, c: L[a]!, o: L[b]!, d: da } : { n: x, c: L[b]!, o: L[a]!, d: db });
+      });
+    }
+  }
+  return [...out.values()];
+}
+/** Поставить точки на их кромки (после правки стены): в d от ближнего угла; точка держится за кромку (связь on). */
+export function seat(sc: Scene, seats: Seat[]): void {
+  for (const t of seats) {
+    if (![t.n, t.c, t.o].every(id => sc.nodes.has(id))) continue;
+    const A = sc.p(t.c), e = sub(sc.p(t.o), A), L = norm(e); if (L < 1e-9) continue;
+    const d = Math.min(t.d, L); sc.moveNode(t.n, add(A, scale(e, d / L)));
+    sc.rels = sc.rels.filter(r => r.a !== t.n || r.kind !== 'on'); sc.rels.push({ kind: 'on', a: t.n, from: t.c, to: t.o, d });
+  }
 }
 
 /** Отмена и возврат: каждый шаг — документ до правки. Живёт до закрытия зоны. */

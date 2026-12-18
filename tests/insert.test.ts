@@ -1,7 +1,7 @@
 // Точка на линии (решение 056): линия делится, грани с этим ребром получают точку; ровная стена на плане — новый угол.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newScene, setWallHeight, wallRegular, type WallRec } from '../src/app/doc.ts';
+import { newScene, seat, setWallHeight, wallRegular, wallSeats, type WallRec } from '../src/app/doc.ts';
 import { fillLoop, wallSegment, wallSplit } from '../src/app/tools/ops.ts';
 import { exportDxf3d } from '../src/engine/dxf3d.ts';
 import { splitLine } from '../src/engine/edit.ts';
@@ -56,19 +56,26 @@ test('ровная стена на плане: точка — новый уго�
   sc.moveNode(e, [3100, -1000, 0]); assert.ok(!wallRegular(sc, w), 'точку сдвинули с кромки — стена становится линиями и гранями');
 });
 
-test('точка на линии держится за линию (064): связь «на линии»; сдвинул конец рукой — точка едет с линией', () => {
+test('точка на линии держится за линию (064); рукой двигаешь только то, что взял (065)', () => {
   const sc = newScene(); const a = sc.node([0, 0, 0]), b = sc.node([1000, 0, 0]); const l = sc.line(a, b);
   const n = splitLine(sc, l, [300, 0, 0])!; const r = sc.rels.find(x => x.a === n)!;
   assert.ok(r.kind === 'on' && r.from === a && r.to === b); if (r.kind === 'on') near(r.d, 300, 1e-9, 'от ближнего конца');
-  const m = splitLine(sc, lineOf(sc, n, b)!, [800, 0, 0])!;            // вторая точка — от своего ближнего конца
   sc.moveNode(a, [0, 600, 0]);
-  nearV(sc.p(n), [0, 600, 0].map((v, k) => v + ([1000, -600, 0][k]! / Math.hypot(1000, 600)) * 300) as V3, 1e-9, 'точка на прежнем расстоянии от своего конца');
-  const e = [sc.p(n)[0] - 1000, sc.p(n)[1], 0], L = Math.hypot(e[0]!, e[1]!);
-  nearV(sc.p(m), [1000 + (e[0]! / L) * 200, (e[1]! / L) * 200, 0], 1e-9, 'вторая — на своей линии (от b до первой) в прежних 200 от b');
-  sc.moveNode(n, [500, 500, 0]); assert.ok(!sc.rels.some(x => x.a === n), 'саму точку сдвинули рукой — её связь снята');
+  nearV(sc.p(n), [300, 0, 0], 1e-9, 'конец потянул рукой — точка на линии стоит на месте');
+  assert.ok(!sc.rels.some(x => x.a === n), 'её связь с той прямой снята: линия теперь другая');
 });
 
-test('ровная стена держит точки на кромках: высота стены и угол на плане везут их, стена остаётся ровной', () => {
+test('случай автора: точка на ребре угла стены, угол потянул к балке — точка стоит, стена не плывёт', () => {
+  const sc = newScene(); const w: WallRec = { id: 'w1', bottom: [], top: [], faces: [], height: 2700, closed: false };
+  const p = [[0, -750], [0, 0], [2000, 0]].map(([x, y]) => sc.node([x!, y!, 0]));
+  for (let i = 0; i < 2; i++) { sc.line(p[i]!, p[i + 1]!); wallSegment(sc, w, p[i]!, p[i + 1]!); }
+  const t1 = w.top[1]!, at2400 = splitLine(sc, lineOf(sc, p[1]!, t1)!, [0, 0, 2400])!;   // двойное касание по ребру
+  sc.moveNode(t1, [0, -173.649, 2400]);                                  // верхний угол — к балке
+  nearV(sc.p(at2400), [0, 0, 2400], 1e-9, 'точка на 2400 там, где поставил');
+  nearV(sc.p(p[1]!), [0, 0, 0], 1e-9, 'низ угла на месте');
+});
+
+test('ровная стена держит точки на кромках, когда правишь её как стену: высота и угол на плане (065)', () => {
   const sc = newScene(); const w: WallRec = { id: 'w1', bottom: [], top: [], faces: [], height: 2500, closed: false };
   const p = [[0, 0], [3000, 0], [3000, -2000]].map(([x, y]) => sc.node([x!, y!, 0]));
   for (let i = 0; i < 2; i++) { sc.line(p[i]!, p[i + 1]!); wallSegment(sc, w, p[i]!, p[i + 1]!); }
@@ -79,10 +86,12 @@ test('ровная стена держит точки на кромках: вы�
   setWallHeight(sc, w, 2700);
   nearV(sc.p(side), [3000, 0, 900], 1e-9, 'на ребре угла — прежние 900 от низа'); nearV(sc.p(top), [3000, -500, 2700], 1e-9, 'на верху — с верхом');
   assert.ok(wallRegular(sc, w), 'стену подняли — ровная');
-  sc.moveNode(p[0]!, [0, 300, 0]); sc.moveNode(w.top[0]!, [0, 300, 2700]);        // угол на плане тянется ребром
+  const seats = wallSeats(sc, [w]);                                       // угол на плане тянется ребром (как в input)
+  sc.moveNode(p[0]!, [0, 300, 0]); sc.moveNode(w.top[0]!, [0, 300, 2700]); seat(sc, seats);
   const u = [3000, -300, 0].map(v => v / Math.hypot(3000, 300)) as V3;
   nearV(sc.p(low), [u[0] * 1000, 300 + u[1] * 1000, 0] as V3, 1e-6, 'точка на низу — на прежних 1000 от своего угла, на кромке');
   assert.ok(wallRegular(sc, w), 'угол потянули — стена ровная, точка с ней');
+  assert.ok(sc.rels.some(r => r.kind === 'on' && r.a === low), 'и держится за кромку');
 });
 
 test('DXF: стена с точкой на кромке — одна грань-четырёхугольник (3DFACE), линия низа — две, по точке', () => {

@@ -6,7 +6,7 @@ import { add, dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
-import { zoneToText } from './doc.ts';
+import { seat, wallSeats, zoneToText, type Seat } from './doc.ts';
 import { hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
 
@@ -16,7 +16,7 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
@@ -184,6 +184,7 @@ export class Input {
       if (s) {
         app.sc.moveNode(g.id!, fromView(f, s.q)); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined; g.on = s.lines;
         for (const p of g.pairs ?? []) { const v = toView(f, app.sc.p(p)); app.sc.moveNode(p, fromView(f, [s.q[0], s.q[1], v[2]])); }   // угол ровной стены на плане — ребром
+        seat(app.sc, g.seats ?? []);
       }
       app.render(); return;
     }
@@ -281,6 +282,8 @@ export class Input {
   startDrag(g: NonNullable<Input['gesture']>): void {
     const id = g.id!; this.app.unref();                               // опорные — свои у каждого перетаскивания
     g.pairs = isPlan(this.app.look) ? this.app.wallPairs(id) : [];       // угол ровной стены на плане — вертикальное ребро (052)
+    // точки на кромках стен этого угла едут по кромкам — стена остаётся ровной (065)
+    g.seats = g.pairs.length ? wallSeats(this.app.sc, this.app.z.walls.filter(w => w.bottom.includes(id))) : [];
     if (!g.grip) { this.app.sel = new Set([`n:${id}`]); return; }
     const parts = this.app.parts();
     const lines = [...this.app.sc.lines.values()].filter(l => l.a === id || l.b === id), faces = [...this.app.sc.faces.values()].filter(f => f.loop.includes(id));
@@ -288,7 +291,7 @@ export class Input {
     // всё, что здесь сходится, выбрано — едет сама точка; но ноль не двигается никогда: от него отделяется выбранное
     if (selLines.length + selFaces.length === lines.length + faces.length && id !== this.app.sc.zero?.node) return;
     const nid = detachNode(this.app.sc, id, selLines, selFaces); if (!nid) return;
-    g.pairs = [];                                                          // отделили часть — стена уже не ровная
+    g.pairs = []; g.seats = [];                                            // отделили часть — стена уже не ровная
     g.id = nid; const ch = this.app.chain;                                     // цепочка идёт дальше от отделённого конца
     if (ch?.node === id && ch.lines.some(l => selLines.includes(l))) ch.node = nid;
     if (ch?.first === id && ch.lines.some(l => selLines.includes(l))) ch.first = nid;

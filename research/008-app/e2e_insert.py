@@ -1,7 +1,7 @@
-"""Точка на линии (решение 056). Сервер на 5173, затем python3 e2e_insert.py [папка].
+"""Точка на линии (решения 056, 064, 065). Сервер на 5173, затем python3 e2e_insert.py [папка].
 Случай автора: затянутый квадрат из четырёх точек — двойной щелчок (или двойное касание) по стороне даёт пятую точку,
 плоскость тянется и за ней. Медленное касание ещё раз — по-прежнему следующее под ним. Ровная стена на плане — новый
-угол ребром; в 3D — точка, стена становится линиями и гранями."""
+угол ребром; в 3D — точка на кромке, стена ровная. Сбоку точка на ребре угла, угол потянул к балке — точка стоит."""
 import sys, json
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -67,6 +67,20 @@ with sync_playwright() as p:
     S("(() => { const a = window.__app; a.sel.clear(); a.go3d(); a.finishAnim(); Object.assign(a.cam, { yaw: -0.4, pitch: 0.35 }); a.render(); })()"); center([3800, -2700, 600], 0.2)
     x, y = at([4000, -3000, 0]); pg.mouse.dblclick(x, y)
     check(S("window.__app.z.walls.length") == walls0 and node_at([4000, -3000, 0]) is not None, 'в 3D точка на нижней линии стены — на кромке, стена ровная')
+    # --- случай автора (065): сбоку на ребре угла — точка на 2400 двойным касанием, верхний угол — к балке; точка стоит ---
+    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    pg.click('button[data-tool="wall"]'); center([0, -400, 0], 0.2)
+    for q in ([0, -750, 0], [0, 0, 0], [2000, 0, 0]): x, y = at(q); pg.mouse.click(x, y)
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    S("(() => { const a = window.__app; a.sel.clear(); a.show('left'); a.finishAnim(); a.render(); })()"); center([0, -400, 1400], 0.2)
+    h = S("window.__v(window.__app.z.walls[0].top[1])")[2]
+    x, y = at([0, 0, 2400]); pg.mouse.dblclick(x + 1, y)
+    p2400 = node_at([0, 0, 2400]); check(p2400 is not None, f'точка на ребре угла на 2400 (высота стены {h})')
+    S("window.__app.sel.clear(); window.__app.render()"); x, y = at([0, 0, h]); pg.mouse.click(x, y)   # взял угол
+    drag([0, 0, h], [0, -150, 2400])
+    check(node_at([0, -150, 2400]) is not None and node_at([0, 0, h]) is None, 'верхний угол уехал к балке')
+    check(node_at([0, 0, 2400]) == p2400 and node_at([0, 0, 0]) is not None, 'точка на 2400 и низ угла на месте — стена не плывёт')
+    pg.screenshot(path=f'{OUT}/insert_beam.png')
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f'{sum(ok)}/{len(ok)}')
