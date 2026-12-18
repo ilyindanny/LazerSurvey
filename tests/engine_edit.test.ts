@@ -9,12 +9,12 @@ import { fromProjection, fromView, laserInView, toProjection, toView, viewFrame 
 import type { V3 } from '../src/engine/vec.ts';
 import { box, dist, near, nearV, wall } from './engine_util.ts';
 
-test('точка на ребре остаётся на прямой, когда конец ребра уезжает, и держит расстояние от ближнего конца', () => {
+test('точка на ребре остаётся на прямой, когда конец ребра уезжает, и едет с ним своей долей (резина)', () => {
   const { s, W, BL, BR, TR, TL } = wall(); const ML = s.pointOnFace(W, 0, 1200);   // на левом ребре, ближе к TL
   assert.ok(s.rels.some(r => r.kind === 'on' && r.a === ML));
   for (const [n, p] of [[BL, [1000, -1000, 0]], [BR, [1000, 1000, 0]], [TL, [1000, -1000, 2100]], [TR, [1000, 1400, 2000]]] as const) for (let a = 0; a < 3; a++) s.coord(n, a as 0 | 1 | 2, p[a]!);
   const { scene } = solve(s);
-  near(scene.p(ML)[0], 1000, 1e-3, 'b'); near(scene.p(ML)[1], -1000, 1e-3, 'g'); near(scene.p(ML)[2], 1300, 1e-3, 'на 800 ниже TL');
+  near(scene.p(ML)[0], 1000, 1e-3, 'b'); near(scene.p(ML)[1], -1000, 1e-3, 'g'); near(scene.p(ML)[2], 1200 * 2100 / 2000, 1e-3, 'на своей доле ребра: 1200 из 2000 → из 2100');
 });
 
 test('точка на ребре, замеренная вдоль ребра, скользит по нему; углы стоят', () => {

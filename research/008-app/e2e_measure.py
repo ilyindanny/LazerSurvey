@@ -62,7 +62,8 @@ with sync_playwright() as p:
     pg.keyboard.press('Control+z')
     check(abs(abs(r_of(corner)[1]) - depth0) < 0.5 and S("window.__app.sc.meas.length") == 0, 'Ctrl+Z — замер и пересчёт отменены')
     # четверти (067): правый угол намерили вбок на 600 ближе к зелёному лучу — комната едет вбок, левый край трубы
-    # (был в 500 справа от луча) уходил бы за луч — остановлен на нём; в меню сказано, о какой луч
+    # (был в 500 справа от луча) уходил бы за луч — остановлен на нём; труба — предмет на стене (073): цела, едет по
+    # стене, пока не встанет у луча; в меню сказано, о какой луч
     rc = node_at([1500, -2000, 0]); l0x = node_at([-1500, -2000, 0])
     S(f"window.__app.sel = new Set(['n:{rc}']); window.__app.render()")
     kg = S(f"(() => {{ const a = window.__app, p = a.sc.p('{rc}'), v = window.__v('{rc}'); return [0, 1, 2].find(i => Math.abs(Math.abs(p[i]) - Math.abs(v[0])) < 0.5); }})()")
@@ -72,7 +73,7 @@ with sync_playwright() as p:
     g_of = lambda nid: S(f"window.__app.sc.p('{nid}')[{kg}]")
     check(abs(abs(g_of(rc)) - 900) < 0.5 and abs(abs(g_of(l0x)) - 2100) < 5, f'комната уехала вбок на 600 (от лазера): углы {g_of(rc)}, {g_of(l0x)}')
     pq = [g_of(i) for i in ids]
-    check(abs(pq[0]) < 0.01 and abs(pq[3]) < 0.01 and abs(abs(pq[1]) - 100) < 0.5 and pq[1] * g_of(rc) > 0, f'левый край трубы — на зелёном луче, не за ним; правый — в 100: {[round(q, 2) for q in pq]}')
+    check(abs(pq[0]) < 0.01 and abs(pq[3]) < 0.01 and abs(abs(pq[1]) - 200) < 0.5 and pq[1] * g_of(rc) > 0, f'левый край трубы — на зелёном луче, не за ним; труба цела, правый — в 200: {[round(q, 2) for q in pq]}')
     note = S("window.__app.notice || ''")
     check('Упёрлись в луч: зелёный' in note, f'в меню — о какой луч упёрлись: {note}')
     pg.screenshot(path=f'{OUT}/measure_stop.png')

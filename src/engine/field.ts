@@ -9,18 +9,19 @@
  * (мм², как у рёбер): растянуть грань, чтобы «смягчить» навязанный числами наклон, невыгодно.
  *
  * Две роли — по чертежу. Предмет — кусок (грани и линии, связанные рёбрами), касающийся грани другого куска (кубик,
- * труба на стене): жёсткое тело (thing), решается после грани, которой касается, с ней неподвижной (ярусы касания):
- * что нарисовано на грани, следует за ней, она его не чувствует. Остальное — оболочка (стены, пол, потолок):
+ * труба на стене): держит форму твёрже рельефа под ним (thing), размеры тянет своими числами; своего «на месте» нет —
+ * его место от точек, которыми он стоит на грани (решение 073: ярусов касания нет, всё на стене — точка стены). Числа
+ * предмета вдоль грани везут его по ней (его догадка), поперёк — двигают и гнут грань. Остальное — оболочка:
  *  - грань несёт свои числа целиком (own): поперёк себя стоит там, где её ставят её собственные числа (сдвиг, у стены —
  *    и поворот вокруг вертикали), насколько они согласны и определяют это; вдоль себя тянется (stretch) — держит свою
  *    проекцию: ширину в плане, у стены высоту (по высоте стена тянется почти даром — stretchUp, трапецией — tall);
- *  - стена стоит прямо (upright), грани под углом держат угол в плане (corner) — слабо: это догадки, не числа;
- *  - без чисел всё стоит на месте — от самого простого объяснения чисел тела (rest, по высоте — restUp).
+ *  - стена стоит прямо (upright) — слабо, это догадка;
+ *  - без чисел всё стоит на месте — от самого простого объяснения чисел тела в плане (rest, по высоте — restUp).
  *
- * Точки на грани — не углы: точка внутри держит своё расстояние до плоскости своего треугольника (у предмета на грани
- * нижнего яруса — лежит на ней точно, contact; у своей точки грань ей лишь подаётся, touch) и своё место вдоль грани —
- * от ближнего края по горизонтали и от низа (place), пока вдоль этого направления не замерена. Точка на ребре держит
- * расстояние от ближнего конца вдоль линии и лежит на ней (snap). Ровный объект — одно тело: центр, поворот, три размера.
+ * Точки на грани (и точки касания предмета) живут в координатах своего треугольника каркаса: доли вдоль грани
+ * (slide — держат свою долю, пока вдоль не замерены) и отступ поперёк — рельеф (relief — точки грани держат его между
+ * собой, у краёв ноль): замеренная точка тянет грань, а где грань держат её числа — гнёт её, что рядом едет с изгибом.
+ * Точка на ребре лежит на прямой (snap) и держит свою долю вдоль неё. Ровный объект — одно тело: центр, поворот, размеры.
  *
  * Разбивки — по чертежу и устойчивые: углы грани — по обходу от первого угла (у прямоугольника обе диагонали
  * равноправны), точка на общей стороне треугольников — к первому: повторный пересчёт ничего не сдвигает.
@@ -58,7 +59,7 @@ export interface FaceInfo {
   innerAnchor: Map<number, InnerAnchor>;
 }
 
-/** Точка на ребре грани (поставлена на линию from → to): на прямой; вдоль неё держит расстояние d от ближнего конца. */
+/** Точка на ребре грани (поставлена на линию from → to): на прямой; вдоль неё — своя доля (d — от ближнего конца по чертежу). */
 export interface EdgePoint { from: number; to: number; d: number; u0: V3 }
 
 export class FieldGraph {
@@ -380,7 +381,25 @@ export function solveDepth(
   for (const i of active) X.set(i, [...(start.get(i) ?? g.verts[i]!.p0)] as V3);
   const pinned = (i: number, a: number): number | undefined => (fixed.has(i) ? fixed.get(i)![a] : pins.get(i)?.[a]);
   const has = (i: number) => A.has(i) || fixed.has(i);
-  const posOf = (i: number): V3 => fixed.get(i) ?? X.get(i)!;
+  /**
+   * Точка на грани (072-б) живёт в координатах своего треугольника каркаса: доли вдоль грани и отступ поперёк — рельеф.
+   * Её место — от нынешних углов треугольника: едет с гранью пропорционально, гнётся с рельефом.
+   */
+  /** Доли (у a, у b) и отступ по нормали точки x в треугольнике a, b, c — обратное к posOf. */
+  const chart = (xa: V3, xb: V3, xc: V3, x: V3): V3 => {
+    const n = unit(cross(sub(xb, xa), sub(xc, xa))), d = dot(n, sub(x, xa)), r = sub(sub(x, scale(n, d)), xc), u = sub(xa, xc), v = sub(xb, xc);
+    const uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), det = uu * vv - uv * uv;
+    return [(vv * dot(r, u) - uv * dot(r, v)) / det, (uu * dot(r, v) - uv * dot(r, u)) / det, d];
+  };
+  const onFace = new Map<number, { a: number; b: number; c: number; l0: [number, number]; d0: number; L: number; face: string }>();
+  const par = new Map<number, V3>();
+  const posOf = (i: number, depth = 0): V3 => {
+    const fx = fixed.get(i); if (fx) return fx;
+    const o = onFace.get(i), q = par.get(i);
+    if (!o || !q || depth > 4) return X.get(i)!;
+    const xa = posOf(o.a, depth + 1), xb = posOf(o.b, depth + 1), xc = posOf(o.c, depth + 1), n = unit(cross(sub(xb, xa), sub(xc, xa)));
+    return add(add(add(scale(xa, q[0]), scale(xb, q[1])), scale(xc, 1 - q[0] - q[1])), scale(n, q[2]));
+  };
   const fieldFaces = [...g.faces.values()].filter(f => !f.obj && f.loop.some(i => A.has(i)) && f.loop.every(has));
   // вдоль чего число у точки не держит грань: у точки на ребре — вдоль линии, у точки внутри — вдоль грани
   const slideOf = new Map<number, V3[]>();
@@ -422,6 +441,15 @@ export function solveDepth(
     const det = info / (info + cfg.turnFit * L * L), phi = Math.exp(-((r / (cfg.hint + 0.1 * dlt)) ** 2));
     return { P, fit, th: Math.atan2(fit.R[3], fit.R[0]), w: phi * det, phi };
   };
+  // предметы: куски (связаны рёбрами граней, линиями и связями «на линии»), касающиеся грани другого куска
+  const part = new Map<number, number>(); const top = (i: number): number => { let r = i; while (part.has(r) && part.get(r) !== r) r = part.get(r)!; return r; };
+  const join = (i: number, j: number) => { if (!part.has(i)) part.set(i, i); if (!part.has(j)) part.set(j, j); const a = top(i), b = top(j); if (a !== b) part.set(a, b); };
+  for (const f of g.faces.values()) for (let k = 0; k < f.loop.length; k++) join(f.loop[k]!, f.loop[(k + 1) % f.loop.length]!);
+  for (const l of g.freeLines) join(l.a, l.b);
+  for (const [i, ep] of g.edgePts) { join(i, ep.from); join(i, ep.to); }
+  const things = new Set<number>();
+  for (const f of g.faces.values()) for (const i of f.innerAnchor.keys()) if (top(i) !== top(f.loop[0]!)) things.add(top(i));
+  const isThing = (i: number) => part.has(i) && things.has(top(i));
   {
     const par = new Map<number, number>(); const find = (i: number): number => { let r = i; while (par.get(r) !== r) r = par.get(r)!; return r; };
     for (const i of active) if (!g.verts[i]!.obj) par.set(i, i);
@@ -429,20 +457,37 @@ export function solveDepth(
     const groups = new Map<number, number[]>(); for (const i of par.keys()) { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r)!.push(i); }
     for (const ids of groups.values()) {
       const sum: V3 = [0, 0, 0], cnt: V3 = [0, 0, 0];
-      for (const i of ids) for (let a = 0; a < 3; a++) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) { sum[a] += v - g.verts[i]!.p0[a]!; cnt[a]++; } }
+      // числа предметов (кубик на стене) тело не двигают: кубик едет по стене своими числами, стена стоит
+      const shell = ids.filter(i => !isThing(i));
+      for (const i of shell) for (let a = 0; a < 3; a++) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) { sum[a] += v - g.verts[i]!.p0[a]!; cnt[a]++; } }
       // по оси, где числа между собой не согласованы (деформация), тело не сдвигается
-      const spread = [0, 1, 2].map(a => { const d: number[] = []; for (const i of ids) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) d.push(v - g.verts[i]!.p0[a]!); } return d.length ? Math.max(...d) - Math.min(...d) : 0; });
-      const t: V3 = [0, 1, 2].map(a => (cnt[a]! ? soft(spread[a]!) * sum[a]! / cnt[a]! : 0)) as V3;
+      const spread = [0, 1, 2].map(a => { const d: number[] = []; for (const i of shell) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) d.push(v - g.verts[i]!.p0[a]!); } return d.length ? Math.max(...d) - Math.min(...d) : 0; });
+      const t: V3 = [0, 1, 2].map(a => (a < 2 && cnt[a]! ? soft(spread[a]!) * sum[a]! / cnt[a]! : 0)) as V3;
       for (const i of ids) { X.set(i, add(g.verts[i]!.p0, t)); groupOf.set(i, ids[0]!); }
       groupR.set(ids[0]!, I3());
       // поворот вокруг вертикали — если горизонтальные числа тела его требуют и с ним согласованы
-      const yw = yawFit(ids, i => g.verts[i]!.p0, t);
+      const yw = yawFit(shell, i => g.verts[i]!.p0, t);
       if (yw) {
-        ids.forEach((i, k) => { const x = add(mv(yw.fit.R, yw.P[k]!), yw.fit.t), y = X.get(i)!; X.set(i, [y[0] + yw.w * (x[0] - y[0]), y[1] + yw.w * (x[1] - y[1]), yw.P[k]![2] + t[2]]); });
+        ids.forEach(i => { const p = g.verts[i]!.p0, x = add(mv(yw.fit.R, p), yw.fit.t), y = X.get(i)!; X.set(i, [y[0] + yw.w * (x[0] - y[0]), y[1] + yw.w * (x[1] - y[1]), p[2] + t[2]]); });
         groupR.set(ids[0]!, rz(yw.th * yw.w));
       }
     }
   }
+  // предмет — тело на теле: его догадка — сдвиг по своим согласованным числам от места, куда его везёт основа. По ней
+  // кубик едет вдоль стены своими числами (место на стене — от неё), не таща стену за собой
+  const thingT = new Map<number, V3>();
+  { const by = new Map<number, number[]>(); for (const i of active) if (isThing(i)) { const r = top(i); if (!by.has(r)) by.set(r, []); by.get(r)!.push(i); }
+    for (const [r, ids] of by) {
+      const t: V3 = [0, 0, 0];
+      for (let a = 0; a < 3; a++) {
+        const d: number[] = []; for (const i of ids) { const v = pinned(i, a); if (v !== undefined) d.push(v - X.get(i)![a]!); }
+        if (d.length) t[a] = soft(Math.max(...d) - Math.min(...d)) * d.reduce((s0, v) => s0 + v, 0) / d.length;
+      }
+      // поперёк грани, на которой стоит, предмет сам не едет: туда его ставит грань (касание) — его числа поперёк
+      // двигают и гнут её
+      for (const f of fieldFaces) if ([...f.innerAnchor.keys()].some(i => ids.includes(i))) { const n = f.fr.n, k = dot(t, n); for (let a = 0; a < 3; a++) t[a] -= k * n[a]!; }
+      thingT.set(r, t); for (const i of ids) X.set(i, add(X.get(i)!, t));
+    } }
   // ровный объект: сдвиг по своим согласованным числам, а где их нет — к месту приклейки
   for (const oid of objs) {
     const o = sc.objs.get(oid)!; const ids = [...o.nodes.map(n => g.nodeVert.get(n)!), g.objCenter.get(oid)!];
@@ -459,20 +504,11 @@ export function solveDepth(
 
   // 2. Куски (071): треугольники граней по углам и свободные линии; у каждого свой поворот Re
   // size — площадь треугольника по чертежу (у линии — квадрат длины): вес куска в повороте всей грани (plateR)
-  type Elem = { id: string; face?: string; edges: [number, number, number][]; n0: V3 | null; wh: number; size: number; R0: M3; psi0: number; nb: [number, number, boolean][]; thing: boolean };
+  type Elem = { id: string; face?: string; edges: [number, number, number][]; n0: V3 | null; wh: number; size: number; R0: M3; nb: [number, number][]; thing: boolean };
   const elems: Elem[] = [], triElem = new Map<string, number>(), p0 = (i: number) => g.verts[i]!.p0;
   const triKey = (a: number, b: number, c: number) => [a, b, c].sort((x, y) => x - y).join(',');
   const R0of = (i: number) => groupR.get(groupOf.get(i) ?? -1) ?? I3();
   const yaw = (R: M3) => Math.atan2(R[3] - R[1], R[0] + R[4]);
-  // предметы: куски (связаны рёбрами граней, линиями и связями «на линии»), касающиеся грани другого куска
-  const part = new Map<number, number>(); const top = (i: number): number => { let r = i; while (part.has(r) && part.get(r) !== r) r = part.get(r)!; return r; };
-  const join = (i: number, j: number) => { if (!part.has(i)) part.set(i, i); if (!part.has(j)) part.set(j, j); const a = top(i), b = top(j); if (a !== b) part.set(a, b); };
-  for (const f of g.faces.values()) for (let k = 0; k < f.loop.length; k++) join(f.loop[k]!, f.loop[(k + 1) % f.loop.length]!);
-  for (const l of g.freeLines) join(l.a, l.b);
-  for (const [i, ep] of g.edgePts) { join(i, ep.from); join(i, ep.to); }
-  const things = new Set<number>();
-  for (const f of g.faces.values()) for (const i of f.innerAnchor.keys()) if (top(i) !== top(f.loop[0]!)) things.add(top(i));
-  const isThing = (i: number) => part.has(i) && things.has(top(i));
   // грань оболочки несёт свои числа целиком: её место — самое простое объяснение её собственных чисел (сдвиг и у стены
   // поворот вокруг вертикали — насколько числа с ними согласны и их определяют), поверх догадки тела. Стена несёт числа
   // по горизонтали (по высоте она тянется), пол и потолок — по высоте. Вес по оси — насколько ось задана своими числами.
@@ -491,8 +527,9 @@ export function solveDepth(
     const yw = f.vertical ? yawFit(own, i => X0.get(i)!, t) : null, x = new Map<number, V3>();
     for (const i of f.loop) {
       const y = add(X0.get(i)!, t), k = own.indexOf(i);
-      // место — по повороту целиком, насколько числа с ним согласны; насколько они его определяют — это вес, не доля
-      if (yw && yw.w > 0) { const z = add(mv(yw.fit.R, yw.P[k]!), yw.fit.t); for (const a of carry) y[a] += yw.phi * (z[a]! - y[a]!); }
+      // место — с поворотом, насколько числа с ним согласны и его определяют: поворот по близким точкам (по плечу
+      // в пару миллиметров) не определён — угол от их остатков был бы любым, и грань ехала бы по нему на метры
+      if (yw && yw.w > 0) { const z = add(mv(yw.fit.R, yw.P[k]!), yw.fit.t); for (const a of carry) y[a] += yw.w * (z[a]! - y[a]!); }
       x.set(i, y);
     }
     // несёт — поперёк себя (вдоль себя грань тянется): у стены — по горизонтальной нормали, у пола и потолка — по высоте
@@ -500,15 +537,16 @@ export function solveDepth(
     const across = carry.filter(a => n[a]! ** 2 > 0.5 && own.some(i => pinned(i, a) !== undefined && firm(i, a)));
     const D = across.length ? Math.max(...across.map(a => Dt[a]!), yw ? yw.w : 0) : 0;
     if (D > 0) facePlace.set(f.id, { n, D, x });
-    if (yw && yw.w > 0) facePsi.set(f.id, yaw(R0of(f.loop[0]!)) + yw.phi * yw.th);
+    if (yw && yw.w > 0) facePsi.set(f.id, yaw(R0of(f.loop[0]!)) + yw.w * yw.th);
   }
   const mk = (id: string, edges: [number, number, number][], n0: V3 | null, wh: number, face?: string) => {
     const e1 = sub(p0(edges[0]![1]), p0(edges[0]![0])), size = edges.length === 3 ? norm(cross(e1, sub(p0(edges[1]![1]), p0(edges[0]![0])))) / 2 : dot(e1, e1);
     const thing = isThing(edges[0]![0]), psi = face !== undefined ? facePsi.get(face) : undefined, R0 = psi !== undefined ? rz(psi) : R0of(edges[0]![0]);
-    elems.push({ id, face, edges, n0, wh: thing ? 1 : wh, size, R0, psi0: yaw(R0), nb: [], thing }); return elems.length - 1;
+    elems.push({ id, face, edges, n0, wh: thing ? 1 : wh, size, R0, nb: [], thing }); return elems.length - 1;
   };
   for (const f of fieldFaces) {
     const wh = f.fr.n[2] ** 2 + (1 - f.fr.n[2] ** 2) * cfg.tall;                       // стена по высоте тянется легко
+    // каркас грани — треугольники по её углам: держат форму стены (плоскость, размеры, угол)
     f.cornerTris.forEach(([a, b, c], k) => {
       const n0 = unit(cross(sub(p0(b), p0(a)), sub(p0(c), p0(a))));
       triElem.set(`${f.id}:${triKey(a, b, c)}`, mk(`${f.id}#${k}`, [[a, b, cfg.face], [b, c, cfg.face], [c, a, cfg.face]], n0, wh, f.id));
@@ -519,45 +557,45 @@ export function solveDepth(
     if (!(A.has(l.a) || A.has(l.b)) || !has(l.a) || !has(l.b)) continue;
     const dz = unit(sub(p0(l.b), p0(l.a)))[2]; mk(`line:${l.id}`, [[l.a, l.b, cfg.line]], null, 1 - dz * dz * (1 - cfg.tall));
   }
-  // соседи по общему ребру: в одной плоскости (одна грань или стена, поделённая точкой) — гнутся (bend); под углом —
-  // угол держится (corner)
+  // соседи по общему ребру: в одной плоскости (одна грань или стена, поделённая точкой) — держат плоскость, гнутся
+  // по числам (bend); у предмета — все углы между его кусками (thing). Угол между гранями оболочки держат её числа
+  // и общие углы, своего правила у него нет
   { const byEdge = new Map<string, number[]>();
     elems.forEach((el, k) => { if (el.n0) for (const [i, j] of el.edges) { const key = i < j ? `${i},${j}` : `${j},${i}`; if (!byEdge.has(key)) byEdge.set(key, []); byEdge.get(key)!.push(k); } });
     for (const ks of byEdge.values()) for (const x of ks) for (const y of ks) if (x < y) {
-      // в одной плоскости — держат её целиком; под углом: у предмета — все углы, у оболочки — только угол в плане
       const flat = elems[x]!.face === elems[y]!.face || Math.abs(dot(elems[x]!.n0!, elems[y]!.n0!)) > COPLANAR, thing = elems[x]!.thing && elems[y]!.thing;
-      const w = flat ? cfg.bend : thing ? cfg.thing : cfg.corner;
-      elems[x]!.nb.push([y, w, flat || thing]); elems[y]!.nb.push([x, w, flat || thing]);
+      if (!flat && !thing) continue;
+      const w = flat ? cfg.bend : cfg.thing;
+      elems[x]!.nb.push([y, w]); elems[y]!.nb.push([x, w]);
     } }
-  // 3. Ярусы касания (071): что касается грани другого куска, решается после неё — с ней неподвижной. Стена главная:
-  //    нарисованное на ней следует за ней, она его не чувствует. Точка предмета с числом поперёк грани — исключение:
-  //    грань обязана пройти через неё, поэтому такая точка решается и с ярусом грани (только касание и место).
-  const compOf = (i: number) => (part.has(i) ? top(i) : -1 - i);
-  const onFaces = new Map<number, string[]>();
-  for (const f of g.faces.values()) for (const i of f.innerAnchor.keys()) { if (!onFaces.has(i)) onFaces.set(i, []); onFaces.get(i)!.push(f.id); }
-  const touches = new Map<number, Set<number>>();                          // кусок → куски, чьих граней он касается
+  // 3. Точки на гранях: в каком треугольнике каркаса лежат по чертежу, с какими долями и каким отступом (рельеф по
+  //    чертежу — нарисовал кривое, оно и есть). Первый треугольник, в котором точка лежит с допуском: точка на общей
+  //    стороне — к первому по разбивке, иначе выбор решали бы доли миллиметра.
   for (const f of fieldFaces) for (const i of f.innerAnchor.keys()) {
-    const C = compOf(i), F = compOf(f.loop[0]!); if (C === F || !part.has(i)) continue;
-    if (!touches.has(C)) touches.set(C, new Set()); touches.get(C)!.add(F);
+    if (onFace.has(i) || !A.has(i) || g.verts[i]!.obj) continue;
+    const q = to2(f.fr, p0(i)); let best: { a: number; b: number; c: number; l: [number, number, number] } | null = null, bm = -Infinity;
+    for (const [a, b, c] of f.cornerTris) {
+      if (a === i || b === i || c === i) continue;
+      const A2 = to2(f.fr, p0(a)), B2 = to2(f.fr, p0(b)), C2 = to2(f.fr, p0(c));
+      const d = (B2[1] - C2[1]) * (A2[0] - C2[0]) + (C2[0] - B2[0]) * (A2[1] - C2[1]); if (Math.abs(d) < 1e-9) continue;
+      const l1 = ((B2[1] - C2[1]) * (q[0] - C2[0]) + (C2[0] - B2[0]) * (q[1] - C2[1])) / d, l2 = ((C2[1] - A2[1]) * (q[0] - C2[0]) + (A2[0] - C2[0]) * (q[1] - C2[1])) / d, l3 = 1 - l1 - l2;
+      const m = Math.min(l1, l2, l3); if (bm < -1e-3 && m > bm) { bm = m; best = { a, b, c, l: [l1, l2, l3] }; }
+    }
+    if (!best) continue;
+    // доли и отступ — в плоскости самого треугольника (у кривой грани она не плоскость грани): по чертежу точка там,
+    // где нарисована, точно — иначе каждый пересчёт сдвигал бы её на разницу
+    const { a, b, c } = best, q0 = chart(p0(a), p0(b), p0(c), p0(i));
+    // своё место на грани — по чертежу; у предмета — сдвинутое его догадкой вдоль грани (поперёк — рельеф чертежа)
+    const tt = isThing(i) ? thingT.get(top(i)) : undefined, q1 = tt ? chart(p0(a), p0(b), p0(c), add(p0(i), tt)) : q0;
+    onFace.set(i, { a, b, c, l0: [q1[0], q1[1]], d0: q0[2], L: Math.sqrt(norm(cross(sub(p0(a), p0(c)), sub(p0(b), p0(c))))), face: f.id });
   }
-  const depthC = new Map<number, number>();
-  for (let pass = 0; pass <= touches.size; pass++) {
-    let changed = false;
-    for (const [C, Fs] of touches) { const d = Math.min(touches.size, 1 + Math.max(...[...Fs].map(F => depthC.get(F) ?? 0))); if (d !== (depthC.get(C) ?? 0)) { depthC.set(C, d); changed = true; } }
-    if (!changed) break;
-  }
-  const faceTier = (fid: string) => depthC.get(compOf(g.faces.get(fid)!.loop[0]!)) ?? 0;
-  const tierOf = (i: number): number => {
-    const v = g.verts[i]!;
-    if (v.center && v.obj) return tierOf(g.nodeVert.get(sc.objs.get(v.obj)!.nodes[0]!)!);
-    if (part.has(i)) return depthC.get(top(i)) ?? 0;
-    return Math.max(0, ...(onFaces.get(i) ?? []).map(faceTier));       // одиночная точка — с гранью, на которой лежит
-  };
-  const elTier = elems.map(el => tierOf(el.edges[0]![0]));
-  const borrowed = new Map<number, number[]>();                            // ярус → точки предметов с числом поперёк
-  for (const f of fieldFaces) for (const i of f.innerAnchor.keys()) {
-    const t = faceTier(f.id); if (!A.has(i) || tierOf(i) <= t || !measuredAlong(i, f.fr.n)) continue;
-    if (!borrowed.has(t)) borrowed.set(t, []); borrowed.get(t)!.push(i);
+  // начальное место — как у остальных узлов: по догадке тела (доли и рельеф чертежа на углах догадки), по замеренным
+  // осям — число
+  for (const [i, o] of onFace) par.set(i, [o.l0[0], o.l0[1], o.d0]);
+  for (const [i, o] of onFace) {
+    const x = [...posOf(i)] as V3; let pin = false;
+    for (let a = 0; a < 3; a++) { const v = pinned(i, a); if (v !== undefined) { x[a] = v; pin = true; } }
+    if (pin) par.set(i, chart(posOf(o.a), posOf(o.b), posOf(o.c), x));
   }
 
   // 4. Энергия — сумма квадратов невязок с ценами. Неизвестные яруса: положения (свободные оси), повороты кусков,
@@ -566,21 +604,7 @@ export function solveDepth(
   const Re: M3[] = elems.map(el => el.R0);
   const faceU = new Map(fieldFaces.map(f => [f.id, cols(f.fr.t1, f.fr.t2, f.fr.n)] as const));
   const Sf = new Map(fieldFaces.map(f => [f.id, [1, 1, 1] as V3] as const));
-  const shape = (k: number, e: V3): V3 => { const f = elems[k]!.face; return f && !elems[k]!.thing ? scaleIn(faceU.get(f)!, Sf.get(f)!, e) : e; };
-  /** Точка внутри грани — в каком треугольнике углов она лежит по чертежу и с какими долями. */
-  const innerIn = new Map<string, { el: number; a: number; b: number; c: number; l: [number, number, number] }>();
-  for (const f of fieldFaces) for (const i of f.innerAnchor.keys()) {
-    const q = to2(f.fr, p0(i)); let best: { el: number; a: number; b: number; c: number; l: [number, number, number] } | null = null, bm = -Infinity;
-    for (const [a, b, c] of f.cornerTris) {
-      const A2 = to2(f.fr, p0(a)), B2 = to2(f.fr, p0(b)), C2 = to2(f.fr, p0(c));
-      const d = (B2[1] - C2[1]) * (A2[0] - C2[0]) + (C2[0] - B2[0]) * (A2[1] - C2[1]); if (Math.abs(d) < 1e-9) continue;
-      const l1 = ((B2[1] - C2[1]) * (q[0] - C2[0]) + (C2[0] - B2[0]) * (q[1] - C2[1])) / d, l2 = ((C2[1] - A2[1]) * (q[0] - C2[0]) + (A2[0] - C2[0]) * (q[1] - C2[1])) / d, l3 = 1 - l1 - l2;
-      // первый треугольник, в котором точка лежит (с допуском): точка на общей стороне — к первому по разбивке, иначе
-      // выбор решали бы доли миллиметра и повторный пересчёт клал бы её на другую плоскость скрученной грани
-      const m = Math.min(l1, l2, l3); if (bm < -1e-3 && m > bm) { bm = m; best = { el: triElem.get(`${f.id}:${triKey(a, b, c)}`)!, a, b, c, l: [l1, l2, l3] }; }
-    }
-    if (best) innerIn.set(`${f.id}:${i}`, best);
-  }
+  const shape = (k: number, e: V3): V3 => { const f = elems[k]!.face; return f ? scaleIn(faceU.get(f)!, Sf.get(f)!, e) : e; };
   const objR = new Map<string, M3>(), objS = new Map<string, V3>();
   for (const oid of objs) { objR.set(oid, parentR.get(oid) ?? I3()); objS.set(oid, [1, 1, 1]); }
   const objTurn = (oid: string): 'free' | 'yaw' | null => (parentR.has(oid) ? null : sc.objs.get(oid)!.turn === 'free' ? 'free' : sc.objs.get(oid)!.turn === 'yaw' ? 'yaw' : null);
@@ -597,24 +621,28 @@ export function solveDepth(
 
   type Term = { u: number[]; w: number[]; f: () => number[] };
   let iters = 0;
-  const tiers = [...new Set(active.map(tierOf))].sort((x, y) => x - y);
-  for (const t of tiers) {
-    const act = new Set([...active.filter(i => tierOf(i) === t), ...(borrowed.get(t) ?? [])]);
-    const has2 = (i: number) => act.has(i) || fixed.has(i) || (A.has(i) && tierOf(i) < t);
-    const ok = (vs: number[]) => vs.every(has2) && vs.some(i => act.has(i));
+  solve: {
+    const act = A;
+    const ok = (vs: number[]) => vs.every(has) && vs.some(i => act.has(i));
     // неизвестные: вид (0 — ось узла, 1 — поворот куска, 2 — растяжение грани, 3 — поворот объекта, 4 — размер объекта)
     const U: [number, number | string, number][] = [];
     const ux = new Map<number, number>(), ur = new Map<number, number>(), us = new Map<string, number>(), uo = new Map<string, number[]>(), uz = new Map<string, number>();
-    for (const i of act) for (let a = 0; a < 3; a++) if (pinned(i, a) === undefined) { ux.set(3 * i + a, U.length); U.push([0, i, a]); }
-    elems.forEach((el, k) => { if (elTier[k] !== t) return; ur.set(k, U.length); for (let c = 0; c < 3; c++) U.push([1, k, c]); });
-    for (const f of fieldFaces) if (faceTier(f.id) === t && !elems.some((el, k) => el.face === f.id && (el.thing || elTier[k] !== t)) && elems.some(el => el.face === f.id)) { us.set(f.id, U.length); U.push([2, f.id, 0], [2, f.id, 1]); }
+    const up = new Map<number, number>();
+    for (const i of act) {
+      if (par.has(i)) { up.set(i, U.length); for (let c = 0; c < 3; c++) U.push([5, i, c]); continue; }   // доли и рельеф
+      for (let a = 0; a < 3; a++) if (pinned(i, a) === undefined) { ux.set(3 * i + a, U.length); U.push([0, i, a]); }
+    }
+    elems.forEach((_, k) => { ur.set(k, U.length); for (let c = 0; c < 3; c++) U.push([1, k, c]); });
+    for (const f of fieldFaces) if (elems.some(el => el.face === f.id)) { us.set(f.id, U.length); U.push([2, f.id, 0], [2, f.id, 1]); }
     for (const oid of objs) {
       if (!act.has(g.objCenter.get(oid)!)) continue;
       const tt = objTurn(oid); uo.set(oid, tt === 'free' ? [0, 1, 2].map(c => (U.push([3, oid, c]), U.length - 1)) : tt === 'yaw' ? [(U.push([3, oid, 2]), U.length - 1)] : []);
       uz.set(oid, U.length); for (let a = 0; a < 3; a++) U.push([4, oid, a]);
     }
-    if (!U.length) continue;
-    const uX = (vs: number[]) => vs.flatMap(i => [0, 1, 2].map(a => ux.get(3 * i + a)).filter((x): x is number => x !== undefined));
+    if (!U.length) break solve;
+    const xd = (i: number) => [0, 1, 2].map(a => ux.get(3 * i + a)).filter((x): x is number => x !== undefined);
+    // неизвестные, от которых зависит место точки: свои оси, а у точки на грани — её доли, рельеф и углы её треугольника
+    const uX = (vs: number[]) => vs.flatMap(i => { const o = onFace.get(i), k = up.get(i); return o && k !== undefined ? [k, k + 1, k + 2, ...xd(o.a), ...xd(o.b), ...xd(o.c)] : xd(i); });
     const uR = (k: number) => (ur.has(k) ? [ur.get(k)!, ur.get(k)! + 1, ur.get(k)! + 2] : []);
     const uS = (f?: string) => (f && us.has(f) ? [us.get(f)!, us.get(f)! + 1] : []);
     const terms: Term[] = [];
@@ -622,25 +650,17 @@ export function solveDepth(
 
     // куски: рёбра держат форму (растяжение — общее на грань), соседи — плоскость или угол, оболочка стоит прямо
     elems.forEach((el, k) => {
-      if (elTier[k] !== t) return;
       for (const [i, j, w] of el.edges) {
         const e = sub(p0(j), p0(i));
-        put([...uX([i, j]), ...uR(k), ...uS(el.face)], [w, w, w * el.wh], () => sub(sub(posOf(j), posOf(i)), mv(Re[k]!, shape(k, e))));
+        // предмет держит форму твёрже, чем гнётся грань под ним (рельеф): поставил на стену — он цел, гнётся стена
+        const wt = el.thing ? w * cfg.thing : w;
+        put([...uX([i, j]), ...uR(k), ...uS(el.face)], [wt, wt, wt * el.wh], () => sub(sub(posOf(j), posOf(i)), mv(Re[k]!, shape(k, e))));
       }
-      // соседи: в одной плоскости (или у предмета) — один поворот; под углом (оболочка) — один поворот вокруг вертикали
-      for (const [n, w, full] of el.nb) if (n > k) {
-        if (full) put([...uR(k), ...uR(n)], w, () => [...disp(k, mm3sub(Re[k]!, Re[n]!)), ...disp(n, mm3sub(Re[k]!, Re[n]!))]);
-        else put([...uR(k), ...uR(n)], w, () => { const d = yaw(Re[n]!) - yaw(Re[k]!); return [...disp(k, mm3sub(Re[k]!, mm(rz(d), Re[k]!))), ...disp(n, mm3sub(Re[n]!, mm(rz(-d), Re[n]!)))]; });
-      }
-      // без своих чисел кусок держит поворот догадки: оболочка — вокруг вертикали (наклон — от «стоять прямо»),
-      // предмет — целиком (его наклон задаёт касание)
-      if (el.thing) put(uR(k), cfg.still, () => disp(k, mm3sub(Re[k]!, el.R0)));
-      else {
-        put(uR(k), cfg.still, () => disp(k, mm3sub(Re[k]!, mm(rz(el.psi0 - yaw(Re[k]!)), Re[k]!))));
-        // стена стоит прямо (лазер самовыравнивающийся: вертикаль — его вертикальная плоскость); наклон пола и потолка
-        // ничем не «запрещён» — их высоту держат свои числа и место
-        if (!el.n0 || Math.abs(el.n0[2]) < 0.7) put(uR(k), cfg.upright, () => disp(k, mm3sub(Re[k]!, rz(yaw(Re[k]!)))));
-      }
+      // соседи в одной плоскости (или куски предмета) — один поворот
+      for (const [n, w] of el.nb) if (n > k) put([...uR(k), ...uR(n)], w, () => [...disp(k, mm3sub(Re[k]!, Re[n]!)), ...disp(n, mm3sub(Re[k]!, Re[n]!))]);
+      // стена стоит прямо (лазер самовыравнивающийся: вертикаль — его вертикальная плоскость); наклон пола и потолка
+      // ничем не «запрещён» — их высоту держат свои числа и место
+      if (!el.thing && (!el.n0 || Math.abs(el.n0[2]) < 0.7)) put(uR(k), cfg.upright, () => disp(k, mm3sub(Re[k]!, rz(yaw(Re[k]!)))));
     });
     // растяжение грани вдоль её осей: грань держит свою проекцию — ширину в плане (и у стены высоту); наклонённая числами
     // грань тянется вдоль наклона даром (скошенный потолок длиннее по скату, стена с завалом — по завалу). Цена — доля
@@ -648,6 +668,8 @@ export function solveDepth(
     for (const [fid] of us) {
       const F = g.faces.get(fid)!, Uf = faceU.get(fid)!, den: V3 = [0, 0, 0], ks: number[] = [];
       elems.forEach((el, k) => { if (el.face !== fid) return; ks.push(k); for (const [i, j, w] of el.edges) { const q = mtv(Uf, sub(p0(j), p0(i))); for (let a = 0; a < 2; a++) den[a] += w * q[a]! ** 2; } });
+      // предмет нарисован на глаз: размеры его числа меняют легко, держит он форму (углы, плоскость) — тянется вдоль своих осей
+      if (elems[ks[0]!]!.thing) { put(uS(fid), [cfg.stretch * den[0], cfg.stretch * den[1]], () => [Sf.get(fid)![0] - 1, Sf.get(fid)![1] - 1]); continue; }
       const proj = (v: V3, a: number) => (a === 1 && F.vertical ? Math.abs(v[2]) : Math.hypot(v[0], v[1]));
       const p1 = proj(F.fr.t1, 0), p2 = proj(F.fr.t2, 1);
       // стена по высоте тянется почти даром (лазер не знает высоту, пока её не замерили): потолок подняли — стена
@@ -658,35 +680,18 @@ export function solveDepth(
         return [S[0] - p1 / Math.max(1e-6, proj(mv(Rf, F.fr.t1), 0)), S[1] - p2 / Math.max(1e-6, proj(mv(Rf, F.fr.t2), 1))];
       });
     }
-    // точки внутри грани: касание (лежит на плоскости своего треугольника) и своё место вдоль грани — от ближнего края
-    // по горизонтали и от низа, пока вдоль этого направления не замерена
-    for (const f of fieldFaces) for (const [i, an] of f.innerAnchor) {
-      const tri = innerIn.get(`${f.id}:${i}`); if (!tri) continue;
-      // касание. Предмет на грани нижнего яруса (грань стоит) лежит на её плоскости точно (contact). Точка своего яруса
-      // держит своё расстояние до плоскости (по чертежу — ноль: нарисована на грани), и грань ей лишь подаётся (touch):
-      // свои числа грань несёт сама (own), а рассогласованная с ней точка не корёжит её форму — так и стоит у грани
-      const lower = faceTier(f.id) < t, wC = lower ? cfg.contact : cfg.touch;
-      const off0 = lower ? 0 : dot(triN(p0(tri.a), p0(tri.b), p0(tri.c)), sub(p0(i), p0(tri.a)));
-      if (ok([i, tri.a, tri.b, tri.c])) put([...uX([i, tri.a, tri.b, tri.c])], wC, () => [dot(triN(posOf(tri.a), posOf(tri.b), posOf(tri.c)), sub(posOf(i), posOf(tri.a))) - off0]);
-      for (const [h, t0] of [[an.h1, f.fr.t1], [an.h2, f.fr.t2]] as [RayHit | null, V3][]) {
-        if (!h || measuredAlong(i, t0)) continue;
-        const ck = f.corners[h.k]!, ck1 = f.corners[(h.k + 1) % f.corners.length]!; if (!ok([i, ck, ck1])) continue;
-        put([...uX([i, ck, ck1]), ...uR(tri.el)], cfg.place, () => [dot(mv(Re[tri.el]!, t0), sub(posOf(i), add(scale(posOf(ck), 1 - h.tau), scale(posOf(ck1), h.tau)))) + h.s]);
-      }
-    }
-    // точки на рёбрах граней: поперёк линии — на прямой; вдоль — своё место от ближнего конца, пока не замерена
+    // точка на ребре грани (поставлена на линию) лежит на прямой — точно; вдоль неё — на своей доле, пока не замерена
     for (const [i, ep] of g.edgePts) {
       if (!ok([i, ep.from, ep.to])) continue;
-      const cur = () => { const a0 = posOf(ep.from), e = sub(posOf(ep.to), a0), L = norm(e); return { a0, L, u: L > 1e-9 ? scale(e, 1 / L) : ep.u0 }; };
-      const u = uX([i, ep.from, ep.to]);
-      if (!measuredAlong(i, ep.u0)) put(u, cfg.place, () => { const { a0, L, u: d } = cur(); return [dot(d, sub(posOf(i), a0)) - Math.min(ep.d, L)]; });
-      put(u, cfg.snap, () => { const { a0, u: d } = cur(); const r = sub(posOf(i), a0); return sub(r, scale(d, dot(d, r))); });
+      put(uX([i, ep.from, ep.to]), cfg.snap, () => { const a0 = posOf(ep.from), e = sub(posOf(ep.to), a0), L = norm(e), d = L > 1e-9 ? scale(e, 1 / L) : ep.u0, r = sub(posOf(i), a0); return sub(r, scale(d, dot(d, r))); });
+      const L0 = dist(p0(ep.to), p0(ep.from)), t0 = L0 > 1e-9 ? dot(sub(p0(i), p0(ep.from)), sub(p0(ep.to), p0(ep.from))) / (L0 * L0) : 0;
+      if (!measuredAlong(i, ep.u0)) put(uX([i, ep.from, ep.to]), cfg.slide, () => { const a0 = posOf(ep.from), e = sub(posOf(ep.to), a0); return [dot(e, sub(posOf(i), a0)) / Math.max(1e-9, norm(e)) - t0 * norm(e)]; });
     }
-    const onFace = new Set(g.edgePts.keys());
+    const onEdge = new Set(g.edgePts.keys());
     for (const r of sc.rels) {
       const ia = g.nodeVert.get(r.a), ib = g.nodeVert.get(r.kind === 'on' ? r.from : r.b); if (ia === undefined || ib === undefined) continue;
       if (r.kind === 'on') {
-        if (onFace.has(ia)) continue;
+        if (onEdge.has(ia)) continue;
         const ic = g.nodeVert.get(r.to); if (ic === undefined || !ok([ia, ib, ic])) continue; const d = r.d;
         put(uX([ia, ib, ic]), cfg.snap, () => { const e = sub(posOf(ic), posOf(ib)), L = norm(e); return sub(sub(posOf(ia), posOf(ib)), L > 1e-9 ? scale(e, Math.min(d, L) / L) : [0, 0, 0]); });
         continue;
@@ -695,13 +700,38 @@ export function solveDepth(
       const d0 = sub(g.verts[ia]!.p0, g.verts[ib]!.p0), ax = r.kind === 'vertical' ? [0, 1] : [2];
       put(uX([ia, ib]), cfg.snap, () => ax.map(a => posOf(ia)[a]! - posOf(ib)[a]! - d0[a]!));
     }
-    // без чисел — на месте (по догадке); у ровного объекта место держит его тело (форма, приклейка), не узлы
-    // одиночная точка на грани — с гранью (касание и место), а не на месте
-    const onlyOnFace = (i: number) => !part.has(i) && onFaces.has(i);
-    for (const i of act) { if (g.verts[i]!.obj || onlyOnFace(i)) continue; const x0 = X0.get(i)!; put(uX([i]), [cfg.rest, cfg.rest, cfg.restUp], () => sub(posOf(i), x0)); }
+    // точка на грани: её числа — точно; вдоль грани — на своей доле (едет с гранью пропорционально), пока вдоль не
+    // замерена; поперёк — рельеф: гнётся в замеренных точках и плавно сходит к краям грани (что рядом — едет с изгибом)
+    for (const [i, o] of onFace) {
+      if (!act.has(i)) continue;
+      for (let a = 0; a < 3; a++) { const v = pinned(i, a); if (v !== undefined) put(uX([i]), cfg.snap, () => [posOf(i)[a]! - v]); }
+      // доля — догадка о месте: по оси, замеренной вдоль грани, точка стоит по числу, и догадка по ней выпадает
+      const along = [0, 1, 2].filter(a => pinned(i, a) !== undefined && g.faces.get(o.face)!.fr.n[a]! ** 2 < 0.5);
+      // сдвиг от своей доли — в мм по чертежу треугольника, во все стороны одинаково; от самих долей: держит точку
+      // на её месте в грани, а грань за точкой не тянет (что тащит точку вдоль грани, тащит точку, не стену)
+      const xa = p0(o.a), xb = p0(o.b), xc = p0(o.c), n = unit(cross(sub(xb, xa), sub(xc, xa)));
+      const ts = along.map(a => { const e: V3 = [0, 0, 0]; e[a] = 1; return unit(sub(e, scale(n, dot(n, e)))); });
+      if (along.length < 2) put([up.get(i)!, up.get(i)! + 1], cfg.slide, () => {
+        const q = par.get(i)!; let v = add(add(scale(xa, q[0] - o.l0[0]), scale(xb, q[1] - o.l0[1])), scale(xc, o.l0[0] + o.l0[1] - q[0] - q[1]));
+        for (const t of ts) v = sub(v, scale(t, dot(t, v)));
+        return v;
+      });
+    }
+    const relief = (v: number) => { const q = par.get(v), o = onFace.get(v); return q && o ? q[2] - o.d0 : 0; };
+    for (const f of fieldFaces) {
+      const seen = new Set<string>();
+      for (const t of f.tris) for (let k = 0; k < 3; k++) {
+        const u = t[k]!, v = t[(k + 1) % 3]!, key = u < v ? `${u},${v}` : `${v},${u}`;
+        if (seen.has(key) || (!par.has(u) && !par.has(v)) || !ok([u, v])) continue; seen.add(key);
+        const ku = up.get(u), kv = up.get(v), dep = [...(ku !== undefined ? [ku + 2] : []), ...(kv !== undefined ? [kv + 2] : [])];
+        put(dep, cfg.relief, () => [relief(u) - relief(v)]);
+      }
+    }
+    // без чисел — на месте (по догадке); у ровного объекта место держит его тело (форма, приклейка), не узлы;
+    // точки на гранях и рёбрах — не на месте, а со своей гранью; предмет — за точками, которыми стоит на грани
+    for (const i of act) { if (g.verts[i]!.obj || par.has(i) || g.edgePts.has(i) || isThing(i)) continue; const x0 = X0.get(i)!; put(uX([i]), [cfg.rest, cfg.rest, cfg.restUp], () => sub(posOf(i), x0)); }
     // грань несёт свои числа: углы поперёк грани — к её месту по своим числам
     for (const [fid, pl] of facePlace) {
-      if (faceTier(fid) !== t) continue;
       for (const [i, y] of pl.x) put(uX([i]), cfg.own * pl.D, () => [dot(pl.n, sub(posOf(i), y))]);
     }
     // ровные объекты: форма (поворот и размеры вдоль своих осей), поворот и размеры — с ценой, приклейка
@@ -727,13 +757,14 @@ export function solveDepth(
     }
 
     // шаг неизвестной: ось и растяжение — прибавкой, поворот — слева малым поворотом
-    const H0 = [1e-5, 1e-7, 1e-7, 1e-7, 1e-7];
+    const H0 = [1e-5, 1e-7, 1e-7, 1e-7, 1e-7, 1e-7];
     const nudge = (u: number, h: number): (() => void) => {
       const [kind, id, c] = U[u]!;
       if (kind === 0) { const x = X.get(id as number)!; const old = x[c]!; x[c] = old + h; return () => { x[c] = old; }; }
       if (kind === 1) { const old = Re[id as number]!; const w: V3 = [0, 0, 0]; w[c] = h; Re[id as number] = mm(rotVec(w), old); return () => { Re[id as number] = old; }; }
       if (kind === 2) { const s0 = Sf.get(id as string)!; const old = s0[c]!; s0[c] = old + h; return () => { s0[c] = old; }; }
       if (kind === 3) { const old = objR.get(id as string)!; const w: V3 = [0, 0, 0]; w[c] = h; objR.set(id as string, mm(rotVec(w), old)); return () => { objR.set(id as string, old); }; }
+      if (kind === 5) { const q = par.get(id as number)!; const old = q[c]!; q[c] = old + h; return () => { q[c] = old; }; }
       const s0 = objS.get(id as string)!; const old = s0[c]!; s0[c] = old + h; return () => { s0[c] = old; };
     };
     const apply = (dx: Float64Array) => {
@@ -746,8 +777,8 @@ export function solveDepth(
       for (const [key, w] of rot) { const id = key.slice(2); if (key[0] === '1') Re[+id] = mm(rotVec(w), Re[+id]!); else objR.set(id, mm(rotVec(w), objR.get(id)!)); }
     };
     const snapshot = () => {
-      const xs = [...act].map(i => [i, [...X.get(i)!]] as const), rs = [...Re], ss = [...Sf].map(([f, s0]) => [f, [...s0]] as const), ors = new Map(objR), oss = [...objS].map(([o, s0]) => [o, [...s0]] as const);
-      return () => { for (const [i, x] of xs) X.set(i, [...x] as V3); rs.forEach((R, k) => { Re[k] = R; }); for (const [f, s0] of ss) Sf.set(f, [...s0] as V3); for (const [o, R] of ors) objR.set(o, R); for (const [o, s0] of oss) objS.set(o, [...s0] as V3); };
+      const ps = [...par].map(([i, q]) => [i, [...q]] as const), xs = [...act].map(i => [i, [...X.get(i)!]] as const), rs = [...Re], ss = [...Sf].map(([f, s0]) => [f, [...s0]] as const), ors = new Map(objR), oss = [...objS].map(([o, s0]) => [o, [...s0]] as const);
+      return () => { for (const [i, q] of ps) par.set(i, [...q] as V3); for (const [i, x] of xs) X.set(i, [...x] as V3); rs.forEach((R, k) => { Re[k] = R; }); for (const [f, s0] of ss) Sf.set(f, [...s0] as V3); for (const [o, R] of ors) objR.set(o, R); for (const [o, s0] of oss) objS.set(o, [...s0] as V3); };
     };
     const energy = () => { let E = 0; for (const tm of terms) { const r = tm.f(); for (let q = 0; q < r.length; q++) E += tm.w[q]! * r[q]! * r[q]!; } return E; };
 
@@ -758,7 +789,7 @@ export function solveDepth(
     const slots = terms.map(tm => tm.u.map(p => tm.u.map(q => sky.slot(p, q))));
     const diag = Int32Array.from({ length: n }, (_, u) => sky.slot(u, u));
     const Hm = new Float64Array(sky.size), work = new Float64Array(sky.size), grad = new Float64Array(n);
-    let E = energy(), lam = 1e-9;
+    let E = energy(), lam = 1e-9, nu = 2;
     for (let it = 0; it < cfg.iterations; it++) {
       iters++;
       Hm.fill(0); grad.fill(0);
@@ -771,22 +802,26 @@ export function solveDepth(
           for (let p2 = 0; p2 <= p; p2++) { const Jq = J[p2]!; let hpq = 0; for (let q = 0; q < m; q++) hpq += tm.w[q]! * Jp[q]! * Jq[q]!; Hm[sl[p]![p2]!] += hpq; }
         }
       });
-      // шаг Левенберга — Марквардта: Гаусс — Ньютон, при росте энергии — осторожнее. Посчитано — шаг меньше tolerance
-      // (поворот — по сдвигу на метре) или энергию уже не снизить
+      // шаг Левенберга — Марквардта: Гаусс — Ньютон; насколько энергия упала против обещанного линейной моделью —
+      // настолько смелее следующий шаг (Нильсен): у крутого изгиба модель обещает больше, чем есть, — шаг осторожнее,
+      // и решение не скачет зигзагом по дну оврага. Посчитано — шаг меньше tolerance (поворот — по сдвигу на метре)
+      // или энергию уже не снизить
       let accepted = false, step = 0;
-      for (let tries = 0; tries < 12 && !accepted; tries++) {
+      for (let tries = 0; tries < 16 && !accepted; tries++) {
         work.set(Hm); for (let u = 0; u < n; u++) work[diag[u]!] += lam * Hm[diag[u]!]! + 1e-12;
-        if (!sky.factor(work)) { lam = Math.max(lam * 10, 1e-6); continue; }
+        if (!sky.factor(work)) { lam = Math.max(lam * nu, 1e-6); nu *= 2; continue; }
         const dx = sky.solve(work, grad.map(v => -v));
-        const restore = snapshot(); apply(dx); const E1 = energy();
-        if (E1 <= E * (1 + 1e-12) + 1e-12) {
-          accepted = true; E = E1; lam = Math.max(lam / 10, 1e-12);
-          step = 0; dx.forEach((v, u) => { const k = U[u]![0]; step = Math.max(step, Math.abs(v) * (k === 0 ? 1 : 1000)); });
-        } else { restore(); lam = Math.max(lam * 10, 1e-6); }
+        let pred = 0; for (let u = 0; u < n; u++) pred += -grad[u]! * dx[u]! + (lam * Hm[diag[u]!]! + 1e-12) * dx[u]! * dx[u]!;
+        const restore = snapshot(); apply(dx); const E1 = energy(), rho = pred > 0 ? (E - E1) / pred : -1;
+        if (E1 <= E * (1 + 1e-12) + 1e-12 && (rho > 0 || E - E1 >= 0)) {
+          accepted = true; E = E1; lam = Math.max(lam * Math.max(1 / 3, 1 - (2 * rho - 1) ** 3), 1e-12); nu = 2;
+          step = 0; dx.forEach((v, u) => { const k = U[u]![0]; step = Math.max(step, Math.abs(v) * (k === 0 ? 1 : k === 5 ? (onFace.get(U[u]![1] as number)?.L ?? 1000) : 1000)); });
+        } else { restore(); lam = Math.max(lam * nu, 1e-6); nu *= 2; }
       }
       if (!accepted || step < cfg.tolerance) break;
     }
   }
+  for (const i of par.keys()) X.set(i, [...posOf(i)] as V3);         // точки на гранях — на своих местах
   const plateR = new Map<string, M3>(), plateS = new Map<string, V3>();
   for (const f of fieldFaces) {
     const C = Z3(); elems.forEach((el, k) => { if (el.face === f.id) for (let q = 0; q < 9; q++) C[q] += el.size * Re[k]![q]!; });

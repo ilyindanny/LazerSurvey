@@ -6,6 +6,7 @@ import { solve as solve0 } from '../../src/engine/solve.ts';
 import { buildGraph, type FieldCfg } from '../../src/engine/field.ts';
 import { zoneFromText } from '../../src/app/doc.ts';
 import type { V3 } from '../../src/engine/vec.ts';
+import { fuzz } from './fuzz.ts';
 
 const d3 = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const loopOf = (s: Scene, f: string) => s.faces.get(f)!.loop as string[];
@@ -93,11 +94,12 @@ export function standRows(cfg: FieldCfg): Row[] {
     for (let k = 1; k <= 40; k++) { const cur = mk(-1010 + k * 0.5); jump = Math.max(jump, maxMove(prev, cur)); prev = cur; }
     row('д3. непрерывность: вбок у боковой', 'наибольший скачок чертежа за шаг, мм', 3, jump);
   }
-  // е. кубик на стене (файл автора): пересчёт — задние углы кубика на стене, рёбра кубика целы
+  // е. файл автора (кубик на стене, нарисован с зазором от старого сдвига): пересчёт без новых чисел ничего не двигает —
+  // чертёж правда, само поле его не портит
   {
     const bk = JSON.parse(readFileSync(new URL('./author-2026-12-18-box.json', import.meta.url), 'utf8')), z = zoneFromText(bk.object.zones[0].doc)!;
-    const s = z.sc, out = solve(s).scene, W = [...s.faces.values()].find(f => f.inner.length)!;
-    row('е. кубик прилегает (файл автора)', 'наиб. зазор угла кубика и стены, мм', 1, Math.max(...W.inner.map(id => toSurface(s, out, W.id, id))));
+    const s = z.sc, once = solve(s).scene;
+    row('е. файл автора: пересчёт ещё раз', 'наибольший сдвиг, мм', 0.01, maxMove(once, solve(once).scene));
   }
   // е2. то же, как автор шёл: стена ровная на 270, на ней кубик; углы по очереди — 200, 260, 360
   {
@@ -148,6 +150,55 @@ export function standRows(cfg: FieldCfg): Row[] {
     const out = solve(s).scene;
     row('и. труба на стене едет с ней', 'наиб. зазор точки трубы и стены, мм', 0.5, Math.max(...pipe.map(id => toSurface(s, out, W, id))));
     row('и. … и стоит на своём месте', 'сдвиг вдоль стены от прежнего места, мм', 1, Math.max(...pipe.map(id => Math.abs(out.p(id)[1] - s.p(id)[1]))));
+  }
+  // к. точка посреди стены замерена поперёк: стена идёт за ней целиком (своё число — самое простое объяснение)
+  {
+    const s = new Scene(); const r = s.room([[300, -1000], [1000, -1000], [1000, 1000], [300, 1000]], 2000, { closed: false });
+    const W = r.walls[1]!, P = s.pointOnFace(W, 1000, 1000); s.coord(P, 0, 1050);
+    const out = solve(s).scene;
+    row('к. точка посреди стены тянет стену', 'отклонение углов стены от сдвига на 50, мм', 1, Math.max(...loopOf(s, W).map(c => Math.abs(out.p(c)[0] - 1050))));
+  }
+  // л. стена держится углами, точку посреди тянут: стена гнётся в ней, что рядом — едет с изгибом, дальше — меньше
+  {
+    const s = new Scene(); const W = s.wall([1000, -1000], [1000, 1000], 2000);
+    const P = s.pointOnFace(W, 1000, 1000), Q = s.pointOnFace(W, 1300, 1000), R = s.pointOnFace(W, 1700, 1000);
+    for (const c of loopOf(s, W)) for (let a = 0; a < 3; a++) s.coord(c, a as 0 | 1 | 2, s.p(c)[a]!);
+    s.coord(P, 0, 1050); const out = solve(s).scene, sh = (id: string) => (out.p(id)[0] - 1000) / 50;
+    row('л. углы держат, точку тянут: что рядом едет с изгибом', '1 − доля изгиба у соседа в 300 мм', 0.95, 1 - sh(Q));
+    row('л. … дальше — меньше', 'доля в 700 мм / доля в 300 мм', 1, sh(R) / sh(Q));
+  }
+  // м. кубик на стене, его узел касания замерили поперёк: стена идёт за ним; углы стены держат — гнётся под ним; кубик цел
+  for (const held of [false, true]) {
+    const s = new Scene(); const W = s.wall([1000, -1000], [1000, 1000], 2000);
+    const q = (g: number, h: number, b = 1000) => s.node([b, g, h]);
+    const back = [q(-200, 800), q(200, 800), q(200, 1100), q(-200, 1100)], front = [q(-200, 800, 800), q(200, 800, 800), q(200, 1100, 800), q(-200, 1100, 800)];
+    for (let i = 0; i < 4; i++) s.face([back[i]!, back[(i + 1) % 4]!, front[(i + 1) % 4]!, front[i]!]);
+    s.face(front); s.faces.get(W)!.inner.push(...back);
+    if (held) for (const c of loopOf(s, W)) for (let a = 0; a < 3; a++) s.coord(c, a as 0 | 1 | 2, s.p(c)[a]!);
+    const E = (sc: Scene) => [...s.lines.values()].filter(l => [...back, ...front].includes(l.a)).map(l => d3(sc.p(l.a), sc.p(l.b)));
+    const E0 = E(s); s.coord(back[0]!, 0, 1030); const out = solve(s).scene, E1 = E(out);
+    if (!held) row('м. узел кубика тянет стену', 'отклонение углов стены от сдвига на 30, мм', 1, Math.max(...loopOf(s, W).map(c => Math.abs(out.p(c)[0] - 1030))));
+    row(held ? 'м2. углы держат: стена гнётся под кубиком, кубик цел' : 'м. … кубик цел', 'наиб. изменение ребра кубика, мм', 1, Math.max(...E1.map((e, i) => Math.abs(e - E0[i]!))));
+  }
+  // о. кубик на стене подвинули его числами вдоль стены и вверх: едет по стене, стена стоит
+  {
+    const s = new Scene(); const r = s.room([[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]], 2700, { floor: true }); const W = r.walls[1]!;
+    const q = (g: number, h: number, b = 1000) => s.node([b, g, h]);
+    const back = [q(-200, 800), q(200, 800), q(200, 1100), q(-200, 1100)], front = [q(-200, 800, 600), q(200, 800, 600), q(200, 1100, 600), q(-200, 1100, 600)];
+    for (let i = 0; i < 4; i++) s.face([back[i]!, back[(i + 1) % 4]!, front[(i + 1) % 4]!, front[i]!]);
+    s.face(front); s.faces.get(W)!.inner.push(...back);
+    s.coord(front[0]!, 1, -150); s.coord(front[2]!, 2, 1150);
+    const out = solve(s).scene;
+    row('о. кубик едет по стене своими числами', 'отклонение кубика от сдвига 50 вдоль и 50 вверх, мм', 0.5, Math.max(...[...back, ...front].map(id => Math.hypot(out.p(id)[1] - s.p(id)[1] - 50, out.p(id)[2] - s.p(id)[2] - 50))));
+    row('о. … стена стоит', 'наибольший сдвиг узлов комнаты, мм', 0.5, Math.max(...[...s.nodes.keys()].filter(id => ![...back, ...front].includes(id)).map(id => d3(out.p(id), s.p(id)))));
+  }
+  // н. случайные комнаты (fuzz.ts): само поле чертёж не портит
+  {
+    const f = fuzz(cfg, 30);
+    row('н. 30 случайных комнат: числа как на чертеже', 'наибольший сдвиг, мм', 0.01, f.same);
+    row('н. … пересчёт без новых чисел', 'наибольший сдвиг, мм', 0.01, f.again);
+    row('н. … число чуть меняется — без скачков', 'отклонение середины ответа, мм', 0.2, f.lever);
+    row('н. … за луч без чисел', 'точек', 0, f.crossed);
   }
   return rows;
 }
