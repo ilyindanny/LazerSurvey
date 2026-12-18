@@ -545,14 +545,14 @@
     {
       "id": "T043",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub (прилипание: показ, удержание; порядок после ночи)",
       "do": "Как T042: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Решения 062–064 (research/018-snap-lines, research/019-order). Код и проверки сделал ведущий; не переделывать."
+      "notes": "Решения 062–064 (research/018-snap-lines, research/019-order). Код и проверки сделал ведущий; не переделывать. Сделано: запушено c612893, Actions №68 зелёный."
     }
   ]
 }
