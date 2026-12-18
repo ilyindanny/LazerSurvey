@@ -533,14 +533,14 @@
     {
       "id": "T042",
       "owner": "builder",
-      "status": "todo",
+      "status": "done",
       "title": "Отправить на GitHub (прилипание — одна схема, граница внутри плоскости)",
       "do": "Как T041: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
       "read": [
         "CLAUDE.md"
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
-      "notes": "Решения 060, 061 (research/018-snap-lines). Код и проверки сделал ведущий; не переделывать."
+      "notes": "Решения 060, 061 (research/018-snap-lines). Код и проверки сделал ведущий; не переделывать. Сделано: запушено b5d04b1, Actions №66 зелёный."
     }
   ]
 }
