@@ -48,6 +48,8 @@ export class Input {
     addEventListener('keydown', e => this.key(e));
     this.app.top.addEventListener('click', e => this.act((e.target as HTMLElement).closest('button')));
     this.app.menu.addEventListener('click', e => this.act((e.target as HTMLElement).closest('button')));
+    // кнопка калькулятора видна нажатой, пока держишь палец (касание на телефоне «:active» почти не показывает)
+    this.app.menu.addEventListener('pointerdown', e => (e.target as HTMLElement).closest('#keys button')?.classList.add('down'));
     // список объектов и зон (шаг Б): имя правится в строке — запись по уходу из неё или Enter; файл — выбором файла
     this.app.menu.addEventListener('change', e => {
       const t = e.target as HTMLInputElement, r = t.dataset.rename;

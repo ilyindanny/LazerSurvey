@@ -3,6 +3,9 @@ import type { App } from './app.ts';
 import { fmtNum } from './field.ts';
 import { TOOLS } from './tools/index.ts';
 
+/** Сколько горит нажатая кнопка калькулятора, мс. */
+const FLASH_MS = 160;
+
 /**
  * Поле ввода в меню: подпись, записанное число, что сделать с новым (вернуть текст — ошибка, поле не записано).
  * step — число шага (решение 055): набранное держит следующую точку, пока она не встанет; иначе — число величины:
@@ -13,6 +16,8 @@ import { TOOLS } from './tools/index.ts';
 export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'wait' | 'field'; clear?: () => string | void }
 
 export class Numbers {
+  /** Нажатая кнопка калькулятора — подсвечена мгновение: меню перерисовывается, и без этого нажатия не видно. */
+  flash: { key: string; t: number } | null = null;
   constructor(private app: App) {}
 
   /**
@@ -102,6 +107,8 @@ export class Numbers {
   }
   /** Кнопка калькулятора или клавиша: в табло, в поле в фокусе, иначе — в первое поле меню. */
   pressKey(k: string): void {
+    this.flash = { key: k, t: performance.now() };
+    setTimeout(() => { if (this.flash && performance.now() - this.flash.t >= FLASH_MS) { this.flash = null; this.app.panel.renderMenu(); } }, FLASH_MS + 10);
     if (k === 'enter') { this.enter(); return; }
     if (this.app.calc.on) { this.app.calc.press(k); this.app.panel.renderMenu(); return; }
     if (!this.app.edit.key) { const f = this.fields()[0]; if (!f) return; this.focusField(f.key); }

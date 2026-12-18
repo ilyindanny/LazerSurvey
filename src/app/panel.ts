@@ -132,6 +132,6 @@ export class Panel {
       : `<button id="disp" data-act="calc"><small>${fx ? fx.label : 'поле не выбрано'}</small><span class="hint">калькулятор</span></button>`;
     const keys = ['clear:C:op', 'back:⌫:op', '÷:÷:op', '×:×:op', '7:7', '8:8', '9:9', '−:−:op', '4:4', '5:5', '6:6', '+:+:op', '1:1', '2:2', '3:3', 'enter:⏎:enter', '0:0:zero', '.:.'];
     return `<div id="calc"><div id="hist">${this.app.calc.hist.slice(0, 3).map(h => `<div>${h}</div>`).join('')}</div>${disp}<div id="keys">` +
-      keys.map(k => { const [key, label, cls] = k.split(':'); return `<button class="${cls ?? ''}" data-act="key" data-key="${key}">${label}</button>`; }).join('') + '</div></div>';
+      keys.map(k => { const [key, label, cls] = k.split(':'); const hit = this.app.numbers.flash?.key === key ? ' hit' : ''; return `<button class="${cls ?? ''}${hit}" data-act="key" data-key="${key}">${label}</button>`; }).join('') + '</div></div>';
   }
 }
