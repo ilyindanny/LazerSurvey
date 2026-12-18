@@ -51,7 +51,7 @@ export function placeLaser(sc: Scene, at: V3, psi: number): void {
   const x: V3 = [Math.sin(beta), Math.cos(beta), 0], y: V3 = [-Math.cos(beta), Math.sin(beta), 0], z: V3 = [0, 0, 1];
   const lin = (q: V3): V3 => add(add(scale(x, q[0]), scale(y, q[1])), scale(z, q[2]));
   const o = scale(lin(at), -1);
-  for (const n of sc.nodes.values()) n.p.splice(0, 3, ...add(o, lin(toView(F, n.p))));
+  for (const n of sc.nodes.values()) { n.p.splice(0, 3, ...add(o, lin(toView(F, n.p)))); delete n.side; }   // сторону от лучей ставит рука (067)
   const dir = (a: V3): V3 => lin([dot(a, F.x), dot(a, F.y), dot(a, F.z)]);
   for (const ob of sc.objs.values()) {
     const m = ob.axes, c = [0, 1, 2].map(j => dir([m[j]!, m[3 + j]!, m[6 + j]!]));

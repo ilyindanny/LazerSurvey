@@ -286,7 +286,8 @@ export class Input {
     const id = g.id!; this.app.unref();                               // опорные — свои у каждого перетаскивания
     g.pairs = isPlan(this.app.look) ? this.app.wallPairs(id) : [];       // угол ровной стены на плане — вертикальное ребро (052)
     // точки на кромках стен этого угла едут по кромкам — стена остаётся ровной (065)
-    g.seats = g.pairs.length ? wallSeats(this.app.sc, this.app.z.walls.filter(w => w.bottom.includes(id))) : [];
+    // (за угол берут и низ, и верх: на плане сверху под курсором — верх)
+    g.seats = g.pairs.length ? wallSeats(this.app.sc, this.app.z.walls.filter(w => w.bottom.includes(id) || w.top.includes(id))) : [];
     if (!g.grip) { this.app.sel = new Set([`n:${id}`]); return; }
     const parts = this.app.parts();
     const lines = [...this.app.sc.lines.values()].filter(l => l.a === id || l.b === id), faces = [...this.app.sc.faces.values()].filter(f => f.loop.includes(id));

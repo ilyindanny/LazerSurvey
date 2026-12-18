@@ -59,10 +59,10 @@ export class Numbers {
     if (this.app.edit.input === '') { this.app.edit.revert(); return true; }
     const v = this.app.edit.value();
     if (v === null) { this.app.note('Не получилось посчитать — проверьте запись'); return false; }
+    this.app.notice = '';                                              // прежнее сообщение — до записи: что скажет запись (пересчёт), остаётся
     const err = f.set(v);
     if (err) { this.app.note(err); return false; }                   // набор остаётся: поправить или показать курсором и снова Enter
     this.app.calc.log(`${f.label[0]!.toUpperCase()}${f.label.slice(1)} = ${fmtNum(v)}`);
-    this.app.notice = '';
     return true;
   }
   /**

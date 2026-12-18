@@ -8,10 +8,15 @@
  * 3. На каждом уровне: математика (вектор берёт одну координату цели: три координаты источника, две другие координаты
  *    цели — замер или поле — и длина) → поле по ярусам (основы раньше приклеенного, приклеенное основу не тянет).
  * Поле на каждом уровне считается от положения на начало пересчёта со всеми точными числами, известными к этому уровню.
+ * 4. Четверти лазера (решение 067): пересчёт не переводит узел через луч — синий, зелёный, горизонт. Числа толкают узел
+ *    за луч — он останавливается на луче (держится там, как числом), пересчёт повторяется, пока за луч никто не
+ *    уходит. Кого вытолкнуло, тот стоит на луче — от порядка не зависит. Остановленный узел помнит свою сторону (side).
+ *    Сторону меняет только рука.
+ *    Это правило узлов чертежа; ровный объект подчинится ему телом, когда объекты придут в приложение.
  */
 import { buildGraph, FaceDeformer, FIELD, innerAnchorOf, minimalRotation, ObjDeformer, solveDepth, type Deformer, type FieldCfg, type FieldGraph, type GlueTarget } from './field.ts';
 import { to2 } from './scene.ts';
-import type { Axis, Meas, Scene } from './scene.ts';
+import { BEAM_MM, sideOf, type Axis, type Meas, type Scene } from './scene.ts';
 import { add, dist, dot, mean, mv, scale, type M3, type V3 } from './vec.ts';
 
 export interface Check { meas: string; kind: 'coord' | 'vector'; expected: number; actual: number; diff: number }
@@ -20,6 +25,8 @@ export interface Report {
   setters: string[];
   checks: Check[];
   problems: string[];
+  /** Узлы, которые числа толкали за луч: остановлены на нём (067). */
+  stops: { node: string; beam: Axis }[];
   iterations: number;
   ms: number;
 }
@@ -116,8 +123,54 @@ export function vectorTarget(S: V3, T: V3, axis: Axis, L: number): V3 | null {
   return out;
 }
 
+const BEAM_NAME = ['синий', 'зелёный', 'горизонт'];
+/** Перешёл луч — ушёл за него дальше этого (мм): буквально, с запасом только на дрожание счёта. */
+const CROSS_MM = 1e-3;
+const points = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'точка' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'точки' : 'точек'}`;
+
 export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; report: Report } {
   const t0 = performance.now();
+  // сторона каждого узла от каждого луча — какой её поставила рука (067)
+  // (узлы чертежа; ровный объект — одно тело: остановка по узлу его сплющила бы; его правило — телом, с объектами в
+  // приложении, этап 6)
+  const side0 = new Map<string, V3>(), objN = new Set([...input.objs.values()].flatMap(o => o.nodes));
+  for (const n of input.nodes.values()) if (!objN.has(n.id)) side0.set(n.id, [sideOf(n, 0), sideOf(n, 1), sideOf(n, 2)]);
+  type Pass = ReturnType<typeof pass>;
+  let iterations = 0;
+  const run = (stops: Set<string>): Pass => { const r = pass(input, cfg, stops); iterations += r.iterations; return r; };
+  /** Кто перешёл луч: по числам — противоречие (в отчёт); без чисел по этой оси — остановить. */
+  const crossed = (r: Pass) => {
+    const free: string[] = [], byNumbers: string[] = [];
+    for (const n of r.scene.nodes.values()) {
+      const s = side0.get(n.id); if (!s) continue;
+      for (const a of [0, 1, 2] as Axis[]) if (s[a]! * n.p[a]! < -CROSS_MM) (r.numbered.has(`${a}:${n.id}`) ? byNumbers : free).push(`${a}:${n.id}`);
+    }
+    return { free, byNumbers };
+  };
+  const stops = new Set<string>();
+  let r = run(stops);
+  for (let c = crossed(r); ; c = crossed(r)) {
+    const add = c.free.filter(k => !stops.has(k)); if (!add.length) break;
+    for (const k of add) stops.add(k); r = run(stops);
+  }
+  const sc = r.scene, problems = [...r.problems];
+  const list = [...stops].map(k => ({ node: k.slice(k.indexOf(':') + 1), beam: Number(k[0]) as Axis }));
+  for (const b of [0, 1, 2] as Axis[]) {
+    const n = list.filter(x => x.beam === b).length;
+    if (n) problems.push(`упёрлись в луч «${BEAM_NAME[b]}»: ${points(n)} — числа толкали их на другую сторону, они стоят на луче`);
+  }
+  for (const k of crossed(r).byNumbers) problems.push(`точка ${k.slice(k.indexOf(':') + 1)}: по числам она за лучом «${BEAM_NAME[Number(k[0])]}», на чертеже — с другой стороны`);
+  // на луче узел помнит сторону, какой её поставила рука
+  for (const n of sc.nodes.values()) {
+    const s = side0.get(n.id); delete n.side; if (!s) continue;
+    const keep = [0, 1, 2].map(a => (Math.abs(n.p[a]!) <= BEAM_MM ? s[a]! : 0)) as V3;
+    if (keep.some(v => v !== 0)) n.side = keep;
+  }
+  return { scene: sc, report: { levels: r.levels, setters: r.setters, checks: r.checks, problems, stops: list, iterations, ms: performance.now() - t0 } };
+}
+
+/** Один пересчёт; stops — узлы, остановленные на луче («ось:узел»): держатся там, как числом, если ось не задана числом. */
+function pass(input: Scene, cfg: FieldCfg, stops: Set<string>) {
   const sc = input.clone();
   const g = buildGraph(sc);
   const { bodyOf, parentBody, depth } = bodies(sc, g);
@@ -128,7 +181,11 @@ export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; repo
   const maxDepth = Math.max(0, ...vertDepth);
   const pins = new Map<number, (number | undefined)[]>();
   const pin = (n: string, a: number, v: number) => { const i = vidx(n); if (!pins.has(i)) pins.set(i, [undefined, undefined, undefined]); pins.get(i)![a] = v; };
-  for (const m of sc.meas) if (m.kind === 'coord' && pl.setters.has(m.id)) pin(m.node, m.axis, m.value);
+  /** Оси, заданные числами («ось:узел»): их луч не останавливает. */
+  const numbered = new Set<string>();
+  const pinN = (n: string, a: number, v: number) => { pin(n, a, v); numbered.add(`${a}:${n}`); };
+  for (const m of sc.meas) if (m.kind === 'coord' && pl.setters.has(m.id)) pinN(m.node, m.axis, m.value);
+  for (const k of stops) { const n = k.slice(k.indexOf(':') + 1), a = Number(k[0]); if (sc.nodes.has(n) && pins.get(vidx(n))?.[a] === undefined) pin(n, a, 0); }
   const vecs = sc.meas.filter((m): m is VecMeas => m.kind === 'vector' && pl.setters.has(m.id));
   const maxLevel = Math.max(0, ...vecs.map(v => pl.level.get(v.id) ?? 1));
 
@@ -142,7 +199,7 @@ export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; repo
         const S = cur(v.from), T = cur(v.to);
         const T1 = vectorTarget(S, T, v.axis, v.length!);
         if (!T1) { problems.push(`вектор ${v.id}: длина ${v.length} короче расстояния по двум другим осям — не сходится`); continue; }
-        for (let a = 0; a < 3; a++) { if (pins.get(vidx(v.from))?.[a] === undefined) pin(v.from, a, S[a]!); pin(v.to, a, T1[a]!); }
+        for (let a = 0; a < 3; a++) { if (pins.get(vidx(v.from))?.[a] === undefined) pinN(v.from, a, S[a]!); pinN(v.to, a, T1[a]!); }
       }
     }
     // поле по ярусам
@@ -183,7 +240,7 @@ export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; repo
     if (m.kind === 'coord') { const a = cur(m.node)[m.axis]!; checks.push({ meas: m.id, kind: 'coord', expected: m.value, actual: a, diff: m.value - a }); }
   }
   for (const n of sc.nodes.values()) n.p = [...cur(n.id)] as V3;
-  return { scene: sc, report: { levels: maxLevel, setters: [...pl.setters], checks, problems, iterations, ms: performance.now() - t0 } };
+  return { scene: sc, levels: maxLevel, setters: [...pl.setters], checks, problems, iterations, numbered };
 }
 
 /**

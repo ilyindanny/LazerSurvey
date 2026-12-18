@@ -8,7 +8,7 @@ import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, healNode, mergeNodes, splitLine, weldNodes } from '../engine/edit.ts';
 import { solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
-import { FLAT_MM, flatness, inPolygon, type Scene } from '../engine/scene.ts';
+import { FLAT_MM, flatness, inPolygon, sideOf, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
@@ -321,9 +321,12 @@ export class App {
   measure(id: string, axis: 0 | 1 | 2, v: number): string | void {
     if (!this.sc.nodes.has(id)) return 'Точки уже нет';
     if (v < 0) return 'Число без знака: сторона — та, где точка стоит от луча';
-    const now = this.sc.p(id)[axis]!, sign = now < 0 ? -1 : 1; let problems: string[] = [];
-    this.change(() => { this.sc.coord(id, axis, sign * v); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
-    if (problems.length) this.note(problems.join('; '));
+    // сторона — где точка стоит от луча (039); на луче — какую помнит (067), а не помнит — её покажет только рука
+    const sign = sideOf(this.sc.nodes.get(id)!, axis);
+    if (!sign && v > 0) return 'Точка стоит на луче: на какую сторону — покажи рукой, сдвинь её';
+    let problems: string[] = [];
+    this.change(() => { this.sc.coord(id, axis, (sign || 1) * v); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
+    if (problems.length) { const t = problems.join('; '); this.note(t[0]!.toUpperCase() + t.slice(1)); }
   }
   /** Замер точки по оси, если есть. */
   measured(id: string, axis: 0 | 1 | 2): number | null {

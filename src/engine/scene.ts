@@ -8,7 +8,17 @@ import { add, cols, cross, dist, dot, mean, norm, scale, sub, unit, UP, type M3,
 
 export type Axis = 0 | 1 | 2;
 
-export interface Node { id: string; p: V3 }
+/**
+ * Узел. side — сторона от лучей, которую узел помнит, стоя на луче (решение 067): пересчёт остановил его на луче, но
+ * сторону меняет только рука. По оси, где узел дальше BEAM_MM от луча, сторона — по положению.
+ */
+export interface Node { id: string; p: V3; side?: V3 }
+/** Ближе этого к плоскости луча (мм) узел стоит на луче. */
+export const BEAM_MM = 0.5;
+/** Сторона узла от луча оси a: +1, −1; 0 — стоит на луче и стороны не помнит. */
+export function sideOf(n: Node, a: Axis): number {
+  const v = n.p[a]!; return Math.abs(v) > BEAM_MM ? Math.sign(v) : n.side?.[a] ?? 0;
+}
 export interface Line { id: string; a: string; b: string }
 /** Грань: обход границы (узлы по порядку, включая точки на рёбрах) и точки внутри. */
 export interface Face { id: string; loop: string[]; inner: string[]; obj?: string }
@@ -59,7 +69,7 @@ export interface Laser { turn: number }
 /** Чертёж в виде данных — для хранения и отмены. */
 export interface SceneData {
   format: 'laser-survey-scene'; version: 1; seq: number;
-  nodes: [string, V3][]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero; laser?: Laser;
+  nodes: ([string, V3] | [string, V3, V3])[]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero; laser?: Laser;
 }
 
 export class Scene {
@@ -79,7 +89,7 @@ export class Scene {
 
   clone(): Scene {
     const s = new Scene();
-    for (const [k, n] of this.nodes) s.nodes.set(k, { id: n.id, p: [...n.p] as V3 });
+    for (const [k, n] of this.nodes) s.nodes.set(k, n.side ? { id: n.id, p: [...n.p] as V3, side: [...n.side] as V3 } : { id: n.id, p: [...n.p] as V3 });
     for (const [k, l] of this.lines) s.lines.set(k, { ...l });
     for (const [k, f] of this.faces) s.faces.set(k, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const [k, o] of this.objs) s.objs.set(k, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
@@ -91,14 +101,14 @@ export class Scene {
 
   toJSON(): SceneData {
     const c = this.clone();
-    return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => [n.id, n.p]), lines: [...c.lines.values()],
+    return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => (n.side ? [n.id, n.p, n.side] : [n.id, n.p])), lines: [...c.lines.values()],
       faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser };
   }
 
   static fromJSON(d: SceneData): Scene {
     if (d?.format !== 'laser-survey-scene' || d.version !== 1) throw new Error('это не чертёж Laser Survey');
     const s = new Scene();
-    for (const [id, p] of d.nodes) s.nodes.set(id, { id, p: [p[0], p[1], p[2]] });
+    for (const [id, p, side] of d.nodes) s.nodes.set(id, side ? { id, p: [p[0], p[1], p[2]], side: [side[0], side[1], side[2]] } : { id, p: [p[0], p[1], p[2]] });
     for (const l of d.lines) s.lines.set(l.id, { ...l });
     for (const f of d.faces) s.faces.set(f.id, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const o of d.objs) s.objs.set(o.id, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
@@ -242,9 +252,10 @@ export class Scene {
   /**
    * Сдвиг узла рукой: узел встаёт в новое место, его связи прилипания снимаются — и те, где он конец линии, на которой
    * стоит другая точка (решение 065): рукой двигаешь только то, что взял, остальные точки стоят на своих местах.
+   * Сторону от лучей рука ставит заново (067): что узел помнил, стоя на луче, забыто.
    */
   moveNode(id: string, p: V3): void {
-    this.p(id).splice(0, 3, ...p);
+    this.p(id).splice(0, 3, ...p); delete this.nodes.get(id)!.side;
     this.rels = this.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
   }
 

@@ -577,6 +577,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Решение 066 (этап 4.2, первая часть). Код и проверки сделал ведущий; не переделывать. Сделано: запушено 896c823, Actions №72 зелёный."
+    },
+    {
+      "id": "T046",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub (четверти лазера в пересчёте, 067; поправки 065/066)",
+      "do": "Как T045: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Решение 067. Код и проверки сделал ведущий; не переделывать."
     }
   ]
 }

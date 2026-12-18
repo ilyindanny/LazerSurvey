@@ -57,6 +57,39 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{OUT}/measure_after.png')
     pg.keyboard.press('Control+z')
     check(abs(abs(v_of(corner)[1]) - depth0) < 0.5 and S("window.__app.sc.meas.length") == 0, 'Ctrl+Z — замер и пересчёт отменены')
+    # четверти (067): правый угол намерили вбок на 600 ближе к зелёному лучу — комната едет вбок, левый край трубы
+    # (был в 500 справа от луча) уходил бы за луч — остановлен на нём; в меню сказано, о какой луч
+    rc = node_at([1500, -2000, 0]); l0x = node_at([-1500, -2000, 0])
+    S(f"window.__app.sel = new Set(['n:{rc}']); window.__app.render()")
+    kg = S(f"(() => {{ const a = window.__app, p = a.sc.p('{rc}'), v = window.__v('{rc}'); return [0, 1, 2].find(i => Math.abs(Math.abs(p[i]) - Math.abs(v[0])) < 0.5); }})()")
+    pg.click(f'button.fld[data-key="m{kg}"]'); pg.keyboard.type('900'); pg.keyboard.press('Enter')
+    # левый угол не мерили — его место догадка поля: труба держится за стену мягко (от ближнего края), луч — жёстко
+    check(abs(v_of(rc)[0] - 900) < 0.5 and abs(v_of(l0x)[0] + 2100) < 5, f'комната уехала вбок на 600: углы {v_of(rc)}, {v_of(l0x)}')
+    pq = [v_of(i) for i in ids]
+    check(abs(pq[0][0]) < 0.01 and abs(pq[3][0]) < 0.01 and abs(pq[1][0] - 100) < 0.5, f'левый край трубы — на зелёном луче, не за ним; правый — в 100: {[round(q[0], 2) for q in pq]}')
+    note = S("window.__app.notice || ''")
+    check('Упёрлись в луч «зелёный»' in note, f'в меню — о какой луч упёрлись: {note}')
+    pg.screenshot(path=f'{OUT}/measure_stop.png')
+    pg.keyboard.press('Control+z')
+    check(abs(v_of(rc)[0] - 1500) < 0.5 and abs(v_of(ids[0])[0] - 500) < 0.5, 'Ctrl+Z — назад')
+
+    # архитектура, план: повернул фронтальную стену за правый угол (на плане под курсором — верх угла) — труба на ней
+    # едет со стеной, на прежнем месте от ближнего угла и на прежней высоте (065, 066)
+    pg.click('button[data-act="arch"]'); S("window.__app.sel.clear(); window.__app.show('top'); window.__app.finishAnim()"); center([0, -1000, 0], 0.15)
+    r0 = node_at([1500, -2000, 0]); l0 = node_at([-1500, -2000, 0])
+    def drag(q0, q1):
+        x0, y0 = at(q0); x1, y1 = at(q1); pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, steps=4); pg.mouse.move(x1, y1, steps=4); pg.mouse.up()
+    click([1500, -2000, 2700]); drag([1500, -2000, 2700], [1500, -2300, 2700])
+    R, Lc = v_of(r0), v_of(l0); ux, uy = R[0] - Lc[0], R[1] - Lc[1]; Lw = math.hypot(ux, uy); ux, uy = ux / Lw, uy / Lw
+    check(abs(R[1] + 2300) < 1, f'угол стены повёрнут: {R}')
+    pv2 = [v_of(i) for i in ids]
+    off = [abs((q[0] - Lc[0]) * uy - (q[1] - Lc[1]) * ux) for q in pv2]
+    check(max(off) < 0.5, f'труба осталась на стене: от плоскости {[round(o, 2) for o in off]}')
+    far = [math.hypot(R[0] - q[0], R[1] - q[1]) for q in pv2]
+    check(abs(far[1] - 800) < 0.5 and abs(pv2[1][2] - 1500) < 0.5, f'место трубы — от ближнего угла (800) и по высоте (1500): {round(far[1], 2)}, {pv2[1][2]}')
+    inner = S("(() => { const a = window.__app, w = a.z.walls[0]; return w.faces.map(f => a.sc.faces.get(f).inner).flat(); })()")
+    check(all(i in inner for i in ids), 'точки трубы по-прежнему точки стены')
+    pg.screenshot(path=f'{OUT}/measure_turn.png')
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f'{sum(ok)}/{len(ok)}')
