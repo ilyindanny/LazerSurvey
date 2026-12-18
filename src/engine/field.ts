@@ -1,26 +1,33 @@
 /**
- * Поле: как едет то, что не измерено. Неизвестные — только узлы чертежа (и центры ровных объектов).
+ * Поле: как едет то, что не измерено (решение 071, «как можно жёстче»). Одна энергия — сумма квадратов невязок с ценами
+ * (field.json); решение — Гаусс — Ньютон (Левенберг — Марквардт): положения, повороты кусков, растяжения граней,
+ * поворот и размеры ровных объектов — одним шагом.
  *
- * Грань — «плита»: один поворот и растяжение вдоль своих двух осей на всю грань. Её форму держат углы грани
- * (узлы, где обход поворачивает): рёбра между углами стараются остаться такими, как были, повёрнутыми и растянутыми
- * вместе с плитой (цена cfg.face). Растяжение стоит мало (cfg.stretch), поворот чуть дороже сдвига (cfg.turn),
- * соседние по ребру плиты поворачиваются вместе (cfg.corner) — угол между стенами держится, а растяжению это не мешает.
+ * Форма. Грань по своим углам — треугольники («куски»), у каждого свой поворот в любую сторону; рёбра куска держат
+ * форму (face); соседние куски в одной плоскости держат её (bend): грань гнётся, только когда её числа не ложатся в
+ * плоскость. Свободная линия — кусок из одного ребра (line). Цена поворота — по сдвигу, который он даёт рёбрам куска
+ * (мм², как у рёбер): растянуть грань, чтобы «смягчить» навязанный числами наклон, невыгодно.
  *
- * Точки на грани — не углы:
- *  - точка внутри грани касается грани: по нормали она и грань держат друг друга (грань ломается по точке или
- *    встаёт по ней), а вдоль грани точка скользит: своё место держит от ближнего края по горизонтали и от низа
- *    (как приклеенный объект), грань за собой вдоль не тянет;
- *  - точка на ребре (поставлена на линию) держит расстояние от ближнего конца вдоль линии и вдоль неё скользит;
- *    поперёк линии ребро идёт через неё.
- * Ровный объект — одно тело: центр, поворот, три размера вдоль своих осей (держит размер с ценой cfg.size).
+ * Две роли — по чертежу. Предмет — кусок (грани и линии, связанные рёбрами), касающийся грани другого куска (кубик,
+ * труба на стене): жёсткое тело (thing), решается после грани, которой касается, с ней неподвижной (ярусы касания):
+ * что нарисовано на грани, следует за ней, она его не чувствует. Остальное — оболочка (стены, пол, потолок):
+ *  - грань несёт свои числа целиком (own): поперёк себя стоит там, где её ставят её собственные числа (сдвиг, у стены —
+ *    и поворот вокруг вертикали), насколько они согласны и определяют это; вдоль себя тянется (stretch) — держит свою
+ *    проекцию: ширину в плане, у стены высоту (по высоте стена тянется почти даром — stretchUp, трапецией — tall);
+ *  - стена стоит прямо (upright), грани под углом держат угол в плане (corner) — слабо: это догадки, не числа;
+ *  - без чисел всё стоит на месте — от самого простого объяснения чисел тела (rest, по высоте — restUp).
  *
- * Решение — чередование: локальный шаг (поворот и растяжение каждой плиты, поворот и размеры объектов),
- * глобальный шаг (одна разреженная система на все оси; матрица от поворотов не зависит и раскладывается один раз —
- * члены «по направлению» берут направление по чертежу, поправка на поворот идёт в правую часть).
+ * Точки на грани — не углы: точка внутри держит своё расстояние до плоскости своего треугольника (у предмета на грани
+ * нижнего яруса — лежит на ней точно, contact; у своей точки грань ей лишь подаётся, touch) и своё место вдоль грани —
+ * от ближнего края по горизонтали и от низа (place), пока вдоль этого направления не замерена. Точка на ребре держит
+ * расстояние от ближнего конца вдоль линии и лежит на ней (snap). Ровный объект — одно тело: центр, поворот, три размера.
+ *
+ * Разбивки — по чертежу и устойчивые: углы грани — по обходу от первого угла (у прямоугольника обе диагонали
+ * равноправны), точка на общей стороне треугольников — к первому: повторный пересчёт ничего не сдвигает.
  */
 import { faceFrame, to2, type Scene } from './scene.ts';
-import { SkylineCholesky, SymBuilder } from './sparse.ts';
-import { add, addOuter, cols, cross, dist, dot, I3, mean, mm, mtv, mv, nearestRotation, norm, rotVec, scale, sub, unit, Z3, type M3, type V3 } from './vec.ts';
+import { Skyline } from './sparse.ts';
+import { add, cols, cross, dist, dot, I3, mean, mm, mtv, mv, nearestRotation, norm, rotVec, scale, sub, unit, Z3, type M3, type V3 } from './vec.ts';
 import defaults from './field.json' with { type: 'json' };
 
 export type FieldCfg = typeof defaults;
@@ -158,14 +165,15 @@ export function rayHit(q: [number, number], d: [number, number], poly: [number, 
 }
 
 /**
- * Триангуляция многоугольника (отсечение ушей — годится и для невыпуклых) с точками внутри
+ * Триангуляция многоугольника (отсечение ушей от первого угла — годится и для невыпуклых) с точками внутри
  * (каждая делит содержащий её треугольник, потом рёбра перебрасываются по Делоне).
  */
 export function triangulate(poly: [number, number][], inner: [number, number][]): [number, number, number][] {
   const n = poly.length; const pts = [...poly, ...inner];
   const area2 = (a: number, b: number, c: number) => (pts[b]![0] - pts[a]![0]) * (pts[c]![1] - pts[a]![1]) - (pts[c]![0] - pts[a]![0]) * (pts[b]![1] - pts[a]![1]);
   let ccw = 0; for (let i = 0; i < n; i++) { const a = poly[i]!, b = poly[(i + 1) % n]!; ccw += a[0] * b[1] - b[0] * a[1]; }
-  const idx = [...Array(n).keys()]; if (ccw < 0) idx.reverse();
+  // обход против часовой, первое ухо — у первого угла при любой ориентации рамки: разбивка не зависит от мелких сдвигов
+  const idx = ccw < 0 ? [0, ...[...Array(n).keys()].slice(1).reverse()] : [...Array(n).keys()];
   const inTri = (p: number, a: number, b: number, c: number) => area2(a, b, p) >= -1e-9 && area2(b, c, p) >= -1e-9 && area2(c, a, p) >= -1e-9;
   const tris: [number, number, number][] = [];
   let guard = 0;
@@ -187,7 +195,10 @@ export function triangulate(poly: [number, number][], inner: [number, number][])
     if (t < 0) continue;
     const [a, b, c] = tris[t]!; tris.splice(t, 1, [a, b, q], [b, c, q], [c, a, q]);
   }
-  for (let pass = 0; pass < 20; pass++) {
+  // перебрасывание по Делоне — только с точками внутри (качество треугольников у точек). Без них разбивка — по обходу:
+  // у прямоугольника обе диагонали равноправны, и выбор «по Делоне» решали бы доли миллиметра — повторный пересчёт
+  // менял бы поверхность скрученной грани (071)
+  for (let pass = 0; pass < 20 && inner.length; pass++) {
     let flipped = false;
     for (let i = 0; i < tris.length && !flipped; i++) for (let j = i + 1; j < tris.length && !flipped; j++) {
       const A = tris[i]!, Bt = tris[j]!; const sh = A.filter(v => Bt.includes(v)); if (sh.length !== 2) continue;
@@ -210,15 +221,15 @@ export function triangulate(poly: [number, number][], inner: [number, number][])
 
 /**
  * Жёсткая подгонка тела к точным числам: поворот ω и сдвиг t (Гаусс — Ньютон, 6 неизвестных).
- * Цены поворота и сдвига почти нулевые — только чтобы выбрать, когда чисел мало: поворот дороже сдвига.
- * yawOnly — поворот только вокруг вертикали (лазер самовыравнивающийся: стены и пол не наклоняются как целое).
+ * Сдвиг почти даром, поворот — turnCost на квадрат размаха тела (scale0): по близким точкам большое тело не крутится,
+ * по далёким — да (071). yawOnly — поворот только вокруг вертикали (лазер самовыравнивающийся).
  */
-export function rigidFit(P: V3[], pins: { k: number; a: number; v: number }[], scale0: number, yawOnly = false): { R: M3; t: V3 } {
+export function rigidFit(P: V3[], pins: { k: number; a: number; v: number }[], scale0: number, yawOnly = false, turnCost = 1e-6): { R: M3; t: V3 } {
   let R = I3(); let t: V3 = [0, 0, 0];
   if (!pins.length) return { R, t };
   const step = Math.max(1, Math.floor(P.length / 64)); const Q = P.filter((_, i) => i % step === 0);
   const c = mean(Q);
-  const epsMove = 1e-12 / Q.length, epsRot = 1e-6 * scale0 * scale0;
+  const epsMove = 1e-12 / Q.length, epsRot = turnCost * scale0 * scale0;
   for (let it = 0; it < 40; it++) {
     const JtJ = new Array(36).fill(0) as number[]; const Jtr = new Array(6).fill(0) as number[];
     const addRow = (J: number[], r: number, w: number) => { for (let i = 0; i < 6; i++) { Jtr[i]! += w * J[i]! * r; for (let j = 0; j < 6; j++) JtJ[6 * i + j]! += w * J[i]! * J[j]!; } };
@@ -331,6 +342,9 @@ export interface GlueTarget { obj: string; contact: number[]; target: V3; R: M3;
 
 export interface DepthResult { X: Map<number, V3>; objR: Map<string, M3>; objS: Map<string, V3>; iters: number; plateR: Map<string, M3>; plateS: Map<string, V3> }
 
+/** Соседние куски в одной плоскости (нормали расходятся меньше чем на ~1°): гнутся, а не держат угол. */
+const COPLANAR = 0.9998;
+
 /** Член энергии. По осям: невязка_a = Σ c_p·x_p[a] − rhs(a). По направлению d: невязка = Σ c_p·(d·x_p) − rhs(0). */
 type Term = { v: number[]; c: number[]; w: number; d?: V3; axes?: number[]; rhs: (a: number) => number };
 
@@ -381,9 +395,33 @@ export function solveDepth(
   /** Точка замерена по оси, которая идёт в основном вдоль направления d. */
   const measuredAlong = (i: number, d: V3): boolean => [0, 1, 2].some(a => pinned(i, a) !== undefined && d[a]! ** 2 > 0.5);
 
-  // 1. Начальное положение тела — самое простое объяснение его чисел: сдвиг и поворот вокруг вертикали, если числа
-  //    их объясняют без заметного остатка; иначе сдвиг по тем осям, где числа согласованы. От него отсчитывается
-  //    «стоять на месте».
+  // 1. Начальное положение тела — самое простое объяснение его чисел: сдвиг и поворот вокруг вертикали — тем полнее,
+  //    чем лучше числа их объясняют (согласие плавно: soft); иначе это деформация. От него отсчитывается «стоять на
+  //    месте» и к его повороту тянутся куски без своих чисел. Порогов нет (071): малое изменение числа — малое изменение.
+  const soft = (r: number) => 1 / (1 + (r / cfg.hint) ** 2);
+  const groupOf = new Map<number, number>(), groupR = new Map<number, M3>();
+  const rz = (t: number): M3 => { const c = Math.cos(t), s0 = Math.sin(t); return [c, -s0, 0, s0, c, 0, 0, 0, 1]; };
+  /**
+   * Поворот вокруг вертикали, который объясняет горизонтальные числа точек ids (их положения — base), и его вес w:
+   * согласие (остаток мал против того, что поворот объясняет) × определённость (числа далеко друг от друга поперёк
+   * поворота; по близким точкам большое тело не крутится). Порогов нет. null — для поворота нет и двух чисел.
+   */
+  const yawFit = (ids: number[], base: (i: number) => V3, t: V3) => {
+    const P = ids.map(base); const hor: { k: number; a: number; v: number }[] = [];
+    ids.forEach((i, k) => { for (const a of [0, 1]) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) hor.push({ k, a, v }); } });
+    if (hor.length < 2) return null;
+    const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
+    for (const p of P) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a]!, p[a]!); hi[a] = Math.max(hi[a]!, p[a]!); }
+    const L = Math.max(1, dist(lo, hi)), fit = rigidFit(P, hor, L, true, 1e-9);
+    const r = Math.max(...hor.map(({ k, a, v }) => Math.abs(add(mv(fit.R, P[k]!), fit.t)[a]! - v)));
+    const dlt = Math.max(...hor.map(({ k, a, v }) => Math.abs(P[k]![a]! + t[a]! - v)));
+    // сколько поворота в числах: плечи поперёк поворота за вычетом того, что объясняет сдвиг (дополнение Шура)
+    const c = mean(hor.map(h => P[h.k]!)), arm = hor.map(({ k, a }) => (a === 0 ? -(P[k]![1] - c[1]) : P[k]![0] - c[0]));
+    let info = arm.reduce((s0, j) => s0 + j * j, 0);
+    for (const a of [0, 1]) { const js = arm.filter((_, q) => hor[q]!.a === a); if (js.length) info -= js.reduce((s0, j) => s0 + j, 0) ** 2 / js.length; }
+    const det = info / (info + cfg.turnFit * L * L), phi = Math.exp(-((r / (cfg.hint + 0.1 * dlt)) ** 2));
+    return { P, fit, th: Math.atan2(fit.R[3], fit.R[0]), w: phi * det, phi };
+  };
   {
     const par = new Map<number, number>(); const find = (i: number): number => { let r = i; while (par.get(r) !== r) r = par.get(r)!; return r; };
     for (const i of active) if (!g.verts[i]!.obj) par.set(i, i);
@@ -394,18 +432,14 @@ export function solveDepth(
       for (const i of ids) for (let a = 0; a < 3; a++) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) { sum[a] += v - g.verts[i]!.p0[a]!; cnt[a]++; } }
       // по оси, где числа между собой не согласованы (деформация), тело не сдвигается
       const spread = [0, 1, 2].map(a => { const d: number[] = []; for (const i of ids) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) d.push(v - g.verts[i]!.p0[a]!); } return d.length ? Math.max(...d) - Math.min(...d) : 0; });
-      const t: V3 = [0, 1, 2].map(a => (cnt[a]! && spread[a]! <= cfg.hint ? sum[a]! / cnt[a]! : 0)) as V3;
-      for (const i of ids) X.set(i, add(g.verts[i]!.p0, t));
+      const t: V3 = [0, 1, 2].map(a => (cnt[a]! ? soft(spread[a]!) * sum[a]! / cnt[a]! : 0)) as V3;
+      for (const i of ids) { X.set(i, add(g.verts[i]!.p0, t)); groupOf.set(i, ids[0]!); }
+      groupR.set(ids[0]!, I3());
       // поворот вокруг вертикали — если горизонтальные числа тела его требуют и с ним согласованы
-      const P = ids.map(i => g.verts[i]!.p0); const hor: { k: number; a: number; v: number }[] = [];
-      ids.forEach((i, k) => { for (const a of [0, 1]) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) hor.push({ k, a, v }); } });
-      if (hor.length >= 2) {
-        const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
-        for (const p of P) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a]!, p[a]!); hi[a] = Math.max(hi[a]!, p[a]!); }
-        const fit = rigidFit(P, hor, Math.max(1, dist(lo, hi)), true);
-        const r = Math.max(...hor.map(({ k, a, v }) => Math.abs(add(mv(fit.R, P[k]!), fit.t)[a]! - v)));
-        const dlt = Math.max(...hor.map(({ k, a, v }) => Math.abs(P[k]![a]! + t[a]! - v)));
-        if (r <= cfg.hint + 0.1 * dlt) ids.forEach((i, k) => { const x = add(mv(fit.R, P[k]!), fit.t); X.set(i, [x[0], x[1], P[k]![2] + t[2]]); });
+      const yw = yawFit(ids, i => g.verts[i]!.p0, t);
+      if (yw) {
+        ids.forEach((i, k) => { const x = add(mv(yw.fit.R, yw.P[k]!), yw.fit.t), y = X.get(i)!; X.set(i, [y[0] + yw.w * (x[0] - y[0]), y[1] + yw.w * (x[1] - y[1]), yw.P[k]![2] + t[2]]); });
+        groupR.set(ids[0]!, rz(yw.th * yw.w));
       }
     }
   }
@@ -415,294 +449,348 @@ export function solveDepth(
     const gt = glue.find(x => x.obj === oid); const pc0 = gt ? mean(gt.contact.map(i => g.verts[i]!.p0)) : null;
     const t: V3 = [0, 1, 2].map(a => {
       const d: number[] = []; for (const i of ids) { const v = pinned(i, a); if (v !== undefined) d.push(v - g.verts[i]!.p0[a]!); }
-      if (d.length && Math.max(...d) - Math.min(...d) <= cfg.hint) return d.reduce((s0, v) => s0 + v, 0) / d.length;
-      return !d.length && gt && pc0 ? gt.target[a]! - pc0[a]! : 0;
+      if (d.length) return soft(Math.max(...d) - Math.min(...d)) * d.reduce((s0, v) => s0 + v, 0) / d.length;
+      return gt && pc0 ? gt.target[a]! - pc0[a]! : 0;
     }) as V3;
     for (const i of ids) X.set(i, add(g.verts[i]!.p0, t));
   }
   const X0 = new Map<number, V3>(); for (const i of active) X0.set(i, [...X.get(i)!] as V3);
   for (const i of active) { for (let a = 0; a < 3; a++) { const v = pinned(i, a); if (v !== undefined) X.get(i)![a] = v; } }
 
-  // 2. Плиты: грани поля (форма — по углам) и свободные линии
-  type Plate = { id: string; edges: [number, number, number][]; U: M3 };
-  const plates: Plate[] = [];
+  // 2. Куски (071): треугольники граней по углам и свободные линии; у каждого свой поворот Re
+  // size — площадь треугольника по чертежу (у линии — квадрат длины): вес куска в повороте всей грани (plateR)
+  type Elem = { id: string; face?: string; edges: [number, number, number][]; n0: V3 | null; wh: number; size: number; R0: M3; psi0: number; nb: [number, number, boolean][]; thing: boolean };
+  const elems: Elem[] = [], triElem = new Map<string, number>(), p0 = (i: number) => g.verts[i]!.p0;
+  const triKey = (a: number, b: number, c: number) => [a, b, c].sort((x, y) => x - y).join(',');
+  const R0of = (i: number) => groupR.get(groupOf.get(i) ?? -1) ?? I3();
+  const yaw = (R: M3) => Math.atan2(R[3] - R[1], R[0] + R[4]);
+  // предметы: куски (связаны рёбрами граней, линиями и связями «на линии»), касающиеся грани другого куска
+  const part = new Map<number, number>(); const top = (i: number): number => { let r = i; while (part.has(r) && part.get(r) !== r) r = part.get(r)!; return r; };
+  const join = (i: number, j: number) => { if (!part.has(i)) part.set(i, i); if (!part.has(j)) part.set(j, j); const a = top(i), b = top(j); if (a !== b) part.set(a, b); };
+  for (const f of g.faces.values()) for (let k = 0; k < f.loop.length; k++) join(f.loop[k]!, f.loop[(k + 1) % f.loop.length]!);
+  for (const l of g.freeLines) join(l.a, l.b);
+  for (const [i, ep] of g.edgePts) { join(i, ep.from); join(i, ep.to); }
+  const things = new Set<number>();
+  for (const f of g.faces.values()) for (const i of f.innerAnchor.keys()) if (top(i) !== top(f.loop[0]!)) things.add(top(i));
+  const isThing = (i: number) => part.has(i) && things.has(top(i));
+  // грань оболочки несёт свои числа целиком: её место — самое простое объяснение её собственных чисел (сдвиг и у стены
+  // поворот вокруг вертикали — насколько числа с ними согласны и их определяют), поверх догадки тела. Стена несёт числа
+  // по горизонтали (по высоте она тянется), пол и потолок — по высоте. Вес по оси — насколько ось задана своими числами.
+  const facePsi = new Map<string, number>(), facePlace = new Map<string, { n: V3; D: number; x: Map<number, V3> }>();
   for (const f of fieldFaces) {
-    const es = new Map<string, [number, number, number]>();
-    for (const [a, b, c] of f.cornerTris) for (const [p, q] of [[a, b], [b, c], [c, a]] as [number, number][]) es.set(p < q ? `${p},${q}` : `${q},${p}`, [p, q, cfg.face]);
-    if (!f.cornerTris.length) for (let k = 0; k + 1 < f.corners.length; k++) es.set(`${k}`, [f.corners[k]!, f.corners[k + 1]!, cfg.face]);
-    plates.push({ id: f.id, edges: [...es.values()], U: cols(f.fr.t1, f.fr.t2, f.fr.n) });
+    if (isThing(f.loop[0]!) || !f.loop.every(i => A.has(i))) continue;
+    // свои точки: углы, одиночные точки на грани и точки предметов с числом поперёк грани
+    const own = [...new Set([...f.loop, ...[...f.innerAnchor.keys()].filter(i => A.has(i) && (!part.has(i) || measuredAlong(i, f.fr.n)))])];
+    const carry = f.vertical ? [0, 1] : [2], t: V3 = [0, 0, 0], Dt: V3 = [0, 0, 0];
+    for (const a of carry) {
+      const d: number[] = []; for (const i of own) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) d.push(v - X0.get(i)![a]!); }
+      // сдвиг — насколько числа согласны (плавно); вес «несёт» — так же плавно, но без длинного хвоста: рассогласованные
+      // числа (деформация) грань не держат
+      if (d.length) { const sp = Math.max(...d) - Math.min(...d); t[a] = soft(sp) * d.reduce((s0, v) => s0 + v, 0) / d.length; Dt[a] = Math.exp(-((sp / cfg.hint) ** 2)); }
+    }
+    const yw = f.vertical ? yawFit(own, i => X0.get(i)!, t) : null, x = new Map<number, V3>();
+    for (const i of f.loop) {
+      const y = add(X0.get(i)!, t), k = own.indexOf(i);
+      // место — по повороту целиком, насколько числа с ним согласны; насколько они его определяют — это вес, не доля
+      if (yw && yw.w > 0) { const z = add(mv(yw.fit.R, yw.P[k]!), yw.fit.t); for (const a of carry) y[a] += yw.phi * (z[a]! - y[a]!); }
+      x.set(i, y);
+    }
+    // несёт — поперёк себя (вдоль себя грань тянется): у стены — по горизонтальной нормали, у пола и потолка — по высоте
+    const n = f.vertical ? unit([f.fr.n[0], f.fr.n[1], 0]) : [0, 0, 1] as V3;
+    const across = carry.filter(a => n[a]! ** 2 > 0.5 && own.some(i => pinned(i, a) !== undefined && firm(i, a)));
+    const D = across.length ? Math.max(...across.map(a => Dt[a]!), yw ? yw.w : 0) : 0;
+    if (D > 0) facePlace.set(f.id, { n, D, x });
+    if (yw && yw.w > 0) facePsi.set(f.id, yaw(R0of(f.loop[0]!)) + yw.phi * yw.th);
+  }
+  const mk = (id: string, edges: [number, number, number][], n0: V3 | null, wh: number, face?: string) => {
+    const e1 = sub(p0(edges[0]![1]), p0(edges[0]![0])), size = edges.length === 3 ? norm(cross(e1, sub(p0(edges[1]![1]), p0(edges[0]![0])))) / 2 : dot(e1, e1);
+    const thing = isThing(edges[0]![0]), psi = face !== undefined ? facePsi.get(face) : undefined, R0 = psi !== undefined ? rz(psi) : R0of(edges[0]![0]);
+    elems.push({ id, face, edges, n0, wh: thing ? 1 : wh, size, R0, psi0: yaw(R0), nb: [], thing }); return elems.length - 1;
+  };
+  for (const f of fieldFaces) {
+    const wh = f.fr.n[2] ** 2 + (1 - f.fr.n[2] ** 2) * cfg.tall;                       // стена по высоте тянется легко
+    f.cornerTris.forEach(([a, b, c], k) => {
+      const n0 = unit(cross(sub(p0(b), p0(a)), sub(p0(c), p0(a))));
+      triElem.set(`${f.id}:${triKey(a, b, c)}`, mk(`${f.id}#${k}`, [[a, b, cfg.face], [b, c, cfg.face], [c, a, cfg.face]], n0, wh, f.id));
+    });
+    if (!f.cornerTris.length) for (let k = 0; k + 1 < f.corners.length; k++) mk(`${f.id}~${k}`, [[f.corners[k]!, f.corners[k + 1]!, cfg.face]], null, wh, f.id);
   }
   for (const l of g.freeLines) {
     if (!(A.has(l.a) || A.has(l.b)) || !has(l.a) || !has(l.b)) continue;
-    const d = unit(sub(g.verts[l.b]!.p0, g.verts[l.a]!.p0)); const o = unit(cross(d, Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
-    plates.push({ id: `line:${l.id}`, edges: [[l.a, l.b, cfg.line]], U: cols(d, o, cross(d, o)) });
+    const dz = unit(sub(p0(l.b), p0(l.a)))[2]; mk(`line:${l.id}`, [[l.a, l.b, cfg.line]], null, 1 - dz * dz * (1 - cfg.tall));
   }
-  const plateIds = new Set(plates.map(p => p.id));
-  const plateTrc = new Map<string, number>();
-  for (const pl of plates) plateTrc.set(pl.id, pl.edges.reduce((s0, [i, j, w]) => { const e = sub(g.verts[j]!.p0, g.verts[i]!.p0); return s0 + w * dot(e, e); }, 0));
-  const Rp = new Map<string, M3>(); const Sp = new Map<string, V3>();
-  // Что требуют собственные горизонтальные числа плиты (b, g): сдвиг и поворот вокруг вертикали (лазер
-  // самовыравнивающийся: стены и пол как целое не наклоняются). Берётся, только если числа это объясняют без заметного
-  // остатка; иначе это деформация.
-  //  - поворот вокруг вертикали — если он числами определён (есть плечо) и согласован: к нему плита тянется (cfg.turn);
-  //  - согласованные числа плита несёт целиком: углы держат прежнее положение относительно замеренной точки по оси
-  //    замера, с нынешним поворотом и растяжением плиты (cfg.follow) — стена едет за своей точкой, не мешая повороту.
-  const Rhint = new Map<string, M3 | null>(); const follow: Term[] = []; const hintPts = new Map<string, number[]>();
-  for (const pl of plates) {
-    const f = g.faces.get(pl.id);
-    const ids = f ? [...new Set([...f.loop, ...f.tris.flat()])] : [...new Set(pl.edges.flatMap(([i, j]) => [i, j]))];
-    const P = ids.map(i => g.verts[i]!.p0); const pp: { k: number; a: number; v: number }[] = [];
-    ids.forEach((i, k) => { for (let a = 0; a < 3; a++) { const v = pinned(i, a); if (v !== undefined && firm(i, a)) pp.push({ k, a, v }); } });
-    let R: M3 | null = null;
-    const hor = pp.filter(x => x.a < 2);
-    let horOk = false;
-    if (hor.length) {
-      const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
-      for (const p of P) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a]!, p[a]!); hi[a] = Math.max(hi[a]!, p[a]!); }
-      const fit = rigidFit(P, hor, Math.max(1, dist(lo, hi)), true);
-      const r = Math.max(...hor.map(({ k, a, v }) => Math.abs(add(mv(fit.R, P[k]!), fit.t)[a]! - v)));
-      const sh = [0, 1].map(a => { const q = hor.filter(x => x.a === a); return q.length ? q.reduce((s0, x) => s0 + x.v - P[x.k]![a]!, 0) / q.length : 0; });
-      const dlt = Math.max(...hor.map(({ k, a, v }) => Math.abs(P[k]![a]! + sh[a]! - v)));
-      horOk = r <= cfg.hint + 0.1 * dlt;
-      // плечо для поворота: разброс «рычагов» по каждой оси после вычета сдвига
-      const c = mean(hor.map(x => P[x.k]!)); let lever = 0;
-      for (const a of [0, 1]) {
-        const arms = hor.filter(x => x.a === a).map(x => (a === 0 ? -(P[x.k]![1] - c[1]) : P[x.k]![0] - c[0]));
-        if (arms.length) { const m = arms.reduce((s0, v) => s0 + v, 0) / arms.length; lever += arms.reduce((s0, v) => s0 + (v - m) ** 2, 0); }
-      }
-      if (horOk && lever > 100 * 100) { R = fit.R; hintPts.set(pl.id, [...new Set(hor.map(x => ids[x.k]!))]); }
-    }
-    // по высоте плита за своими числами целиком не ходит: стены стоят на полу, числа у потолка их вытягивают
-    // точка, которая скользит по грани, держит грань только по нормали: грань проходит через неё
-    const doneSlide = new Set<number>();
-    for (const x of hor) {
-      if (!horOk) continue;
-      const ip = ids[x.k]!; const cs = f ? f.corners : ids; const U = pl.U;
-      if (f && slideOf.has(ip)) {
-        if (doneSlide.has(ip)) continue; doneSlide.add(ip); const n0 = f.fr.n;
-        for (const cn of cs) {
-          if (!A.has(cn)) continue; const e = sub(g.verts[cn]!.p0, g.verts[ip]!.p0);
-          follow.push({ v: [cn, ip], c: [1, -1], w: cfg.follow, d: n0, rhs: () => {
-            const R = Rp.get(pl.id)!; return dot(n0, scaleIn(U, Sp.get(pl.id)!, e)) + dot(sub(n0, mv(R, n0)), sub(posOf(cn), posOf(ip)));
-          } });
-        }
-        continue;
-      }
-      for (const cn of cs) {
-        if (cn === ip || !A.has(cn)) continue; const e = sub(g.verts[cn]!.p0, g.verts[ip]!.p0);
-        follow.push({ v: [cn, ip], c: [1, -1], w: cfg.follow, axes: [x.a], rhs: a => mv(Rp.get(pl.id)!, scaleIn(U, Sp.get(pl.id)!, e))[a]! });
-      }
-    }
-    Rhint.set(pl.id, R); Rp.set(pl.id, R ?? I3()); Sp.set(pl.id, [1, 1, 1]);
+  // соседи по общему ребру: в одной плоскости (одна грань или стена, поделённая точкой) — гнутся (bend); под углом —
+  // угол держится (corner)
+  { const byEdge = new Map<string, number[]>();
+    elems.forEach((el, k) => { if (el.n0) for (const [i, j] of el.edges) { const key = i < j ? `${i},${j}` : `${j},${i}`; if (!byEdge.has(key)) byEdge.set(key, []); byEdge.get(key)!.push(k); } });
+    for (const ks of byEdge.values()) for (const x of ks) for (const y of ks) if (x < y) {
+      // в одной плоскости — держат её целиком; под углом: у предмета — все углы, у оболочки — только угол в плане
+      const flat = elems[x]!.face === elems[y]!.face || Math.abs(dot(elems[x]!.n0!, elems[y]!.n0!)) > COPLANAR, thing = elems[x]!.thing && elems[y]!.thing;
+      const w = flat ? cfg.bend : thing ? cfg.thing : cfg.corner;
+      elems[x]!.nb.push([y, w, flat || thing]); elems[y]!.nb.push([x, w, flat || thing]);
+    } }
+  // 3. Ярусы касания (071): что касается грани другого куска, решается после неё — с ней неподвижной. Стена главная:
+  //    нарисованное на ней следует за ней, она его не чувствует. Точка предмета с числом поперёк грани — исключение:
+  //    грань обязана пройти через неё, поэтому такая точка решается и с ярусом грани (только касание и место).
+  const compOf = (i: number) => (part.has(i) ? top(i) : -1 - i);
+  const onFaces = new Map<number, string[]>();
+  for (const f of g.faces.values()) for (const i of f.innerAnchor.keys()) { if (!onFaces.has(i)) onFaces.set(i, []); onFaces.get(i)!.push(f.id); }
+  const touches = new Map<number, Set<number>>();                          // кусок → куски, чьих граней он касается
+  for (const f of fieldFaces) for (const i of f.innerAnchor.keys()) {
+    const C = compOf(i), F = compOf(f.loop[0]!); if (C === F || !part.has(i)) continue;
+    if (!touches.has(C)) touches.set(C, new Set()); touches.get(C)!.add(F);
+  }
+  const depthC = new Map<number, number>();
+  for (let pass = 0; pass <= touches.size; pass++) {
+    let changed = false;
+    for (const [C, Fs] of touches) { const d = Math.min(touches.size, 1 + Math.max(...[...Fs].map(F => depthC.get(F) ?? 0))); if (d !== (depthC.get(C) ?? 0)) { depthC.set(C, d); changed = true; } }
+    if (!changed) break;
+  }
+  const faceTier = (fid: string) => depthC.get(compOf(g.faces.get(fid)!.loop[0]!)) ?? 0;
+  const tierOf = (i: number): number => {
+    const v = g.verts[i]!;
+    if (v.center && v.obj) return tierOf(g.nodeVert.get(sc.objs.get(v.obj)!.nodes[0]!)!);
+    if (part.has(i)) return depthC.get(top(i)) ?? 0;
+    return Math.max(0, ...(onFaces.get(i) ?? []).map(faceTier));       // одиночная точка — с гранью, на которой лежит
+  };
+  const elTier = elems.map(el => tierOf(el.edges[0]![0]));
+  const borrowed = new Map<number, number[]>();                            // ярус → точки предметов с числом поперёк
+  for (const f of fieldFaces) for (const i of f.innerAnchor.keys()) {
+    const t = faceTier(f.id); if (!A.has(i) || tierOf(i) <= t || !measuredAlong(i, f.fr.n)) continue;
+    if (!borrowed.has(t)) borrowed.set(t, []); borrowed.get(t)!.push(i);
   }
 
-  // 3. Члены энергии
-  const terms: Term[] = [...follow];
-  // рёбра плиты: по горизонтали — полная цена; по высоте у стены — мягко (cfg.tall: стена тянется вверх-вниз, не таща пол),
-  // у пола и потолка — полная (не наклоняются). Поворот плиты только вокруг вертикали — высота остаётся осью h.
-  for (const pl of plates) {
-    const nh = pl.U[8]; const wh = nh * nh + (1 - nh * nh) * cfg.tall;
-    for (const [i, j, w] of pl.edges) {
-      const e = sub(g.verts[j]!.p0, g.verts[i]!.p0);
-      const rhs = (a: number) => mv(Rp.get(pl.id)!, scaleIn(pl.U, Sp.get(pl.id)!, e))[a]!;
-      terms.push({ v: [j, i], c: [1, -1], w, axes: [0, 1], rhs });
-      terms.push({ v: [j, i], c: [1, -1], w: w * wh, axes: [2], rhs });
+  // 4. Энергия — сумма квадратов невязок с ценами. Неизвестные яруса: положения (свободные оси), повороты кусков,
+  //    растяжения граней, поворот и размеры ровных объектов. Решение — Гаусс — Ньютон (Левенберг — Марквардт):
+  //    все неизвестные одним шагом, производные — разностями.
+  const Re: M3[] = elems.map(el => el.R0);
+  const faceU = new Map(fieldFaces.map(f => [f.id, cols(f.fr.t1, f.fr.t2, f.fr.n)] as const));
+  const Sf = new Map(fieldFaces.map(f => [f.id, [1, 1, 1] as V3] as const));
+  const shape = (k: number, e: V3): V3 => { const f = elems[k]!.face; return f && !elems[k]!.thing ? scaleIn(faceU.get(f)!, Sf.get(f)!, e) : e; };
+  /** Точка внутри грани — в каком треугольнике углов она лежит по чертежу и с какими долями. */
+  const innerIn = new Map<string, { el: number; a: number; b: number; c: number; l: [number, number, number] }>();
+  for (const f of fieldFaces) for (const i of f.innerAnchor.keys()) {
+    const q = to2(f.fr, p0(i)); let best: { el: number; a: number; b: number; c: number; l: [number, number, number] } | null = null, bm = -Infinity;
+    for (const [a, b, c] of f.cornerTris) {
+      const A2 = to2(f.fr, p0(a)), B2 = to2(f.fr, p0(b)), C2 = to2(f.fr, p0(c));
+      const d = (B2[1] - C2[1]) * (A2[0] - C2[0]) + (C2[0] - B2[0]) * (A2[1] - C2[1]); if (Math.abs(d) < 1e-9) continue;
+      const l1 = ((B2[1] - C2[1]) * (q[0] - C2[0]) + (C2[0] - B2[0]) * (q[1] - C2[1])) / d, l2 = ((C2[1] - A2[1]) * (q[0] - C2[0]) + (A2[0] - C2[0]) * (q[1] - C2[1])) / d, l3 = 1 - l1 - l2;
+      // первый треугольник, в котором точка лежит (с допуском): точка на общей стороне — к первому по разбивке, иначе
+      // выбор решали бы доли миллиметра и повторный пересчёт клал бы её на другую плоскость скрученной грани
+      const m = Math.min(l1, l2, l3); if (bm < -1e-3 && m > bm) { bm = m; best = { el: triElem.get(`${f.id}:${triKey(a, b, c)}`)!, a, b, c, l: [l1, l2, l3] }; }
     }
+    if (best) innerIn.set(`${f.id}:${i}`, best);
   }
-  for (const f of fieldFaces) {
-    const U = cols(f.fr.t1, f.fr.t2, f.fr.n); const done = new Set<string>();
-    // рёбра треугольников к точкам на грани держат только поперёк скольжения (по нормали; у точки на ребре — и поперёк линии)
-    for (const [a, b, c] of f.tris) for (const [i, j] of [[a, b], [b, c], [c, a]] as [number, number][]) {
-      const k = i < j ? `${i},${j}` : `${j},${i}`; if (done.has(k)) continue; done.add(k);
-      if (!f.slide.has(i) && !f.slide.has(j)) continue;          // угол — угол: форму держит плита
-      const dirs = holdDirs([...(f.slide.get(i) ?? []), ...(f.slide.get(j) ?? [])]);
-      if (!dirs || !dirs.length) continue;
-      const e = sub(g.verts[j]!.p0, g.verts[i]!.p0);
-      for (const d0 of dirs) terms.push({ v: [j, i], c: [1, -1], w: cfg.touch, d: d0, rhs: () => {
-        // нужно (R·d0)·(x_j − x_i) = d0·(S·e); в матрице стоит d0 — поправка на поворот в правой части
-        const R = Rp.get(f.id)!, S = Sp.get(f.id)!; const dR = mv(R, d0);
-        return dot(d0, scaleIn(U, S, e)) + dot(sub(d0, dR), sub(posOf(j), posOf(i)));
-      } });
+  const objR = new Map<string, M3>(), objS = new Map<string, V3>();
+  for (const oid of objs) { objR.set(oid, parentR.get(oid) ?? I3()); objS.set(oid, [1, 1, 1]); }
+  const objTurn = (oid: string): 'free' | 'yaw' | null => (parentR.has(oid) ? null : sc.objs.get(oid)!.turn === 'free' ? 'free' : sc.objs.get(oid)!.turn === 'yaw' ? 'yaw' : null);
+  /** Разница поворотов вокруг вертикали как невязка: 2√2·sin(Δ/2) — квадрат равен ‖I − Rz(Δ)‖². */
+  const dyaw = (a: number, b: number) => 2 * Math.SQRT2 * Math.sin((a - b) / 2);
+  const triN = (a: V3, b: V3, c: V3) => unit(cross(sub(b, a), sub(c, a)));
+  const mm3sub = (P: M3, Q: M3): M3 => P.map((v, q) => v - Q[q]!) as M3;
+  /**
+   * Цена поворота — по сдвигу, который он даёт рёбрам куска (как у самих рёбер, мм²): разница поворотов M,
+   * приложенная к рёбрам куска (с растяжением грани), с их ценами. Не зависит от размера куска при том же сдвиге —
+   * растянуть или вытянуть грань, чтобы «смягчить» навязанный числами наклон, невыгодно.
+   */
+  const disp = (k: number, M: M3): number[] => elems[k]!.edges.flatMap(([i, j, w]) => { const v = mv(M, shape(k, sub(p0(j), p0(i)))), q = Math.sqrt(w); return [q * v[0], q * v[1], q * v[2]]; });
+
+  type Term = { u: number[]; w: number[]; f: () => number[] };
+  let iters = 0;
+  const tiers = [...new Set(active.map(tierOf))].sort((x, y) => x - y);
+  for (const t of tiers) {
+    const act = new Set([...active.filter(i => tierOf(i) === t), ...(borrowed.get(t) ?? [])]);
+    const has2 = (i: number) => act.has(i) || fixed.has(i) || (A.has(i) && tierOf(i) < t);
+    const ok = (vs: number[]) => vs.every(has2) && vs.some(i => act.has(i));
+    // неизвестные: вид (0 — ось узла, 1 — поворот куска, 2 — растяжение грани, 3 — поворот объекта, 4 — размер объекта)
+    const U: [number, number | string, number][] = [];
+    const ux = new Map<number, number>(), ur = new Map<number, number>(), us = new Map<string, number>(), uo = new Map<string, number[]>(), uz = new Map<string, number>();
+    for (const i of act) for (let a = 0; a < 3; a++) if (pinned(i, a) === undefined) { ux.set(3 * i + a, U.length); U.push([0, i, a]); }
+    elems.forEach((el, k) => { if (elTier[k] !== t) return; ur.set(k, U.length); for (let c = 0; c < 3; c++) U.push([1, k, c]); });
+    for (const f of fieldFaces) if (faceTier(f.id) === t && !elems.some((el, k) => el.face === f.id && (el.thing || elTier[k] !== t)) && elems.some(el => el.face === f.id)) { us.set(f.id, U.length); U.push([2, f.id, 0], [2, f.id, 1]); }
+    for (const oid of objs) {
+      if (!act.has(g.objCenter.get(oid)!)) continue;
+      const tt = objTurn(oid); uo.set(oid, tt === 'free' ? [0, 1, 2].map(c => (U.push([3, oid, c]), U.length - 1)) : tt === 'yaw' ? [(U.push([3, oid, 2]), U.length - 1)] : []);
+      uz.set(oid, U.length); for (let a = 0; a < 3; a++) U.push([4, oid, a]);
     }
-    // своё место точки внутри грани: от ближнего края по горизонтали грани и от низа. Только пока точка вдоль этого
-    // направления не замерена — замеренная точка вдоль грани стоит по числу и края не тянет.
-    for (const [i, an] of f.innerAnchor) {
-      if (!A.has(i)) continue;
+    if (!U.length) continue;
+    const uX = (vs: number[]) => vs.flatMap(i => [0, 1, 2].map(a => ux.get(3 * i + a)).filter((x): x is number => x !== undefined));
+    const uR = (k: number) => (ur.has(k) ? [ur.get(k)!, ur.get(k)! + 1, ur.get(k)! + 2] : []);
+    const uS = (f?: string) => (f && us.has(f) ? [us.get(f)!, us.get(f)! + 1] : []);
+    const terms: Term[] = [];
+    const put = (u: number[], w: number[] | number, f: () => number[]) => { if (u.length) terms.push({ u: [...new Set(u)], w: typeof w === 'number' ? f().map(() => w) : w, f }); };
+
+    // куски: рёбра держат форму (растяжение — общее на грань), соседи — плоскость или угол, оболочка стоит прямо
+    elems.forEach((el, k) => {
+      if (elTier[k] !== t) return;
+      for (const [i, j, w] of el.edges) {
+        const e = sub(p0(j), p0(i));
+        put([...uX([i, j]), ...uR(k), ...uS(el.face)], [w, w, w * el.wh], () => sub(sub(posOf(j), posOf(i)), mv(Re[k]!, shape(k, e))));
+      }
+      // соседи: в одной плоскости (или у предмета) — один поворот; под углом (оболочка) — один поворот вокруг вертикали
+      for (const [n, w, full] of el.nb) if (n > k) {
+        if (full) put([...uR(k), ...uR(n)], w, () => [...disp(k, mm3sub(Re[k]!, Re[n]!)), ...disp(n, mm3sub(Re[k]!, Re[n]!))]);
+        else put([...uR(k), ...uR(n)], w, () => { const d = yaw(Re[n]!) - yaw(Re[k]!); return [...disp(k, mm3sub(Re[k]!, mm(rz(d), Re[k]!))), ...disp(n, mm3sub(Re[n]!, mm(rz(-d), Re[n]!)))]; });
+      }
+      // без своих чисел кусок держит поворот догадки: оболочка — вокруг вертикали (наклон — от «стоять прямо»),
+      // предмет — целиком (его наклон задаёт касание)
+      if (el.thing) put(uR(k), cfg.still, () => disp(k, mm3sub(Re[k]!, el.R0)));
+      else {
+        put(uR(k), cfg.still, () => disp(k, mm3sub(Re[k]!, mm(rz(el.psi0 - yaw(Re[k]!)), Re[k]!))));
+        // стена стоит прямо (лазер самовыравнивающийся: вертикаль — его вертикальная плоскость); наклон пола и потолка
+        // ничем не «запрещён» — их высоту держат свои числа и место
+        if (!el.n0 || Math.abs(el.n0[2]) < 0.7) put(uR(k), cfg.upright, () => disp(k, mm3sub(Re[k]!, rz(yaw(Re[k]!)))));
+      }
+    });
+    // растяжение грани вдоль её осей: грань держит свою проекцию — ширину в плане (и у стены высоту); наклонённая числами
+    // грань тянется вдоль наклона даром (скошенный потолок длиннее по скату, стена с завалом — по завалу). Цена — доля
+    // энергии рёбер при том же сдвиге.
+    for (const [fid] of us) {
+      const F = g.faces.get(fid)!, Uf = faceU.get(fid)!, den: V3 = [0, 0, 0], ks: number[] = [];
+      elems.forEach((el, k) => { if (el.face !== fid) return; ks.push(k); for (const [i, j, w] of el.edges) { const q = mtv(Uf, sub(p0(j), p0(i))); for (let a = 0; a < 2; a++) den[a] += w * q[a]! ** 2; } });
+      const proj = (v: V3, a: number) => (a === 1 && F.vertical ? Math.abs(v[2]) : Math.hypot(v[0], v[1]));
+      const p1 = proj(F.fr.t1, 0), p2 = proj(F.fr.t2, 1);
+      // стена по высоте тянется почти даром (лазер не знает высоту, пока её не замерили): потолок подняли — стена
+      // вытянулась, пол стоит; неравномерно (трапецией) — по рёбрам, ценой tall
+      put([...uS(fid), ...ks.flatMap(uR)], [cfg.stretch * den[0], (F.vertical ? cfg.stretchUp : cfg.stretch) * den[1]], () => {
+        const C = Z3(); for (const k of ks) for (let q = 0; q < 9; q++) C[q] += elems[k]!.size * Re[k]![q]!;
+        const Rf = nearestRotation(C), S = Sf.get(fid)!;
+        return [S[0] - p1 / Math.max(1e-6, proj(mv(Rf, F.fr.t1), 0)), S[1] - p2 / Math.max(1e-6, proj(mv(Rf, F.fr.t2), 1))];
+      });
+    }
+    // точки внутри грани: касание (лежит на плоскости своего треугольника) и своё место вдоль грани — от ближнего края
+    // по горизонтали и от низа, пока вдоль этого направления не замерена
+    for (const f of fieldFaces) for (const [i, an] of f.innerAnchor) {
+      const tri = innerIn.get(`${f.id}:${i}`); if (!tri) continue;
+      // касание. Предмет на грани нижнего яруса (грань стоит) лежит на её плоскости точно (contact). Точка своего яруса
+      // держит своё расстояние до плоскости (по чертежу — ноль: нарисована на грани), и грань ей лишь подаётся (touch):
+      // свои числа грань несёт сама (own), а рассогласованная с ней точка не корёжит её форму — так и стоит у грани
+      const lower = faceTier(f.id) < t, wC = lower ? cfg.contact : cfg.touch;
+      const off0 = lower ? 0 : dot(triN(p0(tri.a), p0(tri.b), p0(tri.c)), sub(p0(i), p0(tri.a)));
+      if (ok([i, tri.a, tri.b, tri.c])) put([...uX([i, tri.a, tri.b, tri.c])], wC, () => [dot(triN(posOf(tri.a), posOf(tri.b), posOf(tri.c)), sub(posOf(i), posOf(tri.a))) - off0]);
       for (const [h, t0] of [[an.h1, f.fr.t1], [an.h2, f.fr.t2]] as [RayHit | null, V3][]) {
         if (!h || measuredAlong(i, t0)) continue;
-        const ck = f.corners[h.k]!, ck1 = f.corners[(h.k + 1) % f.corners.length]!; if (!has(ck) || !has(ck1)) continue;
-        // нужно: T·(x_i − x_края) = −s, T = R·t0 — нынешняя ось грани; в матрице t0, поправка на поворот справа
-        terms.push({ v: [i, ck, ck1], c: [1, -(1 - h.tau), -h.tau], w: cfg.place, d: t0, rhs: () => {
-          const T = mv(Rp.get(f.id)!, t0); const r = sub(posOf(i), add(scale(posOf(ck), 1 - h.tau), scale(posOf(ck1), h.tau)));
-          return -h.s + dot(sub(t0, T), r);
-        } });
+        const ck = f.corners[h.k]!, ck1 = f.corners[(h.k + 1) % f.corners.length]!; if (!ok([i, ck, ck1])) continue;
+        put([...uX([i, ck, ck1]), ...uR(tri.el)], cfg.place, () => [dot(mv(Re[tri.el]!, t0), sub(posOf(i), add(scale(posOf(ck), 1 - h.tau), scale(posOf(ck1), h.tau)))) + h.s]);
       }
     }
-  }
-  for (const i of active) {
-    if (g.verts[i]!.center) continue; const x0 = X0.get(i)!;
-    terms.push({ v: [i], c: [1], w: cfg.rest, rhs: a => x0[a]! });
-  }
-  const objR = new Map<string, M3>(); const objS = new Map<string, V3>();
-  for (const oid of objs) {
-    const o = sc.objs.get(oid)!; const c = g.objCenter.get(oid)!; const c0 = g.verts[c]!.p0;
-    objR.set(oid, parentR.get(oid) ?? I3()); objS.set(oid, [1, 1, 1]);
-    for (const n of o.nodes) {
-      const i = g.nodeVert.get(n)!; const r = sub(g.verts[i]!.p0, c0);
-      terms.push({ v: [i, c], c: [1, -1], w: cfg.object, rhs: a => mv(objR.get(oid)!, scaleIn(o.axes, objS.get(oid)!, r))[a]! });
+    // точки на рёбрах граней: поперёк линии — на прямой; вдоль — своё место от ближнего конца, пока не замерена
+    for (const [i, ep] of g.edgePts) {
+      if (!ok([i, ep.from, ep.to])) continue;
+      const cur = () => { const a0 = posOf(ep.from), e = sub(posOf(ep.to), a0), L = norm(e); return { a0, L, u: L > 1e-9 ? scale(e, 1 / L) : ep.u0 }; };
+      const u = uX([i, ep.from, ep.to]);
+      if (!measuredAlong(i, ep.u0)) put(u, cfg.place, () => { const { a0, L, u: d } = cur(); return [dot(d, sub(posOf(i), a0)) - Math.min(ep.d, L)]; });
+      put(u, cfg.snap, () => { const { a0, u: d } = cur(); const r = sub(posOf(i), a0); return sub(r, scale(d, dot(d, r))); });
     }
-  }
-  for (const gt of glue) {
-    const k = 1 / gt.contact.length; const nodes = sc.objs.get(gt.obj)!.nodes.map(n => g.nodeVert.get(n)!);
-    for (const [k2, d] of gt.dirs.entries()) {
-      if (!gt.touch[k2] && nodes.some(i => measuredAlong(i, d))) continue;     // место замерено — стоит по числу
-      terms.push({ v: gt.contact, c: gt.contact.map(() => k), w: cfg.glue, d, rhs: () => dot(d, gt.target) });
+    const onFace = new Set(g.edgePts.keys());
+    for (const r of sc.rels) {
+      const ia = g.nodeVert.get(r.a), ib = g.nodeVert.get(r.kind === 'on' ? r.from : r.b); if (ia === undefined || ib === undefined) continue;
+      if (r.kind === 'on') {
+        if (onFace.has(ia)) continue;
+        const ic = g.nodeVert.get(r.to); if (ic === undefined || !ok([ia, ib, ic])) continue; const d = r.d;
+        put(uX([ia, ib, ic]), cfg.snap, () => { const e = sub(posOf(ic), posOf(ib)), L = norm(e); return sub(sub(posOf(ia), posOf(ib)), L > 1e-9 ? scale(e, Math.min(d, L) / L) : [0, 0, 0]); });
+        continue;
+      }
+      if (!ok([ia, ib])) continue;
+      const d0 = sub(g.verts[ia]!.p0, g.verts[ib]!.p0), ax = r.kind === 'vertical' ? [0, 1] : [2];
+      put(uX([ia, ib]), cfg.snap, () => ax.map(a => posOf(ia)[a]! - posOf(ib)[a]! - d0[a]!));
     }
-  }
-  // точки на рёбрах граней: поперёк линии — на прямой (точка и линия держат друг друга), вдоль — своё место от ближнего
-  // конца, пока точка вдоль линии не замерена. Направления — по чертежу, поправка на поворот линии — в правой части.
-  for (const [i, ep] of g.edgePts) {
-    if (!A.has(i) || !has(ep.from) || !has(ep.to)) continue;
-    const L0 = dist(g.verts[ep.to]!.p0, g.verts[ep.from]!.p0); if (L0 < 1e-9) continue; const t0 = ep.d / L0;
-    const cur = () => { const a0 = posOf(ep.from), e = sub(posOf(ep.to), a0); const L = norm(e); const u = L > 1e-9 ? scale(e, 1 / L) : ep.u0; return { a0, e, L, u, R: minimalRotation(ep.u0, u) }; };
-    const M = () => sub(sub(posOf(i), scale(posOf(ep.from), 1 - t0)), scale(posOf(ep.to), t0));
-    // вдоль линии — прежнее расстояние от ближнего конца, пока точка вдоль линии не замерена
-    if (!measuredAlong(i, ep.u0)) terms.push({ v: [i, ep.from, ep.to], c: [1, -(1 - t0), -t0], w: cfg.place, d: ep.u0, rhs: () => {
-      const { a0, L, u } = cur(); return dot(ep.u0, M()) - (dot(u, sub(posOf(i), a0)) - Math.min(ep.d, L));
-    } });
-    const p1 = unit(cross(ep.u0, Math.abs(ep.u0[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])); const p2 = cross(ep.u0, p1);
-    for (const w0 of [p1, p2]) terms.push({ v: [i, ep.from, ep.to], c: [1, -(1 - t0), -t0], w: cfg.snap, d: w0, rhs: () => {
-      // нужно: w·(x_i − x_from − (d/L)(x_to − x_from)) = 0, w — нынешнее направление; в матрице w0 и доля t0
-      const { a0, e, L, R } = cur(); const w = mv(R, w0);
-      const r = sub(sub(posOf(i), a0), scale(e, Math.min(ep.d, L) / L));
-      return dot(w0, M()) - dot(w, r);
-    } });
-  }
-  const onFace = new Set(g.edgePts.keys());
-  for (const r of sc.rels) {
-    const ia = g.nodeVert.get(r.a), ib = g.nodeVert.get(r.kind === 'on' ? r.from : r.b);
-    if (ia === undefined || ib === undefined || !(A.has(ia) || A.has(ib)) || !has(ia) || !has(ib)) continue;
-    if (r.kind === 'on') {
-      if (onFace.has(ia)) continue;                                  // точка на ребре грани — своё место держит выше
-      // точка на свободной линии: x_a = x_from + (d/L)(x_to − x_from); доля по чертежу — в матрице, поправка — справа
-      const ic = g.nodeVert.get(r.to); if (ic === undefined || !has(ic)) continue; const d = r.d;
-      const L0 = dist(g.verts[ic]!.p0, g.verts[ib]!.p0); if (L0 < 1e-9) continue; const t0 = d / L0;
-      terms.push({ v: [ia, ib, ic], c: [1, -(1 - t0), -t0], w: cfg.snap, rhs: a => {
-        const e = sub(posOf(ic), posOf(ib)); const L = norm(e); return L > 1e-9 ? (Math.min(d, L) / L - t0) * e[a]! : 0;
-      } });
-      continue;
+    // без чисел — на месте (по догадке); у ровного объекта место держит его тело (форма, приклейка), не узлы
+    // одиночная точка на грани — с гранью (касание и место), а не на месте
+    const onlyOnFace = (i: number) => !part.has(i) && onFaces.has(i);
+    for (const i of act) { if (g.verts[i]!.obj || onlyOnFace(i)) continue; const x0 = X0.get(i)!; put(uX([i]), [cfg.rest, cfg.rest, cfg.restUp], () => sub(posOf(i), x0)); }
+    // грань несёт свои числа: углы поперёк грани — к её месту по своим числам
+    for (const [fid, pl] of facePlace) {
+      if (faceTier(fid) !== t) continue;
+      for (const [i, y] of pl.x) put(uX([i]), cfg.own * pl.D, () => [dot(pl.n, sub(posOf(i), y))]);
     }
-    const d0 = sub(g.verts[ia]!.p0, g.verts[ib]!.p0);
-    terms.push({ v: [ia, ib], c: [1, -1], w: cfg.snap, axes: r.kind === 'vertical' ? [0, 1] : [2], rhs: a => d0[a]! });
-  }
+    // ровные объекты: форма (поворот и размеры вдоль своих осей), поворот и размеры — с ценой, приклейка
+    for (const [oid, ro] of uo) {
+      const o = sc.objs.get(oid)!, c = g.objCenter.get(oid)!, c0 = g.verts[c]!.p0, rz0 = uz.get(oid)!, uSz = [rz0, rz0 + 1, rz0 + 2];
+      const den: V3 = [0, 0, 0]; let r2 = 0, rxy = 0;
+      for (const n of o.nodes) {
+        const i = g.nodeVert.get(n)!, r = sub(g.verts[i]!.p0, c0), q = mtv(o.axes, r);
+        for (let a = 0; a < 3; a++) den[a] += q[a]! ** 2; r2 += dot(r, r); rxy += r[0] ** 2 + r[1] ** 2;
+        put([...uX([i, c]), ...ro, ...uSz], cfg.object, () => sub(sub(posOf(i), posOf(c)), mv(objR.get(oid)!, scaleIn(o.axes, objS.get(oid)!, r))));
+      }
+      if (objTurn(oid) === 'free') put(ro, cfg.object * cfg.objectTurn * r2, () => mm3sub(objR.get(oid)!, I3()));
+      if (objTurn(oid) === 'yaw') put(ro, 2 * cfg.object * cfg.objectTurn * rxy, () => [dyaw(yaw(objR.get(oid)!), 0)]);
+      put(uSz, den.map(d => cfg.object * cfg.size * d), () => objS.get(oid)!.map(s0 => s0 - 1));
+    }
+    for (const gt of glue) {
+      if (!act.has(gt.contact[0]!)) continue;
+      const k = 1 / gt.contact.length, nodes = sc.objs.get(gt.obj)!.nodes.map(n => g.nodeVert.get(n)!);
+      gt.dirs.forEach((d, k2) => {
+        if (!gt.touch[k2] && nodes.some(i => measuredAlong(i, d))) return;      // место замерено — стоит по числу
+        put(uX(gt.contact), cfg.glue, () => [gt.contact.reduce((s0, i) => s0 + k * dot(d, posOf(i)), 0) - dot(d, gt.target)]);
+      });
+    }
 
-  // 4. Одна система на все оси: неизвестные — свободные пары (узел, ось). Каждая пара разных ячеек входит один раз.
-  const dof = new Map<number, number>(); const dofs: [number, number][] = [];
-  for (const i of active) for (let a = 0; a < 3; a++) if (pinned(i, a) === undefined) { dof.set(3 * i + a, dofs.length); dofs.push([i, a]); }
-  const sb = new SymBuilder(Math.max(dofs.length, 1));
-  const cells = (t: Term, a: number | null): [number, number][] => {
-    const out: [number, number][] = [];
-    if (t.d) { for (let p = 0; p < t.v.length; p++) for (let b = 0; b < 3; b++) { const k = dof.get(3 * t.v[p]! + b); if (k !== undefined && t.d[b]) out.push([k, t.c[p]! * t.d[b]!]); } }
-    else for (let p = 0; p < t.v.length; p++) { const k = dof.get(3 * t.v[p]! + a!); if (k !== undefined) out.push([k, t.c[p]!]); }
-    return out;
-  };
-  const addCells = (w: number, ent: [number, number][]) => { for (const [k1, c1] of ent) for (const [k2, c2] of ent) if (k2 <= k1) sb.add(k1, k2, w * c1 * c2); };
-  for (const t of terms) {
-    if (t.d) addCells(t.w, cells(t, null));
-    else for (let a = 0; a < 3; a++) if (!t.axes || t.axes.includes(a)) addCells(t.w, cells(t, a));
-  }
-  const chol = dofs.length ? new SkylineCholesky(dofs.length, sb.entries()) : null;
+    // шаг неизвестной: ось и растяжение — прибавкой, поворот — слева малым поворотом
+    const H0 = [1e-5, 1e-7, 1e-7, 1e-7, 1e-7];
+    const nudge = (u: number, h: number): (() => void) => {
+      const [kind, id, c] = U[u]!;
+      if (kind === 0) { const x = X.get(id as number)!; const old = x[c]!; x[c] = old + h; return () => { x[c] = old; }; }
+      if (kind === 1) { const old = Re[id as number]!; const w: V3 = [0, 0, 0]; w[c] = h; Re[id as number] = mm(rotVec(w), old); return () => { Re[id as number] = old; }; }
+      if (kind === 2) { const s0 = Sf.get(id as string)!; const old = s0[c]!; s0[c] = old + h; return () => { s0[c] = old; }; }
+      if (kind === 3) { const old = objR.get(id as string)!; const w: V3 = [0, 0, 0]; w[c] = h; objR.set(id as string, mm(rotVec(w), old)); return () => { objR.set(id as string, old); }; }
+      const s0 = objS.get(id as string)!; const old = s0[c]!; s0[c] = old + h; return () => { s0[c] = old; };
+    };
+    const apply = (dx: Float64Array) => {
+      const rot = new Map<string, V3>();
+      dx.forEach((v, u) => {
+        const [kind, id, c] = U[u]!;
+        if (kind === 1 || kind === 3) { const key = `${kind}:${id}`; if (!rot.has(key)) rot.set(key, [0, 0, 0]); rot.get(key)![c] = v; return; }
+        nudge(u, v);
+      });
+      for (const [key, w] of rot) { const id = key.slice(2); if (key[0] === '1') Re[+id] = mm(rotVec(w), Re[+id]!); else objR.set(id, mm(rotVec(w), objR.get(id)!)); }
+    };
+    const snapshot = () => {
+      const xs = [...act].map(i => [i, [...X.get(i)!]] as const), rs = [...Re], ss = [...Sf].map(([f, s0]) => [f, [...s0]] as const), ors = new Map(objR), oss = [...objS].map(([o, s0]) => [o, [...s0]] as const);
+      return () => { for (const [i, x] of xs) X.set(i, [...x] as V3); rs.forEach((R, k) => { Re[k] = R; }); for (const [f, s0] of ss) Sf.set(f, [...s0] as V3); for (const [o, R] of ors) objR.set(o, R); for (const [o, s0] of oss) objS.set(o, [...s0] as V3); };
+    };
+    const energy = () => { let E = 0; for (const tm of terms) { const r = tm.f(); for (let q = 0; q < r.length; q++) E += tm.w[q]! * r[q]! * r[q]!; } return E; };
 
-  const flat = (): number[] => dofs.map(([i, a]) => X.get(i)![a]!);
-  const hist: { gx: number[]; f: number[] }[] = []; let lastF = Infinity;
-  let iters = 0;
-  for (; iters < cfg.iterations; iters++) {
-    // локальный шаг: поворот плиты — только вокруг вертикали (лазер самовыравнивающийся): свои числа сильнее соседей
-    // по стыку, соседи сильнее рёбер; растяжение плиты вдоль её осей — по рёбрам (чередуются)
-    for (const pl of plates) {
-      let S = Sp.get(pl.id)!; let R = Rp.get(pl.id)!;
-      const ys = pl.edges.map(([i, j, w]) => ({ e: sub(g.verts[j]!.p0, g.verts[i]!.p0), y: sub(posOf(j), posOf(i)), w }));
-      for (let it = 0; it < 3; it++) {
-        const C = Z3(); let trc = 0;
-        for (const { e, y, w } of ys) { const es = scaleIn(pl.U, S, e); addOuter(C, y, es, w); trc += w * dot(es, es); }
-        for (const nb of g.faceNb.get(pl.id) ?? []) {
-          if (!plateIds.has(nb)) continue; const Rn = Rp.get(nb)!; const w = cfg.corner * Math.min(trc, plateTrc.get(nb)!);
-          for (let k = 0; k < 9; k++) C[k] += w * Rn[k]!;
+    const n = U.length;
+    const pairs: [number, number][] = []; for (let u = 0; u < n; u++) pairs.push([u, u]);
+    for (const tm of terms) for (const p of tm.u) for (const q of tm.u) if (q < p) pairs.push([p, q]);
+    const sky = new Skyline(n, pairs);
+    const slots = terms.map(tm => tm.u.map(p => tm.u.map(q => sky.slot(p, q))));
+    const diag = Int32Array.from({ length: n }, (_, u) => sky.slot(u, u));
+    const Hm = new Float64Array(sky.size), work = new Float64Array(sky.size), grad = new Float64Array(n);
+    let E = energy(), lam = 1e-9;
+    for (let it = 0; it < cfg.iterations; it++) {
+      iters++;
+      Hm.fill(0); grad.fill(0);
+      terms.forEach((tm, ti) => {
+        const r0 = tm.f(), m = r0.length, J: number[][] = [];
+        for (const u of tm.u) { const h = H0[U[u]![0]]!, undo = nudge(u, h), r1 = tm.f(); undo(); J.push(r1.map((v, q) => (v - r0[q]!) / h)); }
+        const sl = slots[ti]!;
+        for (let p = 0; p < tm.u.length; p++) {
+          const Jp = J[p]!; let gp = 0; for (let q = 0; q < m; q++) gp += tm.w[q]! * Jp[q]! * r0[q]!; grad[tm.u[p]!] += gp;
+          for (let p2 = 0; p2 <= p; p2++) { const Jq = J[p2]!; let hpq = 0; for (let q = 0; q < m; q++) hpq += tm.w[q]! * Jp[q]! * Jq[q]!; Hm[sl[p]![p2]!] += hpq; }
         }
-        // свой поворот по числам — сильнее соседей; чисел нет — плита стоит, пока соседи не повернут
-        // поворот по своим числам — по тому, где замеренные точки грани стоят сейчас (точка на грани могла
-        // проскользнуть вдоль неё): лучший поворот вокруг вертикали от их мест по чертежу к нынешним
-        const hp = hintPts.get(pl.id); let Rh = Rhint.get(pl.id) ?? null;
-        if (hp && hp.length >= 2) {
-          const c0 = mean(hp.map(i => g.verts[i]!.p0)), c1 = mean(hp.map(posOf)); let sn = 0, cs = 0;
-          for (const i of hp) { const q0 = sub(g.verts[i]!.p0, c0), q1 = sub(posOf(i), c1); sn += q0[0] * q1[1] - q0[1] * q1[0]; cs += q0[0] * q1[0] + q0[1] * q1[1]; }
-          const t = Math.atan2(sn, cs); Rh = [Math.cos(t), -Math.sin(t), 0, Math.sin(t), Math.cos(t), 0, 0, 0, 1];
-        }
-        const b = (Rh ? cfg.turn : cfg.still) * trc; const T = Rh ?? I3();
-        for (let k = 0; k < 9; k++) C[k] += b * T[k]!;
-        R = yawOf(C);
-        const num: V3 = [0, 0, 0], den: V3 = [0, 0, 0];
-        for (const { e, y, w } of ys) { const q = mtv(pl.U, e), z = mtv(pl.U, mtv(R, y)); for (let a = 0; a < 2; a++) { num[a] += w * q[a]! * z[a]!; den[a] += w * q[a]! * q[a]!; } }
-        // растяжение по вертикали у стены почти бесплатно (как и рёбра по высоте), по горизонтали — cfg.stretch
-        S = [0, 1].map(a => { const v = pl.U[6 + a]! ** 2; const st = cfg.stretch * (1 - v + v * cfg.tall); return den[a]! > 1e-9 ? (num[a]! + st * den[a]!) / ((1 + st) * den[a]!) : 1; }).concat([1]) as V3;
+      });
+      // шаг Левенберга — Марквардта: Гаусс — Ньютон, при росте энергии — осторожнее. Посчитано — шаг меньше tolerance
+      // (поворот — по сдвигу на метре) или энергию уже не снизить
+      let accepted = false, step = 0;
+      for (let tries = 0; tries < 12 && !accepted; tries++) {
+        work.set(Hm); for (let u = 0; u < n; u++) work[diag[u]!] += lam * Hm[diag[u]!]! + 1e-12;
+        if (!sky.factor(work)) { lam = Math.max(lam * 10, 1e-6); continue; }
+        const dx = sky.solve(work, grad.map(v => -v));
+        const restore = snapshot(); apply(dx); const E1 = energy();
+        if (E1 <= E * (1 + 1e-12) + 1e-12) {
+          accepted = true; E = E1; lam = Math.max(lam / 10, 1e-12);
+          step = 0; dx.forEach((v, u) => { const k = U[u]![0]; step = Math.max(step, Math.abs(v) * (k === 0 ? 1 : 1000)); });
+        } else { restore(); lam = Math.max(lam * 10, 1e-6); }
       }
-      Rp.set(pl.id, R); Sp.set(pl.id, S);
+      if (!accepted || step < cfg.tolerance) break;
     }
-    // локальный шаг: объекты
-    for (const oid of objs) {
-      const o = sc.objs.get(oid)!; const ci = g.objCenter.get(oid)!; const c0 = g.verts[ci]!.p0; const c1 = X.get(ci)!;
-      const U = o.axes; let S = objS.get(oid)!; let R = objR.get(oid)!;
-      const ys = o.nodes.map(n => { const i = g.nodeVert.get(n)!; return { r: sub(g.verts[i]!.p0, c0), y: sub(X.get(i)!, c1) }; });
-      for (let it = 0; it < 4; it++) {
-        if (!parentR.has(oid)) {
-          if (o.turn === 'free') {
-            const C = Z3(); let trc = 0; for (const { r, y } of ys) { const rs = scaleIn(U, S, r); addOuter(C, y, rs, 1); trc += dot(rs, rs); }
-            const b = cfg.objectTurn * trc; C[0] += b; C[4] += b; C[8] += b; R = nearestRotation(C);
-          } else if (o.turn === 'yaw') {
-            let sn = 0, cs = 0; for (const { r, y } of ys) { const rs = scaleIn(U, S, r); sn += rs[0] * y[1] - rs[1] * y[0]; cs += rs[0] * y[0] + rs[1] * y[1]; }
-            const t = Math.atan2(sn, cs + cfg.objectTurn * ys.reduce((s0, { r }) => s0 + r[0] * r[0] + r[1] * r[1], 0));
-            R = [Math.cos(t), -Math.sin(t), 0, Math.sin(t), Math.cos(t), 0, 0, 0, 1];
-          } else R = I3();
-        }
-        const num: V3 = [0, 0, 0], den: V3 = [0, 0, 0];
-        for (const { r, y } of ys) { const q = mtv(U, r), z = mtv(U, mtv(R, y)); for (let a = 0; a < 3; a++) { num[a] += q[a]! * z[a]!; den[a] += q[a]! * q[a]!; } }
-        S = [0, 1, 2].map(a => (den[a]! > 1e-9 ? (num[a]! + cfg.size * den[a]!) / ((1 + cfg.size) * den[a]!) : 1)) as V3;
-      }
-      objR.set(oid, R); objS.set(oid, S);
-    }
-    // глобальный шаг
-    if (!chol) break;
-    const rhs = new Float64Array(dofs.length);
-    for (const t of terms) {
-      if (t.d) {
-        let gEff = t.rhs(0);
-        for (let p = 0; p < t.v.length; p++) for (let b = 0; b < 3; b++) if (t.d[b] && !dof.has(3 * t.v[p]! + b)) gEff -= t.c[p]! * t.d[b]! * posOf(t.v[p]!)[b]!;
-        for (const [k, cp] of cells(t, null)) rhs[k] += t.w * cp * gEff;
-      } else for (let a = 0; a < 3; a++) {
-        if (t.axes && !t.axes.includes(a)) continue;
-        let gEff = t.rhs(a);
-        for (let p = 0; p < t.v.length; p++) if (!dof.has(3 * t.v[p]! + a)) gEff -= t.c[p]! * posOf(t.v[p]!)[a]!;
-        for (const [k, cp] of cells(t, a)) rhs[k] += t.w * cp * gEff;
-      }
-    }
-    const gx = Array.from(chol.solve(rhs));
-    // ускорение Андерсона: смесь последних шагов неподвижной точки (стандарт для таких чередований)
-    const xk = flat(); const f = gx.map((v, k) => v - xk[k]!);
-    const fn = Math.sqrt(f.reduce((s0, v) => s0 + v * v, 0));
-    let xn = gx;
-    if (hist.length && fn > 2 * lastF) hist.length = 0;
-    hist.push({ gx, f }); if (hist.length > 6) hist.shift();
-    if (hist.length >= 2) {
-      const m = hist.length - 1; const dF: number[][] = [], dG: number[][] = [];
-      for (let k = 0; k < m; k++) { dF.push(hist[k + 1]!.f.map((v, q) => v - hist[k]!.f[q]!)); dG.push(hist[k + 1]!.gx.map((v, q) => v - hist[k]!.gx[q]!)); }
-      const M: number[] = []; const rhs2: number[] = [];
-      for (let a = 0; a < m; a++) { rhs2.push(dF[a]!.reduce((s0, v, q) => s0 + v * f[q]!, 0)); for (let b = 0; b < m; b++) M.push(dF[a]!.reduce((s0, v, q) => s0 + v * dF[b]![q]!, 0) + (a === b ? 1e-12 : 0)); }
-      const gam = solveDense(M, rhs2, m);
-      if (gam.every(Number.isFinite)) xn = gx.map((v, q) => { let r = v; for (let k = 0; k < m; k++) r -= gam[k]! * dG[k]![q]!; return r; });
-    }
-    lastF = fn;
-    dofs.forEach(([i, a], k) => { X.get(i)![a] = xn[k]!; });
-    if (fn < cfg.tolerance) { iters++; break; }
   }
-  return { X, objR, objS, iters, plateR: Rp, plateS: Sp };
+  const plateR = new Map<string, M3>(), plateS = new Map<string, V3>();
+  for (const f of fieldFaces) {
+    const C = Z3(); elems.forEach((el, k) => { if (el.face === f.id) for (let q = 0; q < 9; q++) C[q] += el.size * Re[k]![q]!; });
+    plateR.set(f.id, nearestRotation(C)); plateS.set(f.id, Sf.get(f.id)!);
+  }
+  return { X, objR, objS, iters, plateR, plateS };
 }

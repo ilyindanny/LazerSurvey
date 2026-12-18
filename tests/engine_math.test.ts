@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { minimalRotation, rayHit, rigidFit, triangulate } from '../src/engine/field.ts';
 import { vectorTarget } from '../src/engine/solve.ts';
-import { SkylineCholesky, SymBuilder } from '../src/engine/sparse.ts';
+import { Skyline } from '../src/engine/sparse.ts';
 import { det, mm, mv, nearestRotation, rotVec, tr, type M3, type V3 } from '../src/engine/vec.ts';
 import { near } from './engine_util.ts';
 
@@ -20,15 +20,19 @@ test('ближайший поворот: из повёрнутой и растя
 });
 
 test('разреженная система (профильный Холецкий) решает так же, как плотная', () => {
-  const n = 60; const sb = new SymBuilder(n); const A = Array.from({ length: n }, () => new Array(n).fill(0) as number[]);
+  const n = 60; const A = Array.from({ length: n }, () => new Array(n).fill(0) as number[]);
   let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < n; i++) { sb.add(i, i, 4); A[i]![i]! += 4; }
+  for (let i = 0; i < n; i++) A[i]![i]! += 4;
   for (let e = 0; e < 150; e++) {
     const i = Math.floor(rnd() * n), j = Math.floor(rnd() * n); if (i === j) continue; const w = rnd();
-    sb.add(i, i, w); sb.add(j, j, w); sb.add(i, j, -w); A[i]![i]! += w; A[j]![j]! += w; A[i]![j]! -= w; A[j]![i]! -= w;
+    A[i]![i]! += w; A[j]![j]! += w; A[i]![j]! -= w; A[j]![i]! -= w;
   }
+  const pairs: [number, number][] = []; for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) if (A[i]![j]) pairs.push([i, j]);
+  const sky = new Skyline(n, pairs); const val = new Float64Array(sky.size);
+  for (const [i, j] of pairs) val[sky.slot(i, j)] += A[i]![j]!;
+  assert.ok(sky.factor(val));
   const b = new Float64Array(n).map(() => rnd() - 0.5);
-  const x = new SkylineCholesky(n, sb.entries()).solve(b);
+  const x = sky.solve(val, b);
   for (let i = 0; i < n; i++) near(A[i]!.reduce((s, a, j) => s + a * x[j]!, 0), b[i]!, 1e-9, `строка ${i}`);
 });
 
