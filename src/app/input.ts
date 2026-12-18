@@ -48,6 +48,12 @@ export class Input {
     addEventListener('keydown', e => this.key(e));
     this.app.top.addEventListener('click', e => this.act((e.target as HTMLElement).closest('button')));
     this.app.menu.addEventListener('click', e => this.act((e.target as HTMLElement).closest('button')));
+    // список объектов и зон (шаг Б): имя правится в строке — запись по уходу из неё или Enter; файл — выбором файла
+    this.app.menu.addEventListener('change', e => {
+      const t = e.target as HTMLInputElement, r = t.dataset.rename;
+      if (r) void this.app.rename(r[0] as 'o' | 'z', r.slice(2), t.value);
+      else if (t.id === 'openFile' && t.files?.[0]) void t.files[0].text().then(x => this.app.openFile(x));
+    });
   }
 
   act(b: HTMLElement | null): void {
@@ -64,6 +70,12 @@ export class Input {
     else if (a === 'undo') this.app.undo();
     else if (a === 'redo') this.app.redo();
     else if (a === 'dxf') this.app.dxf();
+    else if (a === 'files') { this.app.numbers.commitPending(); this.app.files = !this.app.files; this.app.render(); }
+    else if (a === 'zone') void this.app.openZone(b.dataset.object!, b.dataset.zone!);
+    else if (a === 'newzone') void this.app.newZoneHere();
+    else if (a === 'newobject') void this.app.newObject();
+    else if (a === 'savefile') void this.app.saveFile();
+    else if (a === 'openfile') (this.app.menu.querySelector('#openFile') as HTMLInputElement | null)?.click();
     else if (a === 'fill') {
       const { cells } = this.app.selCells(); if (!cells.length) return;
       const made: string[] = []; this.app.change(() => { for (const c of cells) { const f = fillLoop(this.app.sc, c); if (f) made.push(f); } return made.length > 0; });
@@ -72,6 +84,11 @@ export class Input {
   }
 
   key(e: KeyboardEvent): void {
+    // пишешь имя объекта или зоны — клавиши его
+    const t = e.target as HTMLElement | null;
+    if (t?.tagName === 'INPUT') {                                    // Esc — как было, Enter — записать
+      const i = t as HTMLInputElement; if (e.key === 'Escape') i.value = i.defaultValue; if (e.key === 'Enter' || e.key === 'Escape') i.blur(); return;
+    }
     // по физической клавише: работает и в русской раскладке (там e.key — «я» и «н»)
     const mod = e.metaKey || e.ctrlKey, hot = e.code === 'KeyZ' ? 'z' : e.code === 'KeyY' ? 'y' : e.key.toLowerCase();
     if (mod && hot === 'z') { e.preventDefault(); if (e.shiftKey) this.app.redo(); else this.app.undo(); return; }

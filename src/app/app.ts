@@ -12,7 +12,7 @@ import { FLAT_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
-import { Library } from '../shell/library.ts';
+import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit } from './field.ts';
@@ -85,6 +85,8 @@ export class App {
   colors: Colors;
   w = 0; h = 0;
   saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Открыт список объектов и зон (шаг Б): меню показывает его вместо полей. */
+  files = false;
   /** Части приложения: виды, ввод, числа, меню. */
   readonly views = new Views(this); readonly input = new Input(this); readonly numbers = new Numbers(this); readonly panel = new Panel(this);
   constructor(root: HTMLElement, lib: Library, zoneId: string, z: Zone) {
@@ -143,6 +145,54 @@ export class App {
   save(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.lib.saveZone(this.zoneId, zoneToText(this.z)); }, 250);
+  }
+
+  // ---------- объекты, зоны, файл (шаг Б, research/020-field) ----------
+  /** Записать зону сейчас, если запись ждёт. */
+  async flush(): Promise<void> {
+    if (!this.saveTimer) return; clearTimeout(this.saveTimer); this.saveTimer = null;
+    await this.lib.saveZone(this.zoneId, zoneToText(this.z));
+  }
+  /** Объект и зона, открытые сейчас. */
+  where(): { object: ObjectMeta; zone: ZoneMeta } {
+    const a = this.lib.index.active!, object = this.lib.object(a.object);
+    return { object, zone: object.zones.find(z => z.id === a.zone) ?? object.zones[0]! };
+  }
+  /** Открыть зону: прежняя записана, у открытой — своя отмена; пустая — в архитектуре, с нарисованным — в образмерке. */
+  async openZone(objectId: string, zoneId: string): Promise<void> {
+    await this.flush(); await this.lib.setActive(objectId, zoneId);
+    this.zoneId = zoneId; this.z = zoneFromText(await this.lib.loadZone(zoneId)) ?? newZone(); this.hist = new History();
+    this.sel.clear(); this.chain = null; this.edit.close(); this.notice = ''; this.setTool(null);
+    this.arch = this.sc.lines.size + this.sc.faces.size === 0;
+    this.views.frameCam(this.cam); this.render();
+  }
+  async newObject(): Promise<void> {
+    await this.flush(); const o = await this.lib.createObject(`Объект ${this.lib.index.objects.length + 1}`);
+    await this.openZone(o.id, o.zones[0]!.id);
+  }
+  async newZoneHere(): Promise<void> {
+    const { object } = this.where(); await this.flush();
+    const z = await this.lib.createZone(object.id, `Зона ${object.zones.length + 1}`); await this.openZone(object.id, z.id);
+  }
+  async rename(kind: 'o' | 'z', id: string, name: string): Promise<void> {
+    const n = name.trim(); if (!n) { this.render(); return; }
+    if (kind === 'o') await this.lib.renameObject(id, n);
+    else { const o = this.lib.index.objects.find(x => x.zones.some(z => z.id === id)); if (o) await this.lib.renameZone(o.id, id, n); }
+    this.render();
+  }
+  /** Сохранить объект целиком одним файлом: все зоны, чертёж, стены, лазер, числа. Имя — объект и дата. */
+  async saveFile(): Promise<void> {
+    await this.flush(); const { object } = this.where(), text = await this.lib.exportObject(object.id);
+    const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const name = `${object.name.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'Объект'} ${day}.json`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  /** Открыть файл объекта: встаёт рядом со своими (ничего не затирается), открывается его первая зона. */
+  async openFile(text: string): Promise<void> {
+    await this.flush();
+    try { const o = await this.lib.importObject(text); await this.openZone(o.id, o.zones[0]!.id); }
+    catch (e) { this.note(`Не открылось: ${(e as Error).message}`); }
   }
 
   frame(): ViewFrame { return viewFrame(this.sc); }

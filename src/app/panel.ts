@@ -9,6 +9,7 @@ import { LASER_KEY } from './snap.ts';
 import { TOOLS } from './tools/index.ts';
 
 const mm = (v: number) => String(Math.round(v));
+const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export class Panel {
   constructor(private app: App) {}
@@ -16,13 +17,16 @@ export class Panel {
   renderTop(): void {
     const tb = (label: string, on: boolean, act: string, extra = '') => `<button class="tb${on ? ' on' : ''}" data-act="${act}" ${extra}>${label}</button>`;
     // самая левая — «Архитектура» (решение 020): нажата — её инструменты; отжата — образмерка (её инструменты — дальше)
-    this.app.top.innerHTML = tb('Архитектура', this.app.arch, 'arch', 'title="Нажата — стены, линии и лазер; отжата — образмерка"') +
+    const w = this.app.where();                                     // объект и зона (шаг Б): касание — их список, файл
+    this.app.top.innerHTML = tb(`${esc(w.object.name)} · ${esc(w.zone.name)}`, this.app.files, 'files', 'title="Объекты и зоны, сохранить и открыть файл"') + '<span class="sep"></span>' +
+      tb('Архитектура', this.app.arch, 'arch', 'title="Нажата — стены, линии и лазер; отжата — образмерка"') +
       (this.app.arch ? TOOLS.map(t => tb(t.name, this.app.tool === t.id, 'tool', `data-tool="${t.id}"`)).join('') : '') + '<span class="sep"></span>' +
       tb('Орто', !!this.app.views.shown(), 'ortho', 'title="Выбрано — прямо на выбранное, с той стороны, откуда выбрал; иначе — ближайший прямой вид"') + tb('3D', !this.app.views.shown(), 'view3d') +
       '<span class="sep"></span>' + tb('Выгрузить DXF', false, 'dxf');
   }
 
   renderMenu(): void {
+    if (this.app.files) { this.app.menu.innerHTML = this.filesHtml(); return; }
     const info: string[] = [], tool = this.app.current();
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
     else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
@@ -64,6 +68,28 @@ export class Panel {
       `<div id="props">${props.join('')}</div>` + this.calcHtml() +
       `<div id="bottom"><button data-act="delete" ${this.app.deletable() ? '' : 'disabled'}>Удалить</button>` +
       `<button data-act="undo" ${this.app.hist.canUndo ? '' : 'disabled'}>Отменить</button><button data-act="redo" ${this.app.hist.canRedo ? '' : 'disabled'}>Вернуть</button></div>`;
+  }
+
+  /**
+   * Объекты и зоны (шаг Б): имя объекта и зоны правится прямо в строке; касание по зоне — открыть её. Файл — объект
+   * целиком: «Сохранить файл» — текущий, «Открыть файл» — встаёт рядом со своими, ничего не затирает.
+   */
+  filesHtml(): string {
+    const cur = this.app.lib.index.active, rows: string[] = [];
+    for (const o of this.app.lib.index.objects) {
+      rows.push(`<input class="name obj" data-rename="o:${o.id}" value="${esc(o.name)}" aria-label="Имя объекта">`);
+      for (const z of o.zones) {
+        const on = cur?.object === o.id && cur.zone === z.id;
+        rows.push(on ? `<input class="name zone on" data-rename="z:${z.id}" value="${esc(z.name)}" aria-label="Имя зоны">`
+          : `<button class="zone" data-act="zone" data-object="${o.id}" data-zone="${z.id}">${esc(z.name)}</button>`);
+      }
+      if (cur?.object === o.id) rows.push('<button class="zone add" data-act="newzone">+ зона</button>');
+    }
+    return `<div id="info"><div class="m wrap">Объекты и зоны. Имя правится прямо в строке, зона открывается касанием. Файл — объект целиком: все зоны и числа.</div></div>` +
+      `<div id="files">${rows.join('')}</div>` +
+      '<button class="finish" data-act="newobject">+ объект</button>' +
+      '<div id="bottom"><button data-act="savefile">Сохранить файл</button><button data-act="openfile">Открыть файл</button><button data-act="files">Закрыть</button></div>' +
+      '<input type="file" id="openFile" accept=".json,application/json" hidden>';
   }
 
   /** Поле: касание ставит в него курсор; набор виден сразу — выделенное число или подчёркнутый набор (027, 029). */
