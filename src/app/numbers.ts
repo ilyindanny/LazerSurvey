@@ -7,9 +7,10 @@ import { TOOLS } from './tools/index.ts';
  * Поле ввода в меню: подпись, записанное число, что сделать с новым (вернуть текст — ошибка, поле не записано).
  * step — число шага (решение 055): набранное держит следующую точку, пока она не встанет; иначе — число величины:
  * настройка инструмента или выбранного, записывается сразу и остаётся. axis, state — число точки (066): ось лазера и
- * откуда число — замер или поле. clear — что значит стёртое число (068: снять замер); нет — стёртое возвращается.
+ * откуда число — замер, ждёт замера (запрос, 014) или поле. clear — что значит стёртое число (068: снять замер); нет —
+ * стёртое возвращается.
  */
-export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'field'; clear?: () => string | void }
+export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'wait' | 'field'; clear?: () => string | void }
 
 export class Numbers {
   constructor(private app: App) {}
@@ -29,7 +30,7 @@ export class Numbers {
       const id = pts[0]!;
       for (const [axis, label] of [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const) {
         const m = app.measured(id, axis);
-        out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m === null ? 'field' : 'meas', set: v => app.measure(id, axis, v),
+        out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m !== null ? 'meas' : app.sc.requested(id, axis) ? 'wait' : 'field', set: v => app.measure(id, axis, v),
           clear: m === null ? undefined : () => app.unmeasure(id, axis) });
       }
     }
@@ -86,7 +87,10 @@ export class Numbers {
     const keys = this.fields().map(f => f.key); const i = keys.indexOf(key);
     if (!this.applyEdit()) { this.app.render(); return; }
     this.app.edit.close();
-    const now = this.fields(); const next = now.find(f => f.key === keys[i + 1]) ?? now.find(f => f.key === key);
+    // у точки с запросами — к следующей ждущей оси этой точки (031: Enter — по запрошенному, на другие точки не прыгает);
+    // ждущих нет или запросов нет — к следующему полю
+    const now = this.fields(), wait = now.filter(f => f.state === 'wait'), after = (f: Field) => (keys.indexOf(f.key) - i + keys.length) % keys.length;
+    const next = (wait.length ? wait.sort((a, b) => after(a) - after(b))[0] : undefined) ?? now.find(f => f.key === keys[i + 1]) ?? now.find(f => f.key === key);
     if (next) this.app.edit.open(next.key, next.value === null ? '' : fmtNum(next.value));
     this.app.render();
   }

@@ -15,7 +15,7 @@ import { IdbKv } from '../shell/idb.ts';
 import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
-import { Calc, FieldEdit } from './field.ts';
+import { Calc, FieldEdit, fmtNum } from './field.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
@@ -391,6 +391,31 @@ export class App {
     this.change(() => { edit(); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
     if (problems.length) { const t = problems.join('; '); this.note(t[0]!.toUpperCase() + t.slice(1)); }
   }
+  /**
+   * Запрос (014): галочка «эту ось мерю я» у точек ids — одним жестом всем: у всех уже стоит — снять, иначе поставить.
+   * Пересчёт его не читает; шаг отмены — как у любой правки.
+   */
+  toggleRequest(ids: string[], axis: 0 | 1 | 2): void {
+    const pts = ids.filter(id => this.sc.nodes.has(id)); if (!pts.length) return;
+    const on = !pts.every(id => this.sc.requested(id, axis));
+    this.change(() => { for (const id of pts) this.sc.request(id, axis, on); });
+  }
+  /** Ждут замера (014): оси с запросом, у которых нет своего числа, — по порядку точек. */
+  waiting(): { id: string; axis: 0 | 1 | 2 }[] {
+    const out: { id: string; axis: 0 | 1 | 2 }[] = [];
+    for (const id of this.sc.req.keys()) for (const axis of [0, 1, 2] as const) if (this.sc.requested(id, axis) && this.measured(id, axis) === null) out.push({ id, axis });
+    return out;
+  }
+  /** К следующей ждущей точке (после выбранной, по кругу): выбрать её, курсор — в первую ждущую ось. */
+  nextWaiting(): void {
+    this.numbers.commitPending();
+    const w = this.waiting(); if (!w.length) { this.note('Всё запрошенное замерено'); this.render(); return; }
+    const ids = [...new Set(w.map(x => x.id))], cur = this.selIds('n')[0], order = [...this.sc.req.keys()];
+    const after = cur ? ids.find(id => order.indexOf(id) > order.indexOf(cur)) : undefined, id = after ?? ids[0]!;
+    this.sel = new Set([`n:${id}`]); this.notice = '';
+    const f = w.find(x => x.id === id)!; this.edit.open(`m${f.axis}`, fmtNum(Math.abs(this.sc.p(id)[f.axis]!)));
+    this.render();
+  }
   /** Замер точки по оси, если есть. */
   measured(id: string, axis: 0 | 1 | 2): number | null {
     const m = this.sc.meas.find(x => x.kind === 'coord' && x.node === id && x.axis === axis); return m && m.kind === 'coord' ? m.value : null;
@@ -504,7 +529,8 @@ export class App {
   screenOf(q: V3): [number, number] { const p = project(this.cam, this.B(), q); return [p.x, p.y]; }
   /** Рамка выбора по экранным точкам (snap.ts, boxPick). */
   boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] {
-    if (!this.arch) return [];
+    // в образмерке рамка берёт точки (запросы одним жестом многим, 072); стены и лазер — нет
+    if (!this.arch) return boxPick(this.cam, this.B(), [], [], x0, y0, x1, y1, this.pts());
     const free = this.pts().filter(p => this.orphan(p.id));                  // свободные точки рамка тоже берёт (069)
     return boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1, free);
   }

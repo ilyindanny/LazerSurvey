@@ -3,7 +3,7 @@
  * и плоского четырёхугольника, иначе многогранная сеть с невидимыми внутренними рёбрами), точки замеров (POINT), лазер. Координаты — от нуля, мм, правая тройка, как в
  * AutoCAD: X — вдоль (x вида), Y — вглубь, от лазера к фронту (−y вида), Z — высота. Тогда план в AutoCAD — как вид
  * сверху в программе (фронт наверху), вид спереди — как «Спереди» (от лазера на фронт), без зеркала.
- * Слои: ARCH — грани и линии архитектуры, OBJECTS — ровные объекты, POINTS — замеренные узлы, LASER.
+ * Слои: ARCH — грани и линии архитектуры, OBJECTS — ровные объекты, POINTS — замеренные и запрошенные узлы, LASER.
  * Подписи — латиницей: ASCII R12 не знает юникода.
  */
 import { triangulate } from './field.ts';
@@ -65,7 +65,8 @@ export function exportDxf3d(sc: Scene, frame: ViewFrame = viewFrame(sc)): Dxf3dR
       pair(0, 'SEQEND') + pair(8, layer));
     counts.faces++;
   }
-  const measured = new Set<string>(); for (const m of sc.meas) { if (m.kind === 'coord') measured.add(m.node); else { measured.add(m.from); measured.add(m.to); } }
+  // точки замеров и запросов (014: точка без запросов и без чисел в DXF не идёт)
+  const measured = new Set<string>(sc.req.keys()); for (const m of sc.meas) { if (m.kind === 'coord') measured.add(m.node); else { measured.add(m.from); measured.add(m.to); } }
   for (const id of measured) { if (!sc.nodes.has(id)) continue; ent.push(pair(0, 'POINT') + pair(8, 'POINTS') + xyz(0, V(id))); counts.points++; }
   ent.push(pair(0, 'POINT') + pair(8, 'LASER') + xyz(0, toDxf(toView(frame, [0, 0, 0]))));
   const layers: [string, number][] = [['ARCH', 7], ['OBJECTS', 3], ['POINTS', 1], ['LASER', 5]];

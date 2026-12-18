@@ -147,7 +147,7 @@ function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] 
 
 /**
  * Срастить линию в точке (решение 061): узел, у которого остались ровно две линии на одной прямой и ничего больше (ни
- * замеров, ни объектов, ни чужих связей на него), ничего не значит — две линии становятся одной, грани обходят его. Так после
+ * замеров и запросов, ни объектов, ни чужих связей на него), ничего не значит — две линии становятся одной, грани обходят его. Так после
  * слияния граней уходит угол, который делил плоскость. Ответ — сросли.
  */
 export function healNode(sc: Scene, id: string): boolean {
@@ -155,7 +155,7 @@ export function healNode(sc: Scene, id: string): boolean {
   if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return false;
   // своя связь «на линии» не держит ничего сверх того, что точка на прямой; чужие связи на неё — держат
   if (sc.rels.some(r => (r.a === id && r.kind !== 'on') || (r.kind === 'on' ? r.from === id || r.to === id : r.b === id))) return false;
-  if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) return false;
+  if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)) || sc.req.has(id)) return false;   // замер или запрос — точка нужна
   if ([...sc.faces.values()].some(f => f.inner.includes(id))) return false;
   const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id); if (ls.length !== 2) return false;
   const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string];
@@ -214,7 +214,7 @@ export function deleteNode(sc: Scene, id: string): { ok: boolean; reason?: strin
   }
   sc.rels = sc.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
   sc.meas = sc.meas.filter(m => (m.kind === 'coord' ? m.node !== id : m.from !== id && m.to !== id));   // замеры уходят с точкой (069)
-  sc.nodes.delete(id);
+  sc.nodes.delete(id); sc.req.delete(id);
   return { ok: true };
 }
 
@@ -258,6 +258,7 @@ export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
   }
   sc.rels = sc.rels.map(r => (r.kind === 'on' ? { ...r, a: re(r.a), from: re(r.from), to: re(r.to) } : { ...r, a: re(r.a), b: re(r.b) }));
   sc.meas = sc.meas.map(m => (m.kind === 'coord' ? { ...m, node: re(m.node) } : { ...m, from: re(m.from), to: re(m.to) }));
+  const rq = (sc.req.get(keep) ?? 0) | (sc.req.get(drop) ?? 0); if (rq) sc.req.set(keep, rq); sc.req.delete(drop);   // запросы — вместе
   sc.nodes.delete(drop);
   return true;
 }

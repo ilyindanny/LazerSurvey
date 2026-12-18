@@ -63,6 +63,8 @@ export class Input {
     else if (a === 'view3d') this.app.views.go3d();
     else if (a === 'ortho') this.app.views.ortho();
     else if (a === 'focus') this.app.numbers.focusField(b.dataset.key!);
+    else if (a === 'req') { this.app.numbers.commitPending(); this.app.toggleRequest(this.app.selIds('n'), Number(b.dataset.axis) as 0 | 1 | 2); }
+    else if (a === 'nextreq') this.app.nextWaiting();
     else if (a === 'key') this.app.numbers.pressKey(b.dataset.key!);
     else if (a === 'calc') { this.app.numbers.commitPending(); this.app.calc.on = !this.app.calc.on; this.app.render(); }
     else if (a === 'finish') this.app.setTool(null);

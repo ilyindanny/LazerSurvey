@@ -72,6 +72,8 @@ export interface Laser { turn: number }
 export interface SceneData {
   format: 'laser-survey-scene'; version: 1; seq: number;
   nodes: ([string, V3] | [string, V3, V3])[]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero | ZeroOld; laser?: Laser;
+  /** Запросы точек: узел → оси битами (1 — синяя, 2 — зелёная, 4 — высота). */
+  req?: [string, number][];
 }
 
 export class Scene {
@@ -81,6 +83,11 @@ export class Scene {
   objs = new Map<string, Obj>();
   rels: Relation[] = [];
   meas: Meas[] = [];
+  /**
+   * Запросы (решение 014): оси, которые автор собирается мерить, — галочки ожидания (узел → оси битами). Пересчёт их не
+   * читает: они для автора (незаполненная точка видна иначе) и для проверки (ось с запросом ждёт число автора, не поля).
+   */
+  req = new Map<string, number>();
   zero?: Zero;
   laser: Laser = { turn: 0 };
   private seq = 0;
@@ -96,6 +103,7 @@ export class Scene {
     for (const [k, f] of this.faces) s.faces.set(k, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const [k, o] of this.objs) s.objs.set(k, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
     s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
+    for (const [k, m] of this.req) if (this.nodes.has(k)) s.req.set(k, m);
     if (this.zero) s.zero = { at: [...this.zero.at] as V3, angle: this.zero.angle };
     s.laser = { ...this.laser }; s.seq = this.seq; s.snapTol = this.snapTol;
     return s;
@@ -104,7 +112,7 @@ export class Scene {
   toJSON(): SceneData {
     const c = this.clone();
     return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => (n.side ? [n.id, n.p, n.side] : [n.id, n.p])), lines: [...c.lines.values()],
-      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser };
+      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser, ...(c.req.size ? { req: [...c.req] } : {}) };
   }
 
   static fromJSON(d: SceneData): Scene {
@@ -115,6 +123,7 @@ export class Scene {
     for (const f of d.faces) s.faces.set(f.id, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const o of d.objs) s.objs.set(o.id, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
     s.rels = d.rels.map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
+    for (const [k, m] of d.req ?? []) if (s.nodes.has(k) && m) s.req.set(k, m);
     if (d.zero && 'at' in d.zero) s.zero = { at: [d.zero.at[0], d.zero.at[1], d.zero.at[2]], angle: d.zero.angle };
     else if (d.zero) {                                                   // до 069 ноль был узлом: знак встаёт туда же, узел остаётся узлом
       const z = d.zero, o = s.nodes.get(z.node)?.p ?? [0, 0, 0], q = z.dir && z.dir !== z.node ? s.nodes.get(z.dir)?.p : undefined;
@@ -272,6 +281,13 @@ export class Scene {
 
 
   /** Оси, по которым у узла есть координата-замер (068): их держит число, не рука. */
+  /** Ось точки запрошена (галочка ожидания, 014). */
+  requested(id: string, axis: Axis): boolean { return ((this.req.get(id) ?? 0) & (1 << axis)) !== 0; }
+  /** Поставить или снять запрос оси. */
+  request(id: string, axis: Axis, on: boolean): void {
+    const m = ((this.req.get(id) ?? 0) & ~(1 << axis)) | (on ? 1 << axis : 0);
+    if (m && this.nodes.has(id)) this.req.set(id, m); else this.req.delete(id);
+  }
   measuredAxes(id: string): Axis[] { return [...new Set(this.meas.filter(m => m.kind === 'coord' && m.node === id).map(m => (m as { axis: Axis }).axis))]; }
 
   // ---------- замеры ----------

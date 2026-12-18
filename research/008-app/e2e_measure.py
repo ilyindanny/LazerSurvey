@@ -57,7 +57,7 @@ with sync_playwright() as p:
     pv1 = [r_of(i) for i in ids]
     check(all(abs(abs(b[1]) - abs(a[1]) - 50) < 0.5 and abs(b[0] - a[0]) < 0.5 and abs(b[2] - a[2]) < 0.5 for a, b in zip(pv0, pv1)), f'труба уехала со стеной на 50, на прежнем месте от края и от пола: {pv1}')
     lab = S("[...document.querySelectorAll('button.fld[data-key^=\"m\"]')].map(e => e.textContent)")
-    check('поле' not in lab[k] and S(f"!!document.querySelector('button.fld[data-key=\"m{k}\"] .dot.meas')"), f'введённое — ярко, без «поле»: {lab}')
+    check('поле' not in lab[k] and S(f"!!document.querySelector('.prow:has(button.fld[data-key=\"m{k}\"]) .dot.meas')"), f'введённое — ярко, без «поле»: {lab}')
     pg.screenshot(path=f'{OUT}/measure_after.png')
     pg.keyboard.press('Control+z')
     check(abs(abs(r_of(corner)[1]) - depth0) < 0.5 and S("window.__app.sc.meas.length") == 0, 'Ctrl+Z — замер и пересчёт отменены')

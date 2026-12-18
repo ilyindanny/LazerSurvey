@@ -9,6 +9,7 @@ import { LASER_KEY } from './snap.ts';
 import { TOOLS } from './tools/index.ts';
 
 const mm = (v: number) => String(Math.round(v));
+const AXIS_LABEL = [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const;
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export class Panel {
@@ -31,7 +32,7 @@ export class Panel {
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
     else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
     else if (tool) info.push(`<div>${tool.hint(this.app)}</div>`);
-    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, Enter — пересчёт, стёр число — замер снят, «Удалить» — все замеры точки; по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. Чертёж и лазер правятся в «Архитектуре»</div>`);
+    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, кружок у числа — запрос «эту ось мерю», Enter — пересчёт, стёр число — замер снят, «Удалить» — все замеры точки; по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. Чертёж и лазер правятся в «Архитектуре»</div>`);
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.parts().nodes.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.app.views.lookName()}</div>`);
@@ -53,18 +54,25 @@ export class Panel {
     }
     if (one && nodes.length) hdr(this.app.arch ? 'Узел' : 'Точка');
     for (const k of ['m0', 'm1', 'm2']) if (byKey.has(k)) props.push(fld(k));   // числа точки (066)
-    else if (one && lines.length) hdr('Линия');
+    if (!this.app.arch && nodes.length > 1) {                        // запросы нескольких точек — одним жестом (014)
+      hdr(`Точки: ${nodes.length}`);
+      for (const [axis, label] of AXIS_LABEL) {
+        const k = nodes.filter(id => this.app.sc.requested(id, axis)).length, m = nodes.filter(id => this.app.measured(id, axis) !== null).length;
+        props.push(`<div class="prow">${this.reqHtml(axis, k ? 'wait' : 'field')}<div class="vrow"><span class="lbl">${label}</span><span class="pv m">запрос: ${k === nodes.length ? 'у всех' : k ? `у ${k} из ${nodes.length}` : 'нет'}${m ? ` · замерено ${m}` : ''}</span></div></div>`);
+      }
+    }
+    if (one && lines.length) hdr('Линия');
     else if (one && faces.length) {
       const w = this.app.wallOfFace(faces[0]!), fr = this.app.frame(), dev = flatness(this.app.sc.faces.get(faces[0]!)!.loop.map(id => toView(fr, this.app.sc.p(id))));
       const bent = dev > FLAT_MM ? ` — не плоская: угол отходит на ${fmtNum(dev)} мм` : '';     // так видно микросмещения
       if (w) { hdr('Стена' + bent); if (byKey.has(`wall:${w.id}`)) props.push(fld(`wall:${w.id}`)); } else hdr('Грань' + bent);
-    } else if (!one && (nodes.length || lines.length || faces.length)) props.push(`<div class="m">Выбрано: граней ${faces.length}, линий ${lines.length}, узлов ${nodes.length}</div>`);
+    } else if (!one && (nodes.length || lines.length || faces.length) && (this.app.arch || nodes.length < 2)) props.push(`<div class="m">Выбрано: граней ${faces.length}, линий ${lines.length}, узлов ${nodes.length}</div>`);
     const fill = this.app.selCells();
     if (fill.cells.length) props.push(`<button class="finish" data-act="fill">${fill.cells.length > 1 ? `Затянуть в грани: ${fill.cells.length}` : 'Затянуть в грань'}</button>`);
     else if (fill.bent) props.push('<div class="m">Контур не в одной плоскости. Проведи линию по сгибу — затянется по частям.</div>');
     this.app.menu.innerHTML =
       `<div id="info">${info.join('')}</div>` +
-      (tool ? `<button class="finish" data-act="finish">Закончить — ${tool.name}</button>` : '') +
+      (tool ? `<button class="finish" data-act="finish">Закончить — ${tool.name}</button>` : '') + this.waitHtml() +
       `<div id="props">${props.join('')}</div>` + this.calcHtml() +
       `<div id="bottom"><button data-act="delete" ${this.app.deletable() ? '' : 'disabled'}>Удалить</button>` +
       `<button data-act="undo" ${this.app.hist.canUndo ? '' : 'disabled'}>Отменить</button><button data-act="redo" ${this.app.hist.canRedo ? '' : 'disabled'}>Вернуть</button></div>`;
@@ -98,10 +106,23 @@ export class Panel {
     if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
     else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
     const held = !!x.step && this.app.held.has(x.key);              // число шага держит шаг (055)
-    // число точки (034, 066): кружок в цвет оси — залит ярко, если число замерено; серым, как и цифры, если его даёт поле
-    const dot = x.axis !== undefined ? `<i class="dot a${x.axis} ${x.state}"></i>` : '';
     const by = x.state === 'field' && !on ? '<small class="by">поле</small>' : '';
-    return `<button class="vrow fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${dot}${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
+    const row = `<button class="vrow fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
+    return x.axis !== undefined && x.state ? `<div class="prow">${this.reqHtml(x.axis, x.state)}${row}</div>` : row;
+  }
+  /**
+   * Кружок числа точки (034) — он же галочка запроса (014): касание ставит или снимает «эту ось мерю». Залит ярко —
+   * замерено; пустой яркий — ждёт замера; серый — число даёт поле.
+   */
+  reqHtml(axis: 0 | 1 | 2, state: 'meas' | 'wait' | 'field'): string {
+    return `<button class="rq" data-act="req" data-axis="${axis}" title="Запрос: эту ось мерю (касание — поставить или снять)"><i class="dot a${axis} ${state}"></i></button>`;
+  }
+  /** Ждут замера (014): сколько осей с запросом без своего числа; касание — к следующей такой точке. В образмерке. */
+  waitHtml(): string {
+    if (this.app.arch || this.app.files) return '';
+    const w = this.app.waiting(); if (!w.length) return '';
+    const pts = new Set(w.map(x => x.id)).size;
+    return `<button class="finish" data-act="nextreq">Ждут замера: ${w.length} ${w.length % 10 === 1 && w.length % 100 !== 11 ? 'ось' : [2, 3, 4].includes(w.length % 10) && ![12, 13, 14].includes(w.length % 100) ? 'оси' : 'осей'}${pts > 1 ? ` у ${pts} точек` : ''} — к следующей</button>`;
   }
   /** Калькулятор: история, табло (касание — обычный калькулятор, Enter — «равно»), кнопки. */
   calcHtml(): string {
