@@ -7,9 +7,9 @@ import { TOOLS } from './tools/index.ts';
  * Поле ввода в меню: подпись, записанное число, что сделать с новым (вернуть текст — ошибка, поле не записано).
  * step — число шага (решение 055): набранное держит следующую точку, пока она не встанет; иначе — число величины:
  * настройка инструмента или выбранного, записывается сразу и остаётся. axis, state — число точки (066): ось лазера и
- * откуда число — замер или поле.
+ * откуда число — замер или поле. clear — что значит стёртое число (068: снять замер); нет — стёртое возвращается.
  */
-export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'field' }
+export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'field'; clear?: () => string | void }
 
 export class Numbers {
   constructor(private app: App) {}
@@ -29,7 +29,8 @@ export class Numbers {
       const id = pts[0]!;
       for (const [axis, label] of [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const) {
         const m = app.measured(id, axis);
-        out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m === null ? 'field' : 'meas', set: v => app.measure(id, axis, v) });
+        out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m === null ? 'field' : 'meas', set: v => app.measure(id, axis, v),
+          clear: m === null ? undefined : () => app.unmeasure(id, axis) });
       }
     }
     if (!app.look && !app.anim) out.push({ key: 'fov', label: 'Перспектива', value: app.fov3d, set: v => app.setFov(v) });   // в 3D (057)
@@ -55,8 +56,13 @@ export class Numbers {
   applyEdit(): boolean {
     const f = this.field(this.app.edit.key);
     if (!f) { this.app.edit.close(); return false; }
-    if (!this.app.edit.dirty) return true;
-    if (this.app.edit.input === '') { this.app.edit.revert(); return true; }
+    // не трогал — нечего записывать; но число точки от поля, набранное то же самое, — замер: совпало — тоже факт (068)
+    if (!this.app.edit.dirty && (this.app.edit.sel || f.state !== 'field')) return true;
+    if (this.app.edit.input === '') {                                  // стёр число: снять замер (068); где нечего снимать — вернуть
+      if (!f.clear) { this.app.edit.revert(); return true; }
+      this.app.notice = ''; const err = f.clear(); if (err) { this.app.note(err); return false; }
+      return true;
+    }
     const v = this.app.edit.value();
     if (v === null) { this.app.note('Не получилось посчитать — проверьте запись'); return false; }
     this.app.notice = '';                                              // прежнее сообщение — до записи: что скажет запись (пересчёт), остаётся

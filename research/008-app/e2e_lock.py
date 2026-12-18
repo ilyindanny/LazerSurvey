@@ -1,0 +1,79 @@
+"""Число держит, рука рисует только не намеренное (решение 068). Сервер на 5173, затем python3 e2e_lock.py [папка].
+Три стены; в образмерке у левого угла фронта намерил глубину и высоту верха. В архитектуре на плане тянешь угол — он
+едет только вбок, глубину держит число (ребро целиком). Удалить угол нельзя — в меню сказано почему. Высоту стены с
+замеренным верхом не поменять. В образмерке стёр число — замер снят: число снова от поля, точка на месте; теперь рукой
+тянется и вглубь. Ctrl+Z возвращает замер."""
+import sys, json
+from playwright.sync_api import sync_playwright
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+ok = []
+def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
+INSTALL = open(__file__.replace('e2e_lock.py', 'e2e_lines.py')).read().split('INSTALL = """')[1].split('"""')[0]
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1366, 'height': 900}); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+    S = lambda js: pg.evaluate(js)
+    pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
+    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    at = lambda q: S(f"window.__scr({json.dumps(q)})")
+    def center(q, s): S(f"(() => {{ const a = window.__app; a.cam.s = {s}; const B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = a.cam.px - a.cam.s*d(q, B.r); a.cam.cy = a.cam.py + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
+    def click(q): x, y = at(q); pg.mouse.click(x, y)
+    def drag(q0, q1):
+        x0, y0 = at(q0); x1, y1 = at(q1); pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, steps=4); pg.mouse.move(x1, y1, steps=4); pg.mouse.up()
+    node_at = lambda q: S(f"[...window.__app.sc.nodes.keys()].find(id => Math.hypot(...window.__v(id).map((v, k) => v - {json.dumps(q)}[k])) < 0.6) || null")
+    v_of = lambda nid: S(f"window.__v('{nid}')")
+    sel = lambda key: S(f"window.__app.sel = new Set(['{key}']); window.__app.render()")
+    axis_of = lambda nid, k: S(f"(() => {{ const a = window.__app, p = a.sc.p('{nid}'), v = window.__v('{nid}'); return [0, 1, 2].find(i => Math.abs(Math.abs(p[i]) - Math.abs(v[{k}])) < 0.5); }})()")
+    def enter(key, text):
+        pg.click(f'button.fld[data-key="{key}"]')
+        if text: pg.keyboard.type(text)
+        else: pg.keyboard.press('Backspace')
+        pg.keyboard.press('Enter')
+
+    pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)
+    for q in ([-1500, 0, 0], [-1500, -2000, 0], [1500, -2000, 0], [1500, 0, 0]): click(q)
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    c = node_at([-1500, -2000, 0]); top = S(f"window.__app.wallPairs('{c}')[0]")
+    kd = axis_of(c, 1); kh = 2
+
+    # образмерка: глубина угла на 50 больше, высота верха — как есть
+    pg.click('button[data-act="arch"]'); sel(f'n:{c}')
+    d0 = abs(v_of(c)[1]); enter(f'm{kd}', str(round(d0 + 50)))
+    check(abs(v_of(c)[1] + d0 + 50) < 0.5, f'глубина угла по числу: {v_of(c)}')
+    sel(f'n:{top}'); enter(f'm{kh}', str(round(abs(S(f"window.__app.sc.p('{top}')[2]")))))
+    check(S("window.__app.sc.meas.length") == 2, 'два замера')
+
+    # архитектура, план: тянешь угол вглубь и вбок — едет только вбок, ребром
+    pg.click('button[data-act="arch"]'); S("window.__app.sel.clear(); window.__app.show('top'); window.__app.finishAnim()"); center([0, -1000, 0], 0.15)
+    yc = v_of(c)[1]
+    click([-1500, yc, 2700]); drag([-1500, yc, 2700], [-1300, yc - 250, 2700])
+    vc, vt = v_of(c), v_of(top)
+    check(abs(vc[0] + 1300) < 0.5 and abs(vc[1] - yc) < 0.5, f'угол уехал вбок, глубину держит число: {vc}')
+    check(abs(vt[0] - vc[0]) < 0.5 and abs(vt[1] - vc[1]) < 0.5, f'верх с ним — ребро целое: {vt}')
+    check(S("window.__app.z.walls.length") == 1, 'стена осталась ровной')
+    pg.screenshot(path=f'{OUT}/lock_drag.png')
+
+    # удалить замеренный угол нельзя
+    sel(f'n:{c}'); pg.keyboard.press('Delete')
+    check(S(f"window.__app.sc.nodes.has('{c}')") and 'сними замер' in (S("window.__app.notice") or ''), f'не удалён, в меню — почему: {S("window.__app.notice")}')
+    # высоту стены с замеренным верхом не поменять
+    fid = S("window.__app.z.walls[0].faces[1]")                       # фронтальная — второй отрезок змейки
+    sel(f'f:{fid}'); wkey = S("document.querySelector('button.fld[data-key^=\"wall:\"]')?.dataset.key")
+    h0 = v_of(top)[2]; enter(wkey, '2500')
+    check(abs(v_of(top)[2] - h0) < 0.5 and 'высоту держит число' in (S("window.__app.notice") or ''), f'высота стоит, в меню — почему: {S("window.__app.notice")}')
+
+    # образмерка: стёр число глубины — замер снят, точка на месте, число от поля
+    pg.click('button[data-act="arch"]'); sel(f'n:{c}'); before = v_of(c)
+    enter(f'm{kd}', '')
+    check(S("window.__app.sc.meas.length") == 1 and abs(v_of(c)[1] - before[1]) < 0.5, f'замер снят, точка на месте: {v_of(c)}')
+    lab = S(f"document.querySelector('button.fld[data-key=\"m{kd}\"]').textContent")
+    check('поле' in lab, f'число снова от поля: {lab}')
+    pg.keyboard.press('Control+z')
+    check(S("window.__app.sc.meas.length") == 2, 'Ctrl+Z — замер вернулся')
+    sel(f'n:{c}'); enter(f'm{kd}', '')
+    # теперь рукой — и вглубь
+    pg.click('button[data-act="arch"]'); S("window.__app.sel.clear(); window.__app.render()")
+    vc = v_of(c); click([vc[0], vc[1], 2700]); drag([vc[0], vc[1], 2700], [vc[0], vc[1] - 250, 2700])
+    check(abs(v_of(c)[1] - (vc[1] - 250)) < 0.5, f'без замера угол тянется и вглубь: {v_of(c)}')
+    check(not errors, f'ошибок нет {errors}')
+    b.close()
+print(f'{sum(ok)}/{len(ok)}')

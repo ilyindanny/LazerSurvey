@@ -161,10 +161,13 @@ test('затянуть в грань: выбранные линии — один
   assert.equal(fillLoop(sc, [...loop].reverse()), null, 'вторая такая же грань не появляется');
 });
 
-test('удаление узла: уносит его линии, грань с этим ребром, связи и замеры; ноль и узел объекта не удаляются', () => {
+test('удаление узла: уносит его линии, грань с этим ребром, связи; замеренный, ноль и узел объекта не удаляются (068)', () => {
   const sc = new Scene(); const W = sc.wall([1000, -1000], [1000, 1000], 2000); const [BL, BR] = sc.faces.get(W)!.loop as [string, string];
   const P = sc.pointOnFace(W, 500, 500); sc.coord(BL, 0, 1100); sc.vector(BL, P, 1, 500);
   const box = sc.box([500, 0, 0], [0, 1, 0], [-1, 0, 0], [100, 100, 100]); sc.zero = { node: BR, dir: BR };
+  assert.deepEqual(deleteNode(sc, BL), { ok: false, reason: 'замер' }, 'замеренный — пока замер не снят');
+  assert.ok(sc.faces.has(W) && sc.meas.length === 2, 'ничего не тронуто');
+  sc.meas = [];                                                        // сняли замеры
   assert.ok(deleteNode(sc, BL).ok);
   assert.ok(!sc.faces.has(W)); assert.equal([...sc.lines.values()].filter(l => l.a === BL || l.b === BL).length, 0); assert.equal(sc.meas.length, 0);
   assert.ok(!deleteNode(sc, BR).ok, 'ноль'); assert.ok(!deleteNode(sc, sc.objs.get(box)!.nodes[0]!).ok, 'узел объекта');

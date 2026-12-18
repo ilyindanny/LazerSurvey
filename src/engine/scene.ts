@@ -252,13 +252,20 @@ export class Scene {
   /**
    * Сдвиг узла рукой: узел встаёт в новое место, его связи прилипания снимаются — и те, где он конец линии, на которой
    * стоит другая точка (решение 065): рукой двигаешь только то, что взял, остальные точки стоят на своих местах.
-   * Сторону от лучей рука ставит заново (067): что узел помнил, стоя на луче, забыто.
+   * Сторону от лучей рука ставит заново (067): что узел помнил, стоя на луче, забыто. Замеренную координату рука не
+   * двигает (068): узел едет только по незамеренным осям; не сдвинулся — ничего не меняется.
    */
   moveNode(id: string, p: V3): void {
-    this.p(id).splice(0, 3, ...p); delete this.nodes.get(id)!.side;
+    const n = this.nodes.get(id); if (!n) throw new Error(`нет узла ${id}`);
+    const q = [...p] as V3; for (const a of this.measuredAxes(id)) q[a] = n.p[a]!;
+    if (q.every((v, a) => v === n.p[a])) return;
+    n.p.splice(0, 3, ...q); delete n.side;
     this.rels = this.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
   }
 
+
+  /** Оси, по которым у узла есть координата-замер (068): их держит число, не рука. */
+  measuredAxes(id: string): Axis[] { return [...new Set(this.meas.filter(m => m.kind === 'coord' && m.node === id).map(m => (m as { axis: Axis }).axis))]; }
 
   // ---------- замеры ----------
   coord(node: string, axis: Axis, value: number, id?: string): string {

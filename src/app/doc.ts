@@ -93,11 +93,17 @@ export function pruneWalls(sc: Scene, walls: WallRec[]): WallRec[] {
   for (;;) { const next = cur.filter(w => wallRegular(sc, w, cur)); if (next.length === cur.length) return next; cur = next; }
 }
 
+/** Высота стены замерена (068): у её верха есть число по высоте — высоту держит число, рукой не меняется. */
+export function wallHeightMeasured(sc: Scene, w: WallRec, walls: WallRec[] = [w]): boolean {
+  return w.top.some(t => ownTop(walls, w, t) && sc.measuredAxes(t).includes(2));
+}
+
 /**
  * Поднять или опустить ровную стену целиком: свой верх встаёт на новую высоту над низом. Стык со старой стеной
  * остаётся на её высоте — первый отрезок новой стены идёт к нему наклонно.
  */
 export function setWallHeight(sc: Scene, w: WallRec, h: number, walls: WallRec[] = [w]): void {
+  if (wallHeightMeasured(sc, w, walls)) return;
   const seats = wallSeats(sc, [w]);
   for (let i = 0; i < w.bottom.length; i++) if (ownTop(walls, w, w.top[i]!)) sc.moveNode(w.top[i]!, add(sc.p(w.bottom[i]!), [0, 0, h]) as V3);
   seat(sc, seats); w.height = h;
@@ -148,7 +154,8 @@ export function seat(sc: Scene, seats: Seat[]): void {
       sc.moveNode(t.n, add(add(A, scale(u, t.d / L)), [0, 0, t.h])); continue;
     }
     const L = norm(e); if (L < 1e-9) continue;
-    const d = Math.min(t.d, L); sc.moveNode(t.n, add(A, scale(e, d / L)));
+    const d = Math.min(t.d, L), at = add(A, scale(e, d / L)); sc.moveNode(t.n, at);
+    if (dist(sc.p(t.n), at) > sc.snapTol) continue;                   // замеренное число держит точку не на кромке (068)
     sc.rels = sc.rels.filter(r => r.a !== t.n || r.kind !== 'on'); sc.rels.push({ kind: 'on', a: t.n, from: t.c, to: t.o, d });
   }
 }

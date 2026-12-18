@@ -2,7 +2,7 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { mergeNodes, detachNode } from '../engine/edit.ts';
 import { horizonAboveFoot, laserPose, placeLaser } from '../engine/laser.ts';
-import { add, dot, type V3 } from '../engine/vec.ts';
+import { add, dist, dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
@@ -16,7 +16,7 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
@@ -182,8 +182,12 @@ export class Input {
       // плоский вид — в плоскости вида на глубине точки; 3D — по осям от прежнего места, по граням, на его уровне
       const f = app.frame(), B = app.B(), s = app.snapAt(x, y, [g.id!, ...(g.pairs ?? [])], g.from, dot(g.from!, B.f));
       if (s) {
-        app.sc.moveNode(g.id!, fromView(f, s.q)); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined; g.on = s.lines;
-        for (const p of g.pairs ?? []) { const v = toView(f, app.sc.p(p)); app.sc.moveNode(p, fromView(f, [s.q[0], s.q[1], v[2]])); }   // угол ровной стены на плане — ребром
+        // угол ровной стены на плане — ребром: замеренное у любого конца ребра (068) держит всё ребро по этой оси
+        const T = fromView(f, s.q), was = app.sc.p(g.id!);
+        for (const p of g.pairs ?? []) for (const a of app.sc.measuredAxes(p)) if (a < 2) T[a] = was[a]!;
+        app.sc.moveNode(g.id!, T); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined; g.on = s.lines;
+        const at = app.sc.p(g.id!); g.held = dist(at, fromView(f, s.q)) > app.sc.snapTol;   // число не пустило туда, куда показал
+        for (const p of g.pairs ?? []) app.sc.moveNode(p, [at[0], at[1], app.sc.p(p)[2]!]);
         seat(app.sc, g.seats ?? []);
       }
       app.render(); return;
@@ -261,6 +265,8 @@ export class Input {
   /** Конец перетаскивания: бросил на точку — соединились; всё движение — один шаг отмены. */
   endDrag(g: NonNullable<Input['gesture']>): void {
     const app = this.app;
+    // число не пустило точку туда, куда показал (068) — она ни с чем не соединяется: она не там
+    if (g.held) { g.onto = undefined; g.on = []; }
     // бросил на линию (059) — линия делится в этой точке и точка с ней соединяется, как с узлом, брошенным на узел
     if (!g.onto && g.on?.length) g.onto = app.joinAt(toView(app.frame(), app.sc.p(g.id!)), g.on) ?? undefined;
     if (g.onto && mergeNodes(app.sc, g.onto, g.id!)) {

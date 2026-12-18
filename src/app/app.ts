@@ -323,9 +323,22 @@ export class App {
     if (v < 0) return 'Число без знака: сторона — та, где точка стоит от луча';
     // сторона — где точка стоит от луча (039); на луче — какую помнит (067), а не помнит — её покажет только рука
     const sign = sideOf(this.sc.nodes.get(id)!, axis);
-    if (!sign && v > 0) return 'Точка стоит на луче: на какую сторону — покажи рукой, сдвинь её';
+    if (!sign && v > 0) return this.measured(id, axis) === null ? 'Точка стоит на луче: на какую сторону — покажи рукой, сдвинь её'
+      : 'Точка замерена на луче: сними замер (сотри число), покажи рукой сторону и введи снова';
+    this.recount(() => this.sc.coord(id, axis, (sign || 1) * v));
+  }
+  /**
+   * Снять замер (068): число по оси уходит, точка остаётся, где стоит, — теперь её держит поле, а рука снова может её
+   * двигать по этой оси. Пересчёт — как после любого числа. Ответ — что не так.
+   */
+  unmeasure(id: string, axis: 0 | 1 | 2): string | void {
+    if (this.measured(id, axis) === null) return;
+    this.recount(() => { this.sc.meas = this.sc.meas.filter(m => !(m.kind === 'coord' && m.node === id && m.axis === axis)); });
+  }
+  /** Поменять замеры и пересчитать — один шаг отмены; сообщения пересчёта — в меню. */
+  private recount(edit: () => void): void {
     let problems: string[] = [];
-    this.change(() => { this.sc.coord(id, axis, (sign || 1) * v); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
+    this.change(() => { edit(); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
     if (problems.length) { const t = problems.join('; '); this.note(t[0]!.toUpperCase() + t.slice(1)); }
   }
   /** Замер точки по оси, если есть. */
@@ -487,7 +500,8 @@ export class App {
       for (const l of lines0) if (!this.sc.lines.has(l.id)) for (const n of [l.a, l.b]) healNode(this.sc, n);
     });
     this.sel.clear();
-    if (reasons.length) this.note(reasons.includes('узел нуля') ? 'Ноль не удаляется — это неподвижный крестик' : `Не удалено: ${reasons.join(', ')}`);
+    const say: Record<string, string> = { 'узел нуля': 'Ноль не удаляется — это неподвижный крестик', 'замер': 'Замеренная точка не удаляется — сначала сними замер в образмерке (сотри число)' };
+    if (reasons.length) this.note([...new Set(reasons)].map(r => say[r] ?? `Не удалено: ${r}`).join('; '));
     this.render();
   }
   orphan(id: string): boolean {

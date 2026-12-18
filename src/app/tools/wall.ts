@@ -3,7 +3,7 @@
 import appCfg from '../../config/app.json' with { type: 'json' };
 import type { App } from '../app.ts';
 import { isPlan } from '../camera.ts';
-import { setWallHeight, type WallRec } from '../doc.ts';
+import { setWallHeight, wallHeightMeasured, type WallRec } from '../doc.ts';
 import type { Field } from '../numbers.ts';
 import type { Snap } from '../snap.ts';
 import { wallSegment } from './ops.ts';
@@ -65,13 +65,17 @@ class WallTool implements Tool {
     if (v <= 0) return 'Высота больше нуля';
     this.height = v; try { localStorage.setItem(WALL_H_KEY, String(v)); } catch { /* не запомнится — не беда */ }
     const w = app.z.walls.find(x => x.id === app.chain?.wall);
+    if (w && w.height !== v && wallHeightMeasured(app.sc, w, app.z.walls)) return MEASURED_H;
     if (w && w.height !== v) app.change(() => setWallHeight(app.sc, w, v, app.z.walls)); else app.render();
   }
 }
 
 function setWallOf(app: App, w: WallRec, v: number): string | void {
   if (v <= 0) return 'Высота больше нуля';
+  if (w.height !== v && wallHeightMeasured(app.sc, w, app.z.walls)) return MEASURED_H;
   if (w.height !== v) app.change(() => setWallHeight(app.sc, w, v, app.z.walls));
 }
+/** Высоту замеренной стены держит число (068). */
+const MEASURED_H = 'Верх стены замерен по высоте — высоту держит число; снять замер можно в образмерке';
 
 export const wallTool = new WallTool();
