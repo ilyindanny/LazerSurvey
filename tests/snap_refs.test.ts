@@ -60,7 +60,7 @@ test('3D: на уровне и на стене — координаты опор
   const s = snap3d(cam, B, [], [], fl.x, fl.y, { from, refs: [from, R], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s.kind, 'track'); nearV(s.q, [2345, 300, 0], 1e-9, 'x — у опорной (она выше), y — по шагу');
   assert.ok(s.guides!.some(([a]) => near3(a, [2345, 900, 0])), 'направляющая по уровню от основания опорной');
-  assert.ok(s.guides!.some(([a, b]) => near3(a, R) && near3(b, [2345, 900, 0])), 'и вниз от самой опорной');
+  assert.ok(s.drops!.some(([a, b]) => near3(a, R) && near3(b, [2345, 900, 0])), 'и вниз от самой опорной');
   const wall = { id: 'w', pts: [[0, -2000, 0], [3000, -2000, 0], [3000, -2000, 2500], [0, -2000, 2500]] as V3[] };
   const w = sc([1711, -2000, 1490]);
   const f = snap3d(cam, B, [], [wall], w.x, w.y, { from, refs: [from, R], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;

@@ -70,6 +70,8 @@ with sync_playwright() as p:
         if not touch:
             hover([Q[0] + U[0] * 15, Q[1] + U[1] * 15, 0]); sn = snap()
             check(sn and sn['kind'] == 'track' and abs((sn['q'][0] - P[0]) * U[0] + (sn['q'][1] - P[1]) * U[1]) < 0.01, f'от точки на стене — перпендикуляр к ней (курсор в 3 пикселях): {sn}')
+            pm = S("({ marks: (window.__app.snap.marks || []).length, par: (window.__app.snap.hl || []).some(h => h.kind === 'par') })")
+            check(pm['marks'] == 1 and not pm['par'], f'перпендикуляр: знак прямого угла у стены, стена не горит как параллель: {pm}')
             pg.screenshot(path=f'{OUT}/sl_perp.png')
         press([Q[0] + U[0] * 15, Q[1] + U[1] * 15, 0])
         nP, nQ = node_at(P), node_at(Q)
@@ -90,7 +92,7 @@ with sync_playwright() as p:
             T = [R[0] + U[0] * 1500, R[1] + U[1] * 1500, 0]
             hover([T[0] + N[0] * 12, T[1] + N[1] * 12, 0]); sn = snap()
             check(sn and sn['kind'] == 'track' and abs(dist_line(sn['q']) - dist_line(R)) < 0.01, f'от точки — параллельно стене (точно на том же расстоянии от неё): {sn}')
-            check(S("(window.__app.snap.hl || []).some(h => !h.own)"), 'стена, параллельно которой идёшь, подсвечена пунктиром')
+            check(S("(window.__app.snap.hl || []).some(h => h.kind === 'par')"), 'стена, параллельно которой идёшь, горит')
             pg.screenshot(path=f'{OUT}/sl_parallel.png')
             pg.keyboard.press('Escape')
             # (г) след опорной точки по оси пересёк стену — точно на пересечении

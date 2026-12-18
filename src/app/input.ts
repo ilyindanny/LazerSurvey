@@ -124,7 +124,7 @@ export class Input {
     }
     if (e.button === 1 || e.button === 2) { this.gesture = { kind: 'pan', x, y, moved: false }; return; }
     const st = app.tool ? app.chainStart() : null;               // начало цепочки до первого отрезка — прицел (кольцо)
-    if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false }; return; } }
+    if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false, from: st }; return; } }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
     if (id) { this.gesture = { kind: 'node', x, y, id, grip: !app.sel.has(`n:${id}`), moved: false, before: zoneToText(app.z), from: toView(app.frame(), app.sc.p(id)) }; return; }
@@ -171,7 +171,7 @@ export class Input {
       g.x = x; g.y = y; app.render(); return;
     }
     if (g.kind === 'start') {                                       // кольцо начала едет с тем же прилипанием
-      const s = g.moved && app.chain ? app.snapAt(x, y) : null;
+      const s = g.moved && app.chain ? app.snapAt(x, y, [], g.from) : null;   // ведёт от того места, где кольцо взял, а не от себя
       if (s && app.chain) { app.chain.q = s.q; app.chain.node = s.node ?? null; app.chain.on = s.lines; app.chain.first = s.node ?? null; app.snap = s; app.render(); }
       return;
     }

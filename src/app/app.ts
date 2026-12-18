@@ -217,7 +217,8 @@ export class App {
    * Куда встанет точка (решения 054, 060). Плоский вид — в рабочей плоскости (глубина depth, обычно — через последнюю
    * точку цепочки или через выбранное): узел на плоскости — соединиться, узел с другой глубины — его проекция; линии —
    * как видно. 3D — узел, ось от предыдущей точки (from), грань, уровень предыдущей точки; линии — лежащие в плоскости.
-   * Ведут опорные точки по направлениям чертежа и линии. exclude — узлы, которые сейчас тянут (точка и едущие с ней —
+   * Ведут опорные точки по направлениям чертежа и линии; что держало точку прошлым движением, держит дальше (hold).
+   * exclude — узлы, которые сейчас тянут (точка и едущие с ней —
    * угол ровной стены на плане): к ним и к их линиям не прилипают, опорными они не становятся — иначе точка цеплялась бы
    * за себя.
    */
@@ -226,7 +227,7 @@ export class App {
     const nodes = this.pts().filter(p => !exclude.includes(p.id)), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
     const segs: Seg[] = [...this.sc.lines.values()].filter(l => !exclude.includes(l.a) && !exclude.includes(l.b)).map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) }));
     this.acquire(nodes, x, y);
-    const ctx = { refs: this.refPts(prev, exclude), segs, step, nodePx, trackPx: this.snapPx(appCfg.snapTrackPx), linePx: this.snapPx(appCfg.snapLinePx) };
+    const ctx = { refs: this.refPts(prev, exclude), segs, step, nodePx, trackPx: this.snapPx(appCfg.snapTrackPx), linePx: this.snapPx(appCfg.snapLinePx), hold: this.snap?.keys };
     if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { ...ctx, prev, grid: true });
     return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { ...ctx, from: prev, axisPx: this.snapPx(appCfg.snapAxisPx) });
   }
@@ -320,7 +321,7 @@ export class App {
     for (const w of this.z.walls) w.bottom.forEach((b, i) => { const t = w.top[i]; if (b === id && t) out.push(t); if (t === id) out.push(b); });
     return [...new Set(out)].filter(x => x !== id);
   }
-  endChain(): void { this.chain = null; this.held.clear(); this.aim = null; if (this.edit.key === 'len') this.edit.close(); this.render(); }
+  endChain(): void { this.chain = null; this.held.clear(); this.aim = null; this.snap = null; if (this.edit.key === 'len') this.edit.close(); this.render(); }
 
   /** Начало цепочки: выбор сбрасывается — дальше выбрано то, что рисуешь. */
   startChain(s: Snap): void {

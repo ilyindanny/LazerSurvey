@@ -11,12 +11,14 @@ export interface Poly { id: string; pts: V3[] }
 /**
  * Точка для рисования и перетаскивания. node — стоящий узел (соединиться с ним); proj — проекция узла с другой глубины
  * на рабочую плоскость (новая точка, с тем узлом не соединена); axis — по оси от предыдущей точки (axis: 0 вдоль,
- * 1 вглубь, 2 высота); track — на плоскости, по направляющей (опорной точки, параллели, продолжения); line — на линии
- * чертежа (lines — какие линии разделить, чтобы точка с ними соединилась; hl — подсветить); face — на грани; grid — по
- * шагу сетки; free — как есть; held — точка шага по набранным числам, aim — куда показывает указатель (решение 055).
- * guides — направляющие: отрезки от того, что ведёт (решения 054, 059).
+ * 1 вглубь, 2 высота); track — на плоскости, по направляющей; line — на линии чертежа (lines — какие линии разделить,
+ * чтобы точка с ними соединилась); face — на грани; grid — по шагу сетки; free — как есть; held — точка шага по
+ * набранным числам, aim — куда показывает указатель (решение 055). Что видно (решения 054, 060): guides — направляющие
+ * (от опорной точки к точке, рисуются навылет в обе стороны), drops — от опорной точки на плоскость, hl — линии
+ * (на которой точка, вдоль которой идёшь, что ведёт проекцией), marks — знаки прямого угла. keys — что держит точку
+ * сейчас: следующее движение держит их дальше (onPlane, hold).
  */
-export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'track' | 'line' | 'face' | 'grid' | 'free' | 'held'; axis?: 0 | 1 | 2; of?: string; guides?: [V3, V3][]; aim?: V3; lines?: string[]; hl?: Lit[] }
+export interface Snap { q: V3; node?: string; kind: 'node' | 'proj' | 'axis' | 'track' | 'line' | 'face' | 'grid' | 'free' | 'held'; axis?: 0 | 1 | 2; of?: string; guides?: [V3, V3][]; drops?: [V3, V3][]; aim?: V3; lines?: string[]; hl?: Lit[]; marks?: Square[]; keys?: string[] }
 
 /** Точка на луче взгляда под курсором, где он пересекает плоскость n·p = c (null — луч вдоль плоскости или за спиной). */
 export function rayPlane(cam: Cam, B: Basis, x: number, y: number, n: V3, c: number): V3 | null {
@@ -50,8 +52,15 @@ export function through(q: V3, ls: { id: string; a: V3; b: V3 }[]): { id: string
   return ls.filter(l => { const u = sub(l.b, l.a), L2 = dot(u, u), t = L2 > 1e-12 ? dot(sub(q, l.a), u) / L2 : 0;
     return t >= 0 && t <= 1 && norm(sub(q, add(l.a, scale(u, t)))) <= 0.5; });
 }
-/** Подсветка линии: own — точка с ней соединится (сплошная), иначе линия ведёт — направлением или проекцией (пунктир). */
-export interface Lit { a: V3; b: V3; own: boolean }
+/**
+ * Подсветка линии (решение 060): on — точка на ней и с ней соединится; par — идёшь параллельно ей (линия горит сама);
+ * see — линия с другой глубины ведёт проекцией.
+ */
+export interface Lit { a: V3; b: V3; kind: 'on' | 'par' | 'see' }
+/** Знак прямого угла: в точке at между линией (u) и перпендикуляром к ней (v), u и v — единичные. */
+export interface Square { at: V3; u: V3; v: V3 }
+/** Во сколько раз дальше порога держит направляющая или линия, которая уже держит точку: пальцем не соскакиваешь. */
+const HOLD = 2;
 /**
  * Направление чертежа (решение 060): ось мира или направление линий — само и поперёк (в плоскости). par — линии вдоль
  * него, perp — поперёк (у осей — нет): показываются те, что вдоль, а нет таких — те, что поперёк.
@@ -76,8 +85,11 @@ export function drawDirs(axes: V3[], segs: Seg[], n: V3 | null, flat: boolean): 
   return out;
 }
 
-/** Что ведёт точку на плоскости (решения 054, 060): опорные точки, линии чертежа, шаг сетки, пороги на экране. */
-export interface PlaneCtx { refs: V3[]; segs?: Seg[]; flat?: boolean; step: number; trackPx: number; linePx?: number }
+/**
+ * Что ведёт точку на плоскости (решения 054, 060): опорные точки, линии чертежа, шаг сетки, пороги на экране; hold —
+ * что держало точку прошлым движением (Snap.keys): держит до HOLD порогов.
+ */
+export interface PlaneCtx { refs: V3[]; segs?: Seg[]; flat?: boolean; step: number; trackPx: number; linePx?: number; hold?: string[] }
 /**
  * Носитель — прямая или отрезок на плоскости, на который может лечь точка: o + d·t, t в [lo, hi]. Шаг на нём: вдоль оси
  * мира — от нуля, как везде; косой — от ближнего якоря (опорная точка, концы линии). from — опорная точка, от которой он
@@ -93,7 +105,7 @@ interface Carrier { o: V3; d: V3; lo: number; hi: number; anchors: number[]; px:
  * Геометрия сильнее сетки. На плоском виде линии — как видно (с другой глубины ведут, но не соединяются); в 3D — лежащие
  * в плоскости.
  */
-export function onPlane(cam: Cam, B: Basis, raw: V3, n: V3, axes: V3[], c: PlaneCtx): { q: V3; kind: 'line' | 'track' | 'grid' | 'free'; guides: [V3, V3][]; lines: string[]; hl: Lit[] } {
+export function onPlane(cam: Cam, B: Basis, raw: V3, n: V3, axes: V3[], c: PlaneCtx): { q: V3; kind: 'line' | 'track' | 'grid' | 'free'; guides: [V3, V3][]; drops: [V3, V3][]; lines: string[]; hl: Lit[]; marks: Square[]; keys: string[] } {
   const toP = (v: V3) => sub(v, scale(n, dot(sub(v, raw), n)));          // на плоскость вдоль нормали (плоский вид — как видно)
   const onIt = (v: V3) => Math.abs(dot(sub(v, raw), n)) <= 1;
   const axisOf = (d: V3) => axes.findIndex(e => Math.abs(dot(e, d)) > 1 - 1e-9);
@@ -113,17 +125,28 @@ export function onPlane(cam: Cam, B: Basis, raw: V3, n: V3, axes: V3[], c: Plane
     return Math.hypot(a.x + t * ex - S.x, a.y + t * ey - S.y);
   };
   const rank = (k: Carrier) => (k.line ? (k.line.own ? 0 : 1) : 2);
+  const keyOf = (k: Carrier) => (k.line ? `l:${k.line.id}` : `t:${[...k.from!, ...k.d].map(v => Math.round(v * 1e4)).join(',')}`);
+  const hold = new Set(c.hold ?? []);
+  for (const k of cs) if (hold.has(keyOf(k))) k.px *= HOLD;               // уже держит — держит дальше
   const near = cs.map(k => ({ k, d: scrDist(k) })).filter(x => x.d <= x.k.px).sort((a, b) => (Math.abs(a.d - b.d) > 0.5 ? a.d - b.d : rank(a.k) - rank(b.k)));
   // точка соединится со всеми линиями плоскости, на которых оказалась (как бы ни встала); они — сплошной подсветкой
   const own = lines.filter(l => l.own);
   const result = (q: V3, used: Carrier[]) => {
-    const guides: [V3, V3][] = [], on = through(q, own), hl: Lit[] = on.map(l => ({ a: l.a, b: l.b, own: true }));
+    const on = through(q, own), hl: Lit[] = on.map(l => ({ a: l.a, b: l.b, kind: 'on' as const }));
+    const guides: [V3, V3][] = [], drops: [V3, V3][] = [], marks: Square[] = [];
     for (const k of used) {
-      if (k.line) { if (!k.line.own) hl.push({ a: at(k, k.lo), b: at(k, k.hi), own: false }); continue; }
-      for (const [a, b] of k.dir!.par.length ? k.dir!.par : k.dir!.perp) hl.push({ a, b, own: false });   // линии, что дали направление
-      const F = k.from!, foot = toP(F); guides.push([foot, q]); if (norm(sub(foot, F)) > 0.5) guides.push([F, foot]);
+      if (k.line) { if (!k.line.own) hl.push({ a: at(k, k.lo), b: at(k, k.hi), kind: 'see' }); continue; }
+      const R = k.from!, foot = toP(R), D = k.dir!;
+      guides.push([foot, q]); if (norm(sub(foot, R)) > 0.5) drops.push([R, foot]);
+      for (const [a, b] of D.par) hl.push({ a, b, kind: 'par' });       // параллельно — линия горит сама
+      for (const [a, b] of D.perp) {                                     // поперёк — перпендикуляр от линии и знак прямого угла
+        const A = toP(a), Z = toP(b), L = norm(sub(Z, A)), u = scale(sub(Z, A), 1 / L), t = dot(sub(foot, A), u);
+        if (t < -0.5 || t > L + 0.5) continue;                           // перпендикуляр мимо самой линии
+        const F = add(A, scale(u, t)), v = sub(q, F); if (norm(sub(F, foot)) > 0.5 && !guides.some(([g]) => norm(sub(g, F)) <= 0.5)) guides.push([F, foot]);
+        if (norm(v) > 0.5 && !marks.some(m => norm(sub(m.at, F)) <= 0.5)) marks.push({ at: F, u: t > L / 2 ? scale(u, -1) : u, v: unit(v) });   // низ и верх стены — один знак
+      }
     }
-    return { q, kind: used.some(k => k.line) ? 'line' as const : 'track' as const, guides, lines: on.map(l => l.id), hl };
+    return { q, kind: used.some(k => k.line) ? 'line' as const : 'track' as const, guides, drops, lines: on.map(l => l.id), hl, marks, keys: used.map(keyOf) };
   };
   let best: { q: V3; d: number; ks: Carrier[] } | null = null;           // пересечение двух носителей у курсора
   for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
@@ -151,8 +174,8 @@ export function onPlane(cam: Cam, B: Basis, raw: V3, n: V3, axes: V3[], c: Plane
 }
 
 /** Снимок прилипания из точки на плоскости. */
-const fromPlane = (r: ReturnType<typeof onPlane>, kind: Snap['kind']): Snap =>
-  ({ q: r.q, kind, guides: r.guides, ...(r.lines.length ? { lines: r.lines } : {}), ...(r.hl.length ? { hl: r.hl } : {}) });
+const fromPlane = (r: ReturnType<typeof onPlane>, kind: Snap['kind']): Snap => ({ q: r.q, kind, guides: r.guides,
+  ...(r.drops.length ? { drops: r.drops } : {}), ...(r.lines.length ? { lines: r.lines } : {}), ...(r.hl.length ? { hl: r.hl } : {}), ...(r.marks.length ? { marks: r.marks } : {}), ...(r.keys.length ? { keys: r.keys } : {}) });
 
 /**
  * Какой из узлов у курсора (решение 060): ближе px на экране; из них — тот, к которому линия от предыдущей точки ляжет
@@ -186,7 +209,7 @@ export function snapPoint(cam: Cam, B: Basis, nodes: Pt[], x: number, y: number,
   const other = pickNode(cam, B, nodes.map(p => ({ p, q: add(p.q, scale(B.f, workD - dot(p.q, B.f))) })), x, y, opts.nodePx, workD, opts.prev, dirs, B.f);
   if (other) {
     const on = through(other.q, segs.filter(l => onW(l.a) && onW(l.b)));
-    return { q: other.q, kind: 'proj', of: other.p.id, ...(on.length ? { lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, own: true })) } : {}) };
+    return { q: other.q, kind: 'proj', of: other.p.id, ...(on.length ? { lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, kind: 'on' as const })) } : {}) };
   }
   if (!opts.grid) return null;
   const r = onPlane(cam, B, unproject(cam, B, x, y, workD), B.f, [B.r, B.u], { ...opts, flat: true });
@@ -230,14 +253,14 @@ export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number
         if (s < -1e-9 || s > 1 + 1e-9 || Math.abs(t) < 0.5 || norm(sub(q, add(l.a, scale(u, s)))) > 0.5) continue;
         const p = scr(q), d = px(p, at); if (p.z > NEAR_MM && d <= linePx && (!hit || d < hit.d)) hit = { q, d };
       }
-      if (hit) { const on = through(hit.q, segs); return { q: hit.q, kind: 'line', axis: b.k, lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, own: true })), guides: [] }; }
+      if (hit) { const on = through(hit.q, segs); return { q: hit.q, kind: 'line', axis: b.k, lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, kind: 'on' as const })), guides: [] }; }
       let ref: V3 | null = null, dr = Infinity;
       for (const R of opts.refs) {                                    // длина до уровня опорной точки по этой оси
         const tR = R[b.k] - from[b.k], pR = scr(add(from, scale(e, tR))), d = px(pR, at);
         if (Math.abs(tR) > 0.5 && pR.z > NEAR_MM && d <= opts.trackPx && d < dr) { ref = R; dr = d; }
       }
       const t = ref ? ref[b.k] - from[b.k] : step > 0 ? Math.round(b.t / step) * step : b.t, q = add(from, scale(e, t)), on = through(q, segs);
-      return { q, kind: 'axis', axis: b.k, guides: ref ? [[ref, q]] : [], ...(on.length ? { lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, own: true })) } : {}) };
+      return { q, kind: 'axis', axis: b.k, guides: ref ? [[ref, q]] : [], ...(on.length ? { lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, kind: 'on' as const })) } : {}) };
     }
   }
   const at = (raw: V3 | null, nn: V3, kind: 'face' | 'plane'): Snap | null => {

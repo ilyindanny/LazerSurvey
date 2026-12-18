@@ -1,7 +1,7 @@
 // Рисование чертежа на canvas: сетка проекции, грани с отпечатками лучей, линии, узлы, лазер, крестик нуля, выделение,
 // прилипание.
 import { FLAT_MM, flatness, type Scene } from '../engine/scene.ts';
-import { add, cross, dot, scale, sub, unit, type V3 } from '../engine/vec.ts';
+import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { toView, type ViewFrame } from '../engine/view.ts';
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import { clipPoly, clipSeg, NEAR_MM, project, type Basis, type Cam } from './camera.ts';
@@ -11,7 +11,7 @@ export type Colors = Record<string, string>;
 /** Цвета осей вида — как у лазера: вдоль (x) — зелёная, вглубь (y) — синяя, высота (z) — сиреневая. */
 const AXIS_COLOR = ['greenAxis', 'blueAxis', 'heightTriangle'] as const;
 /** Насколько направляющая идёт навылет за точку (пиксели): видно, куда она ведёт, и под пальцем. */
-const GUIDE_OVER_PX = 40;
+const GUIDE_OVER_PX = 120;
 /** Отпечатки лучей на полу чертежа (не грань): ключ в LaserDraw.prints. */
 export const FLOOR_PRINTS = '#floor';
 /** Цвета лучей лазера по номеру его оси: синий, зелёный, горизонт. */
@@ -143,14 +143,27 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // прилипание и резинка
   if (st.snap && seen(st.snap.q)) {
     const s = P(st.snap.q);
-    for (const h of st.snap.hl ?? []) {                              // линия: сплошная — точка с ней соединится; пунктир — ведёт (направлением, проекцией)
-      ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = h.own ? 3 : 2; if (!h.own) ctx.setLineDash([7, 4]); line(h.a, h.b); ctx.setLineDash([]);
+    const m = st.mark;                                               // пальцем всё крупнее — в экранных пунктах
+    for (const h of st.snap.hl ?? []) {                              // линия: на ней (соединится) и вдоль неё — горит; с другой глубины — пунктир
+      ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = (h.kind === 'see' ? 2 : 3) * m; if (h.kind === 'see') ctx.setLineDash([7 * m, 4 * m]);
+      line(h.a, h.b); ctx.setLineDash([]);
     }
-    for (const [a, b] of st.snap.guides ?? []) {                     // направляющие — от того, что ведёт, и навылет за точку; вдоль оси — в её цвете
-      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0]!, d[1]!, d[2]!); if (L < 1e-6) continue;
+    for (const [a, b] of st.snap.guides ?? []) {                     // направляющая — через опорную и точку, навылет в обе стороны; вдоль оси — в её цвете
+      const d = sub(b, a), L = norm(d); if (L < 1e-6) continue;
       const k = d.findIndex(v => Math.abs(v) > L * (1 - 1e-6)), pa = P(a), pb = P(b), Lp = Math.hypot(pb.x - pa.x, pb.y - pa.y);
-      const end = Lp > 1e-6 ? add(b, scale(d as V3, (GUIDE_OVER_PX * st.mark) / Lp)) : b;
-      ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1.2; ctx.setLineDash([3, 4]); line(a, end); ctx.setLineDash([]);
+      const o = Lp > 1e-6 ? scale(d, (GUIDE_OVER_PX * m) / Lp) : ([0, 0, 0] as V3);
+      ctx.strokeStyle = k >= 0 ? c[AXIS_COLOR[k]!]! : c.snapGuide!; ctx.lineWidth = 1.8 * m; ctx.setLineDash([8 * m, 5 * m]); line(sub(a, o), add(b, o)); ctx.setLineDash([]);
+    }
+    ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.2 * m; ctx.setLineDash([3 * m, 4 * m]);
+    for (const [a, b] of st.snap.drops ?? []) line(a, b);              // от опорной точки на плоскость
+    ctx.setLineDash([]);
+    for (const sq of st.snap.marks ?? []) {                          // перпендикуляр — знак прямого угла у линии
+      if (!seen(sq.at)) continue;
+      const p = P(sq.at), pu = P(add(sq.at, sq.u)), pv = P(add(sq.at, sq.v)), S = 12 * m;
+      const du = Math.hypot(pu.x - p.x, pu.y - p.y), dv = Math.hypot(pv.x - p.x, pv.y - p.y); if (du < 1e-9 || dv < 1e-9) continue;
+      const ux = ((pu.x - p.x) / du) * S, uy = ((pu.y - p.y) / du) * S, vx = ((pv.x - p.x) / dv) * S, vy = ((pv.y - p.y) / dv) * S;
+      ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2 * m; ctx.beginPath();
+      ctx.moveTo(p.x + ux, p.y + uy); ctx.lineTo(p.x + ux + vx, p.y + uy + vy); ctx.lineTo(p.x + vx, p.y + vy); ctx.stroke();
     }
     if (st.snap.kind === 'held' && st.snap.aim) {                  // числа шага держат точку; указатель показывает направление
       ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); line(st.snap.q, st.snap.aim); ctx.setLineDash([]);
@@ -158,14 +171,14 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     }
     if (st.snap.axis !== undefined && st.prev) {                    // по оси — след оси в её цвете через всё поле
       const e: V3 = [0, 0, 0]; e[st.snap.axis] = 1e6;                  // далеко в обе стороны — видно до горизонта, за спиной отсечено
-      ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); line(add(st.prev, scale(e, -1)), add(st.prev, e)); ctx.setLineDash([]);
+      ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1.2 * m; ctx.setLineDash([6 * m, 4 * m]); line(add(st.prev, scale(e, -1)), add(st.prev, e)); ctx.setLineDash([]);
     }
-    if (st.from) { ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.4; ctx.setLineDash([6, 4]); line(st.from, st.snap.q); ctx.setLineDash([]); }
+    if (st.from) { ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.4 * m; ctx.setLineDash([6 * m, 4 * m]); line(st.from, st.snap.q); ctx.setLineDash([]); }
     // к узлу — соединится (сплошное кольцо); проекция узла с другой глубины — не соединится (пунктирное)
-    ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5; if (st.snap.kind === 'proj') ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * m; if (st.snap.kind === 'proj') ctx.setLineDash([3 * m, 3 * m]);
     ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
   }
-  ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.5;                // опорные точки — плюсом, как в AutoCAD
+  ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.5 * st.mark;      // опорные точки — плюсом, как в AutoCAD
   for (const r of st.refs.filter(seen)) { const p = P(r), m = 4 * st.mark; ctx.beginPath(); ctx.moveTo(p.x - m, p.y); ctx.lineTo(p.x + m, p.y); ctx.moveTo(p.x, p.y - m); ctx.lineTo(p.x, p.y + m); ctx.stroke(); }
   if (st.start && seen(st.start)) {                                  // начало цепочки — поверх нуля, чтобы видно было и на нём
     const p = P(st.start); ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * st.mark, 0, Math.PI * 2); ctx.stroke();
