@@ -54,10 +54,12 @@ export type Meas =
   | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean };
 
 /**
- * Ноль автора: узел нуля и узел, задающий первую полосу (фронт). Нужен только для вида. angle — поворот чертежа на
- * экране относительно лучей лазера (радианы), пока фронт не задан узлом: так чертёж стоит, когда лазер поворачивают.
+ * Ноль автора (решение 069) — только знак вида, не точка чертежа: at — где он в системе лазера, angle — поворот вида
+ * относительно лучей (радианы). От него стоит сцена на экране и считается DXF. Ничего в нём не выбирается.
  */
-export interface Zero { node: string; dir: string; angle?: number }
+export interface Zero { at: V3; angle: number }
+/** Ноль в записи до 069: узел чертежа (и узел фронта). */
+interface ZeroOld { node: string; dir?: string; angle?: number }
 
 /**
  * Лазер (research/016-laser): в математике он — ноль, его лучи — оси. Здесь — только как стоит сам прибор: на сколько
@@ -69,7 +71,7 @@ export interface Laser { turn: number }
 /** Чертёж в виде данных — для хранения и отмены. */
 export interface SceneData {
   format: 'laser-survey-scene'; version: 1; seq: number;
-  nodes: ([string, V3] | [string, V3, V3])[]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero; laser?: Laser;
+  nodes: ([string, V3] | [string, V3, V3])[]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero | ZeroOld; laser?: Laser;
 }
 
 export class Scene {
@@ -94,7 +96,7 @@ export class Scene {
     for (const [k, f] of this.faces) s.faces.set(k, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const [k, o] of this.objs) s.objs.set(k, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
     s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
-    if (this.zero) s.zero = { ...this.zero };
+    if (this.zero) s.zero = { at: [...this.zero.at] as V3, angle: this.zero.angle };
     s.laser = { ...this.laser }; s.seq = this.seq; s.snapTol = this.snapTol;
     return s;
   }
@@ -113,7 +115,12 @@ export class Scene {
     for (const f of d.faces) s.faces.set(f.id, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const o of d.objs) s.objs.set(o.id, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
     s.rels = d.rels.map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
-    if (d.zero) s.zero = { ...d.zero };
+    if (d.zero && 'at' in d.zero) s.zero = { at: [d.zero.at[0], d.zero.at[1], d.zero.at[2]], angle: d.zero.angle };
+    else if (d.zero) {                                                   // до 069 ноль был узлом: знак встаёт туда же, узел остаётся узлом
+      const z = d.zero, o = s.nodes.get(z.node)?.p ?? [0, 0, 0], q = z.dir && z.dir !== z.node ? s.nodes.get(z.dir)?.p : undefined;
+      const h = q ? [q[0] - o[0], q[1] - o[1]] : null, dirOk = !!h && Math.hypot(h[0]!, h[1]!) > 1e-6;
+      s.zero = { at: [o[0], o[1], o[2]], angle: dirOk ? Math.atan2(-h![0]!, h![1]!) : z.angle ?? 0 };
+    }
     if (d.laser) s.laser = { ...d.laser };
     return s;
   }

@@ -8,7 +8,7 @@ import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, healNode, mergeNodes, splitLine, weldNodes } from '../engine/edit.ts';
 import { solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
-import { FLAT_MM, flatness, inPolygon, sideOf, type Scene } from '../engine/scene.ts';
+import { FLAT_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
@@ -155,10 +155,10 @@ export class App {
     const fr = this.frame();
     return [...this.sc.faces.values()].map(f => f.loop.map(id => toView(fr, this.sc.p(id)))).filter(P => norm(newell(P)) > 1e-6).map(P => ({ n: unit(newell(P)), p: P[0]! }));
   }
-  /** Части выбранного: его узлы (у линии — концы, у грани — углы) и линии (у грани — рёбра); конец линии в нуле — тоже ручка. */
+  /** Части выбранного: его узлы (у линии — концы, у грани — углы) и линии (у грани — рёбра). */
   parts(): Parts {
     const nodes = new Set<string>(), lines = new Set<string>();
-    for (const id of this.selIds('n')) if (id !== this.sc.zero?.node) nodes.add(id);
+    for (const id of this.selIds('n')) nodes.add(id);
     for (const id of this.selIds('l')) { const l = this.sc.lines.get(id)!; lines.add(id); nodes.add(l.a); nodes.add(l.b); }
     for (const id of this.selIds('f')) {
       const loop = this.sc.faces.get(id)!.loop;
@@ -413,7 +413,7 @@ export class App {
    */
   hits(x: number, y: number, own: boolean): Hit[] {
     const B = this.B();
-    const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B), skip: this.sc.zero?.node });
+    const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B) });
     // образмерка (030, 066): берутся точки — их числа — и плоскость, стена целиком, чтобы открыть на неё «Орто»; контур
     // не правится, линии и лазер не берутся
     if (!this.arch) return list.filter(h => h.kind === 'face' || h.kind === 'node');
@@ -453,7 +453,11 @@ export class App {
   /** Где на экране точка вида (для проверок в браузере): с перспективой, как её рисует render. */
   screenOf(q: V3): [number, number] { const p = project(this.cam, this.B(), q); return [p.x, p.y]; }
   /** Рамка выбора по экранным точкам (snap.ts, boxPick). */
-  boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] { return this.arch ? boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1) : []; }
+  boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] {
+    if (!this.arch) return [];
+    const free = this.pts().filter(p => this.orphan(p.id));                  // свободные точки рамка тоже берёт (069)
+    return boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1, free);
+  }
   /** Что под курсором: первое из списка, части выбранного — первыми. */
   pickAt(x: number, y: number): Hit | null { return this.hits(x, y, true)[0] ?? null; }
   /**
@@ -482,35 +486,52 @@ export class App {
     return { cells: flatCells(this.sc, ls), bent: !!loop && flatness(loop.map(id => this.sc.p(id))) > FLAT_MM };
   }
 
-  /** Есть что удалить: что-то выбрано, кроме нуля и лазера (они не удаляются). */
-  deletable(): boolean { return this.arch && [...this.sel].some(k => this.exists(k) && k !== `n:${this.sc.zero?.node}` && k !== LASER_KEY); }
+  /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — замеры выбранных точек (069). */
+  deletable(): boolean {
+    if (!this.arch) return this.selIds('n').some(id => this.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)));
+    return [...this.sel].some(k => this.exists(k) && k !== LASER_KEY);
+  }
 
+  /**
+   * Удалить (069). В архитектуре — выбранное и то, что на нём висело (концы ушедших линий без линий и граней), вместе с
+   * их замерами: в меню сказано, сколько замеров ушло, Ctrl+Z вернёт. В образмерке чертёж не трогается — снимаются
+   * замеры выбранных точек (числа удаляются там, где живут), и пересчёт.
+   */
   deleteSelected(): void {
     if (!this.sel.size) return;
-    if (!this.arch) { this.note('В образмерке чертёж не удаляется — это в «Архитектуре»'); return; }
+    if (!this.arch) { this.unmeasurePoints(this.selIds('n')); return; }
     if (this.sel.size === 1 && this.sel.has(LASER_KEY)) { this.note('Лазер не удаляется: от него меряется всё'); return; }
-    const reasons: string[] = [];
+    const reasons: string[] = [], m0 = this.sc.meas.length;
     this.change(() => {
-      const lines0 = [...this.sc.lines.values()].map(l => ({ ...l }));
+      const lines0 = [...this.sc.lines.values()].map(l => ({ ...l })), faces0 = [...this.sc.faces.values()].map(f => ({ id: f.id, loop: [...f.loop] }));
       for (const k of this.sel) if (k.startsWith('f:')) deleteFace(this.sc, k.slice(2));       // грань уходит, линии остаются
       for (const k of this.sel) if (k.startsWith('l:') && this.sc.lines.has(k.slice(2))) deleteLine(this.sc, k.slice(2));   // граница внутри плоскости — грани слились (061)
       for (const k of this.sel) if (k.startsWith('n:') && this.sc.nodes.has(k.slice(2))) { const r = deleteNode(this.sc, k.slice(2)); if (!r.ok && r.reason) reasons.push(r.reason); }
-      // у концов ушедших линий: узел без линий, граней и замеров ничего не значит; узел, что только делил прямую, — срастается
-      for (const id of [...this.sc.nodes.keys()]) if (this.orphan(id)) deleteNode(this.sc, id);
+      // что висело на ушедшем: конец линии или угол грани без линий и граней — уходит; узел, что только делил прямую, — срастается
+      const gone = [...lines0.filter(l => !this.sc.lines.has(l.id)).flatMap(l => [l.a, l.b]), ...faces0.filter(f => !this.sc.faces.has(f.id)).flatMap(f => f.loop)];
+      for (const id of new Set(gone)) if (this.orphan(id)) deleteNode(this.sc, id);
       for (const l of lines0) if (!this.sc.lines.has(l.id)) for (const n of [l.a, l.b]) healNode(this.sc, n);
     });
     this.sel.clear();
-    const say: Record<string, string> = { 'узел нуля': 'Ноль не удаляется — это неподвижный крестик', 'замер': 'Замеренная точка не удаляется — сначала сними замер в образмерке (сотри число)' };
-    if (reasons.length) this.note([...new Set(reasons)].map(r => say[r] ?? `Не удалено: ${r}`).join('; '));
+    const lost = m0 - this.sc.meas.length, say: string[] = [...new Set(reasons)].map(r => `Не удалено: ${r}`);
+    if (lost > 0) say.push(`Вместе с удалённым ушли замеры: ${lost}. Ctrl+Z — вернуть`);
+    if (say.length) this.note(say.join('; '));
     this.render();
   }
+  /** Снять все замеры точек (069): координаты и векторы с ними; пересчёт — один шаг отмены. */
+  unmeasurePoints(ids: string[]): void {
+    const has = (m: Meas) => (m.kind === 'coord' ? ids.includes(m.node) : ids.includes(m.from) || ids.includes(m.to)), n = this.sc.meas.filter(has).length;
+    if (!n) { this.note(ids.length ? 'У выбранного замеров нет' : 'В образмерке «Удалить» снимает замеры точек — выбери точку; чертёж удаляется в «Архитектуре»'); return; }
+    this.notice = ''; this.recount(() => { this.sc.meas = this.sc.meas.filter(m => !has(m)); });
+    if (!this.notice) this.note(`Снято замеров: ${n}. Ctrl+Z — вернуть`);
+  }
+  /** Узел ничего не держит: ни линий, ни граней, ни объекта — висел на удалённом. */
   orphan(id: string): boolean {
-    const sc = this.sc;
-    if (sc.zero?.node === id) return false;
+    const sc = this.sc; if (!sc.nodes.has(id)) return false;
     for (const l of sc.lines.values()) if (l.a === id || l.b === id) return false;
     for (const f of sc.faces.values()) if (f.loop.includes(id) || f.inner.includes(id)) return false;
     for (const o of sc.objs.values()) if (o.nodes.includes(id)) return false;
-    return !sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id));
+    return true;
   }
 
   note(t: string): void { this.notice = t; this.panel.renderMenu(); }

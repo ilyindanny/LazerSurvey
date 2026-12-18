@@ -337,7 +337,7 @@ export function pickList(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], faces: Po
  * налево — всё, что рамка задела. Берёт линии и грани (их узлы — ручки) — всё, что в ней, и срезанное тоже: разрез
  * решает, что видно и что касание берёт первым, но не прячет от рамки (иначе «выбрал всё и удалил» оставляло части).
  */
-export function boxPick(cam: Cam, B: Basis, segs: Seg[], faces: Poly[], x0: number, y0: number, x1: number, y1: number): Hit[] {
+export function boxPick(cam: Cam, B: Basis, segs: Seg[], faces: Poly[], x0: number, y0: number, x1: number, y1: number, free: Pt[] = []): Hit[] {
   const crossing = x1 < x0, l = Math.min(x0, x1), r = Math.max(x0, x1), t = Math.min(y0, y1), b = Math.max(y0, y1);
   const inR = (p: { x: number; y: number }) => p.x >= l && p.x <= r && p.y >= t && p.y <= b;
   const cross = (p: { x: number; y: number }, q: { x: number; y: number }, a: { x: number; y: number }, c: { x: number; y: number }) => {
@@ -356,6 +356,9 @@ export function boxPick(cam: Cam, B: Basis, segs: Seg[], faces: Poly[], x0: numb
     const inside = (x: number, y: number) => { let k = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i]!, c = P[j]!; if ((a.y > y) !== (c.y > y) && x < ((c.x - a.x) * (y - a.y)) / (c.y - a.y) + a.x) k = !k; } return k; };
     const hit = crossing ? P.some((p, i) => segHits(p, P[(i + 1) % P.length]!)) || inside((l + r) / 2, (t + b) / 2) : P.every(inR);
     if (hit) out.push({ kind: 'face', id: f.id });
+  }
+  for (const p of free) {                                           // свободные точки (ни линий, ни граней, 069): внутри рамки
+    const s = project(cam, B, p.q); if (s.z > NEAR_MM && inR(s)) out.push({ kind: 'node', id: p.id });
   }
   return out;
 }

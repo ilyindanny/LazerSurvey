@@ -17,6 +17,7 @@
 import { buildGraph, FaceDeformer, FIELD, innerAnchorOf, minimalRotation, ObjDeformer, solveDepth, type Deformer, type FieldCfg, type FieldGraph, type GlueTarget } from './field.ts';
 import { to2 } from './scene.ts';
 import { BEAM_MM, sideOf, type Axis, type Meas, type Scene } from './scene.ts';
+import { keepView } from './view.ts';
 import { add, dist, dot, mean, mv, scale, type M3, type V3 } from './vec.ts';
 
 export interface Check { meas: string; kind: 'coord' | 'vector'; expected: number; actual: number; diff: number }
@@ -155,10 +156,8 @@ export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; repo
   }
   const sc = r.scene, problems = [...r.problems];
   const list = [...stops].map(k => ({ node: k.slice(k.indexOf(':') + 1), beam: Number(k[0]) as Axis }));
-  for (const b of [0, 1, 2] as Axis[]) {
-    const n = list.filter(x => x.beam === b).length;
-    if (n) problems.push(`упёрлись в луч «${BEAM_NAME[b]}»: ${points(n)} — числа толкали их на другую сторону, они стоят на луче`);
-  }
+  const by = ([0, 1, 2] as Axis[]).map(b => [b, list.filter(x => x.beam === b).length] as const).filter(([, n]) => n);
+  if (by.length) problems.push(`упёрлись в луч: ${by.map(([b, n]) => `${BEAM_NAME[b]} — ${points(n)}`).join(', ')} (числа толкали за луч, стоят на нём)`);
   for (const k of crossed(r).byNumbers) problems.push(`точка ${k.slice(k.indexOf(':') + 1)}: по числам она за лучом «${BEAM_NAME[Number(k[0])]}», на чертеже — с другой стороны`);
   // на луче узел помнит сторону, какой её поставила рука
   for (const n of sc.nodes.values()) {
@@ -166,6 +165,7 @@ export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; repo
     const keep = [0, 1, 2].map(a => (Math.abs(n.p[a]!) <= BEAM_MM ? s[a]! : 0)) as V3;
     if (keep.some(v => v !== 0)) n.side = keep;
   }
+  keepView(input, sc);                                                  // на экране чертёж стоит, едет лазер (069)
   return { scene: sc, report: { levels: r.levels, setters: r.setters, checks: r.checks, problems, stops: list, iterations, ms: performance.now() - t0 } };
 }
 

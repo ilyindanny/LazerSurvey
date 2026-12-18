@@ -122,7 +122,7 @@ test('документ зоны: туда-обратно без потерь (с
   const z = newZone(); const sc = z.sc; const a = sc.node([1, 2, 3]); const b = sc.node([4, 5, 6]); sc.line(a, b);
   const w = { id: 'w1', bottom: [], top: [], faces: [], height: 2900, closed: false }; wallSegment(sc, w, sc.node([1000, 0, 0]), sc.node([1000, 2000, 0])); z.walls.push(w);
   const t = zoneToText(z); const back = zoneFromText(t)!;
-  assert.equal(zoneToText(back), t); assert.equal(back.sc.zero!.node, 'zero'); assert.equal(back.walls[0]!.height, 2900);
+  assert.equal(zoneToText(back), t); assert.deepEqual(back.sc.zero, z.sc.zero); assert.equal(back.walls[0]!.height, 2900);
   assert.equal(zoneFromText('{"walls":[]}'), null); assert.equal(zoneFromText('мусор'), null); assert.equal(zoneFromText(null), null);
   const h = new History(); h.push('A'); h.push('B');
   assert.equal(h.undo('C'), 'B'); assert.equal(h.undo('B'), 'A'); assert.equal(h.undo('A'), null);
@@ -132,11 +132,21 @@ test('документ зоны: туда-обратно без потерь (с
 test('лазер в зоне: у нового чертежа стоит над нулём на высоте горизонта; зона, записанная до лазера, открывается с ним же, чертёж на месте', () => {
   const z = newZone(); nearV(toView(viewFrame(z.sc), [0, 0, 0]), [0, 0, 130], 1e-9, 'лазер над нулём');
   // зона до лазера: система лазера совпадала с нулём (лазер стоял в нуле на полу), записи о лазере нет
-  const old = new Scene(); const o = old.node([0, 0, 0], 'zero'); old.zero = { node: o, dir: o }; const a = old.node([1000, -800, 0]); old.line(o, a);
-  const d = JSON.parse(JSON.stringify({ format: 'laser-survey-zone', version: 1, scene: old.toJSON(), walls: [] })); delete d.scene.laser;
+  // (и ноль тогда был узлом чертежа — до 069: знак встаёт на его место, узел остаётся, если на нём что-то есть)
+  const old = new Scene(); const o = old.node([0, 0, 0], 'zero'); old.zero = { at: [0, 0, 0], angle: 0 }; const a = old.node([1000, -800, 0]); old.line(o, a);
+  const d = JSON.parse(JSON.stringify({ format: 'laser-survey-zone', version: 1, scene: old.toJSON(), walls: [] })); delete d.scene.laser; d.scene.zero = { node: 'zero', dir: 'zero' };
   const back = zoneFromText(JSON.stringify(d))!, f = viewFrame(back.sc);
   nearV(toView(f, [0, 0, 0]), [0, 0, 130], 1e-9, 'лазер поднят на высоту по умолчанию');
   nearV(toView(f, back.sc.p(a)), toView(viewFrame(old), old.p(a)), 1e-9, 'узел в виде там же, где был');
+  assert.ok(back.sc.nodes.has('zero'), 'бывший узел нуля с линией — обычная точка');
+});
+
+test('зона до 069: ноль был узлом — знак встаёт на его место; узел, на котором ничего нет, уходит (069)', () => {
+  const old = new Scene(); old.node([500, 300, 0], 'zero'); const a = old.node([1500, -800, 0]), b = old.node([2500, -800, 0]); old.line(a, b);
+  const d = JSON.parse(JSON.stringify({ format: 'laser-survey-zone', version: 1, scene: old.toJSON(), walls: [] })); d.scene.zero = { node: 'zero', dir: 'zero', angle: 0.25 };
+  const back = zoneFromText(JSON.stringify(d))!;
+  assert.deepEqual(back.sc.zero, { at: [500, 300, 0], angle: 0.25 }); assert.ok(!back.sc.nodes.has('zero'), 'пустой узел нуля ушёл');
+  assert.equal(back.sc.nodes.size, 2);
 });
 
 test('стена: змейка на плане поднимается на высоту, отрезки делят узлы, замыкается; поднять целиком; дёрнули узел — уже не стена', () => {
@@ -145,7 +155,7 @@ test('стена: змейка на плане поднимается на вы�
   for (let i = 0; i < 3; i++) { sc.line(p[i]!, p[i + 1]!); wallSegment(sc, w, p[i]!, p[i + 1]!); }
   assert.equal(w.faces.length, 3); assert.ok(wallRegular(sc, w));
   sc.line(p[3]!, p[0]!); wallSegment(sc, w, p[3]!, p[0]!);
-  assert.ok(w.closed); assert.equal(w.faces.length, 4); assert.equal(sc.nodes.size, 1 + 8, 'ноль и 8 углов: отрезки делят узлы');
+  assert.ok(w.closed); assert.equal(w.faces.length, 4); assert.equal(sc.nodes.size, 8, '8 углов: отрезки делят узлы (ноль — знак, не узел)');
   assert.equal(sc.lines.size, 12, 'низ, верх и вертикали — по 4'); assert.ok(wallRegular(sc, w));
   setWallHeight(sc, w, 3000); for (const t of w.top) near(sc.p(t)[2], 3000, 1e-9, 'верх'); assert.ok(wallRegular(sc, w));
   sc.moveNode(w.top[1]!, [1000, 1000, 2950]); assert.ok(!wallRegular(sc, w), 'дёрнули узел — уже не ровная стена');
@@ -161,16 +171,14 @@ test('затянуть в грань: выбранные линии — один
   assert.equal(fillLoop(sc, [...loop].reverse()), null, 'вторая такая же грань не появляется');
 });
 
-test('удаление узла: уносит его линии, грань с этим ребром, связи; замеренный, ноль и узел объекта не удаляются (068)', () => {
+test('удаление узла: уносит его линии, грань с этим ребром, связи и замеры (069); узел объекта не удаляется', () => {
   const sc = new Scene(); const W = sc.wall([1000, -1000], [1000, 1000], 2000); const [BL, BR] = sc.faces.get(W)!.loop as [string, string];
-  const P = sc.pointOnFace(W, 500, 500); sc.coord(BL, 0, 1100); sc.vector(BL, P, 1, 500);
-  const box = sc.box([500, 0, 0], [0, 1, 0], [-1, 0, 0], [100, 100, 100]); sc.zero = { node: BR, dir: BR };
-  assert.deepEqual(deleteNode(sc, BL), { ok: false, reason: 'замер' }, 'замеренный — пока замер не снят');
-  assert.ok(sc.faces.has(W) && sc.meas.length === 2, 'ничего не тронуто');
-  sc.meas = [];                                                        // сняли замеры
+  const P = sc.pointOnFace(W, 500, 500); sc.coord(BL, 0, 1100); sc.vector(BL, P, 1, 500); sc.coord(BR, 0, 1000);
+  const box = sc.box([500, 0, 0], [0, 1, 0], [-1, 0, 0], [100, 100, 100]);
   assert.ok(deleteNode(sc, BL).ok);
-  assert.ok(!sc.faces.has(W)); assert.equal([...sc.lines.values()].filter(l => l.a === BL || l.b === BL).length, 0); assert.equal(sc.meas.length, 0);
-  assert.ok(!deleteNode(sc, BR).ok, 'ноль'); assert.ok(!deleteNode(sc, sc.objs.get(box)!.nodes[0]!).ok, 'узел объекта');
+  assert.ok(!sc.faces.has(W)); assert.equal([...sc.lines.values()].filter(l => l.a === BL || l.b === BL).length, 0);
+  assert.deepEqual(sc.meas.map(m => m.kind === 'coord' && m.node), [BR], 'ушли замеры точки (и вектор от неё), чужие — на месте');
+  assert.ok(!deleteNode(sc, sc.objs.get(box)!.nodes[0]!).ok, 'узел объекта');
 });
 
 test('грань: прямо на неё с той стороны, откуда выбрали (изнутри, снаружи, снизу); выбор в плоском виде — по разрезу; удаление оставляет линии', () => {

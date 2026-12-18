@@ -21,7 +21,7 @@ test('числа толкают стену за зелёный луч — её �
   near(scene.p(BR)[1], 2900, 1e-6, 'намеренное — на месте');
   near(scene.p(BL)[1], 0, 1e-3, 'левый низ — на луче, не за ним'); near(scene.p(TL)[1], 0, 1e-3, 'левый верх — на луче');
   assert.deepEqual(report.stops.map(x => x.beam).sort(), [1, 1]);
-  assert.ok(report.problems.some(p => p.includes('упёрлись в луч «зелёный»: 2 точки')), report.problems.join('; '));
+  assert.ok(report.problems.some(p => p.includes('упёрлись в луч: зелёный — 2 точки')), report.problems.join('; '));
   assert.deepEqual(scene.nodes.get(BL)!.side, [0, 1, 0], 'на луче помнит: справа от зелёного');
   assert.equal(scene.nodes.get(BR)!.side, undefined, 'кто не на луче — ничего не помнит');
 });
@@ -61,7 +61,7 @@ test('сторона на луче хранится с чертежом и в к
   const { s, BL, BR } = wall(); s.coord(BR, 1, 2900); const sc = solve(s).scene;
   assert.deepEqual(Scene.fromJSON(JSON.parse(JSON.stringify(sc.toJSON()))).nodes.get(BL)!.side, [0, 1, 0]);
   assert.deepEqual(sc.clone().nodes.get(BL)!.side, [0, 1, 0]);
-  sc.zero = { node: BR, dir: BR }; const p = laserPose(sc); placeLaser(sc, p.at, p.psi);
+  sc.zero = { at: [...sc.p(BR)], angle: 0 }; const p = laserPose(sc); placeLaser(sc, p.at, p.psi);
   assert.equal(sc.nodes.get(BL)!.side, undefined, 'лазер поставили заново — стороны ставит рука');
 });
 

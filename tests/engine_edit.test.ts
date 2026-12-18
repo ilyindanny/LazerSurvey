@@ -57,7 +57,7 @@ test('удаление линии: грань с этим ребром пере�
 });
 
 test('вид от нуля: ноль в начале, фронт по x; после пересчёта картинка стоит, лазер «едет»', () => {
-  const { s, BL, BR } = wall(); s.zero = { node: BL, dir: BR };
+  const { s, BL, BR } = wall(); s.zero = { at: [...s.p(BL)] as V3, angle: 0 };   // фронт по x: от BL к BR
   const f0 = viewFrame(s); nearV(toView(f0, s.p(BL)), [0, 0, 0], 1e-9, 'ноль'); nearV(toView(f0, s.p(BR)), [2000, 0, 0], 1e-9, 'фронт по x');
   const q: V3 = [123, -45, 678]; nearV(fromView(f0, toView(f0, q)), q, 1e-9, 'туда-обратно');
   s.coord(BL, 0, 1100); s.coord(BL, 1, -950);
@@ -67,7 +67,7 @@ test('вид от нуля: ноль в начале, фронт по x; пос�
 });
 
 test('проекции для правки: фронт, план, по линии — точка туда и обратно, глубина остаётся', () => {
-  const { s, BL, BR } = wall(); s.zero = { node: BL, dir: BR }; const f = viewFrame(s);
+  const { s } = wall(); s.zero = { at: [1000, -1000, 0], angle: 0 }; const f = viewFrame(s);
   const diag = s.lineBetween(s.node([500, 0, 0]), s.node([900, 400, 0]));
   const p: V3 = [950, 120, 1333];
   for (const pr of ['front', 'top', { line: diag }] as const) {
@@ -95,7 +95,7 @@ test('DXF: трёхмерные линии, грани (многоугольни
 
 test('DXF без зеркала: X вдоль, Y вглубь, Z вверх — правая тройка, как в AutoCAD (план — фронт наверху, «спереди» — от лазера)', () => {
   // фронт — на 1000 впереди лазера, правая стена справа; в DXF фронт должен быть при Y > 0, правая стена — при X > 0
-  const s = new Scene(); const z = s.node([1000, 0, 0]); s.zero = { node: z, dir: z };
+  const s = new Scene(); s.zero = { at: [1000, 0, 0], angle: 0 };
   const f = viewFrame(s); const front = s.node(fromView(f, [0, -800, 0])), right = s.node(fromView(f, [600, 0, 0])); s.line(front, right);
   const t = exportDxf3d(s, f).text; const vals = t.split('\nLINE\n8\nARCH\n')[1]!.split('\n');
   const c = (code: number) => Number(vals[vals.indexOf(String(code)) + 1]);
@@ -105,7 +105,7 @@ test('DXF без зеркала: X вдоль, Y вглубь, Z вверх — 
 });
 
 test('DXF: плоский четырёхугольник — 3DFACE, неплоский — одной сетью из двух треугольников с невидимой диагональю', () => {
-  const mk = (dx: number) => { const s = new Scene(); const z = s.node([1000, 0, 0]); s.zero = { node: z, dir: z };
+  const mk = (dx: number) => { const s = new Scene(); s.zero = { at: [1000, 0, 0], angle: 0 };
     s.face([s.node([0, 0, 0]), s.node([0, 1000, 0]), s.node([0, 1000, 1000]), s.node([dx, 0, 1000])]); return exportDxf3d(s); };
   const flat = mk(0); assert.equal(flat.counts.faces, 1); assert.ok(flat.text.includes('\n0\n3DFACE\n'));
   const bent = mk(5); assert.equal(bent.counts.faces, 1); assert.ok(!bent.text.includes('3DFACE'));

@@ -45,18 +45,22 @@ with sync_playwright() as p:
     lab = S("[...document.querySelectorAll('button.fld[data-key^=\"m\"]')].map(e => e.textContent)")
     check(all('поле' in t for t in lab), f'пока не мерил — все от поля (серые): {lab}')
     k = S(f"(() => {{ const a = window.__app, p = a.sc.p('{corner}'), v = window.__v('{corner}'); return [0, 1, 2].find(i => Math.abs(Math.abs(p[i]) - Math.abs(v[1])) < 0.5); }})()")
-    depth0 = abs(v_of(corner)[1]); pv0 = [v_of(i) for i in ids]
+    # чертёж на экране стоит, едет лазер (069): что где — от лазера (r_of — от лазера по осям вида)
+    r_of = lambda nid: S(f"(() => {{ const a = window.__app, f = a.frame(), p = a.sc.p('{nid}'), d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(p, f.x), d(p, f.y), d(p, f.z)].map(x => Math.round(x * 10) / 10); }})()")
+    las = lambda: S("(() => { const a = window.__app, f = a.frame(), r = f.origin.map(v => -v), d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)]; })()")
+    depth0 = abs(r_of(corner)[1]); pv0 = [r_of(i) for i in ids]; scr0 = v_of(corner); L0 = las()
     pg.click(f'button.fld[data-key="m{k}"]'); pg.keyboard.type(str(round(depth0 + 50))); pg.keyboard.press('Enter')
-    check(abs(abs(v_of(corner)[1]) - (depth0 + 50)) < 0.5, f'угол — на введённом: вглубь {abs(v_of(corner)[1])}')
-    other = node_at([1500, -2050, 0]) or node_at([1500, -2000, 0])
-    check(abs(abs(v_of(other)[1]) - (depth0 + 50)) < 0.5 if other else False, 'одно число у угла — стена переехала целиком (второй угол тоже)')
-    pv1 = [v_of(i) for i in ids]
+    check(abs(abs(r_of(corner)[1]) - (depth0 + 50)) < 0.5, f'угол — на введённом: вглубь от лазера {abs(r_of(corner)[1])}')
+    other = node_at([1500, -2000, 0])
+    check(abs(abs(r_of(other)[1]) - (depth0 + 50)) < 0.5 if other else False, 'одно число у угла — стена переехала целиком (второй угол тоже)')
+    check(v_of(corner) == scr0 and abs(math.dist(las(), L0) - 50) < 0.5, f'на экране чертёж стоит, лазер уехал на 50 (069): {v_of(corner)}, {las()}')
+    pv1 = [r_of(i) for i in ids]
     check(all(abs(abs(b[1]) - abs(a[1]) - 50) < 0.5 and abs(b[0] - a[0]) < 0.5 and abs(b[2] - a[2]) < 0.5 for a, b in zip(pv0, pv1)), f'труба уехала со стеной на 50, на прежнем месте от края и от пола: {pv1}')
     lab = S("[...document.querySelectorAll('button.fld[data-key^=\"m\"]')].map(e => e.textContent)")
     check('поле' not in lab[k] and S(f"!!document.querySelector('button.fld[data-key=\"m{k}\"] .dot.meas')"), f'введённое — ярко, без «поле»: {lab}')
     pg.screenshot(path=f'{OUT}/measure_after.png')
     pg.keyboard.press('Control+z')
-    check(abs(abs(v_of(corner)[1]) - depth0) < 0.5 and S("window.__app.sc.meas.length") == 0, 'Ctrl+Z — замер и пересчёт отменены')
+    check(abs(abs(r_of(corner)[1]) - depth0) < 0.5 and S("window.__app.sc.meas.length") == 0, 'Ctrl+Z — замер и пересчёт отменены')
     # четверти (067): правый угол намерили вбок на 600 ближе к зелёному лучу — комната едет вбок, левый край трубы
     # (был в 500 справа от луча) уходил бы за луч — остановлен на нём; в меню сказано, о какой луч
     rc = node_at([1500, -2000, 0]); l0x = node_at([-1500, -2000, 0])
@@ -64,14 +68,16 @@ with sync_playwright() as p:
     kg = S(f"(() => {{ const a = window.__app, p = a.sc.p('{rc}'), v = window.__v('{rc}'); return [0, 1, 2].find(i => Math.abs(Math.abs(p[i]) - Math.abs(v[0])) < 0.5); }})()")
     pg.click(f'button.fld[data-key="m{kg}"]'); pg.keyboard.type('900'); pg.keyboard.press('Enter')
     # левый угол не мерили — его место догадка поля: труба держится за стену мягко (от ближнего края), луч — жёстко
-    check(abs(v_of(rc)[0] - 900) < 0.5 and abs(v_of(l0x)[0] + 2100) < 5, f'комната уехала вбок на 600: углы {v_of(rc)}, {v_of(l0x)}')
-    pq = [v_of(i) for i in ids]
-    check(abs(pq[0][0]) < 0.01 and abs(pq[3][0]) < 0.01 and abs(pq[1][0] - 100) < 0.5, f'левый край трубы — на зелёном луче, не за ним; правый — в 100: {[round(q[0], 2) for q in pq]}')
+    # (по осям лазера: вид после пересчёта с деформацией чуть поворачивается с чертежом — на экране стоит комната)
+    g_of = lambda nid: S(f"window.__app.sc.p('{nid}')[{kg}]")
+    check(abs(abs(g_of(rc)) - 900) < 0.5 and abs(abs(g_of(l0x)) - 2100) < 5, f'комната уехала вбок на 600 (от лазера): углы {g_of(rc)}, {g_of(l0x)}')
+    pq = [g_of(i) for i in ids]
+    check(abs(pq[0]) < 0.01 and abs(pq[3]) < 0.01 and abs(abs(pq[1]) - 100) < 0.5 and pq[1] * g_of(rc) > 0, f'левый край трубы — на зелёном луче, не за ним; правый — в 100: {[round(q, 2) for q in pq]}')
     note = S("window.__app.notice || ''")
-    check('Упёрлись в луч «зелёный»' in note, f'в меню — о какой луч упёрлись: {note}')
+    check('Упёрлись в луч: зелёный' in note, f'в меню — о какой луч упёрлись: {note}')
     pg.screenshot(path=f'{OUT}/measure_stop.png')
     pg.keyboard.press('Control+z')
-    check(abs(v_of(rc)[0] - 1500) < 0.5 and abs(v_of(ids[0])[0] - 500) < 0.5, 'Ctrl+Z — назад')
+    check(abs(r_of(rc)[0] - 1500) < 0.5 and abs(r_of(ids[0])[0] - 500) < 0.5, 'Ctrl+Z — назад')
 
     # архитектура, план: повернул фронтальную стену за правый угол (на плане под курсором — верх угла) — труба на ней
     # едет со стеной, на прежнем месте от ближнего угла и на прежней высоте (065, 066)

@@ -601,6 +601,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Решение 068. Код и проверки сделал ведущий; не переделывать. Сделано: запушено 798cc4d, Actions №76 зелёный."
+    },
+    {
+      "id": "T048",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub (точки в руках — 069)",
+      "do": "Как T047: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Решение 069. Код и проверки сделал ведущий; не переделывать."
     }
   ]
 }

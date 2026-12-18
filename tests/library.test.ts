@@ -36,7 +36,7 @@ test('объект со списком зон: создать, переимен�
   assert.deepEqual(again.index.active, { object: o.id, zone: z2.id });
   const json = await again.loadZone(o.zones[0]!.id);
   const sc = zoneFromText(json)!.sc;
-  assert.equal(sc.lines.size, 1); assert.deepEqual([...sc.nodes.values()].map(n => n.p[1]).sort((x, y) => x - y), [-500, 0, 500]);
+  assert.equal(sc.lines.size, 1); assert.deepEqual([...sc.nodes.values()].map(n => n.p[1]).sort((x, y) => x - y), [-500, 500], 'ноль — знак, не узел (069)');
 });
 
 test('бэкап: выгрузка на одном устройстве, загрузка на другом без потерь', async () => {

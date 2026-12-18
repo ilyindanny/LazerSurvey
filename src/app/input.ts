@@ -274,7 +274,7 @@ export class Input {
       if (ch && ch.node === g.id) ch.node = kept;
       if (ch && ch.first === g.id) ch.first = kept;
       for (const k of [...app.sel]) if (!app.exists(k)) app.sel.delete(k);
-      if (app.sc.nodes.has(g.onto) && g.onto !== app.sc.zero?.node && !g.grip) app.sel = new Set([`n:${g.onto}`]);
+      if (app.sc.nodes.has(g.onto) && !g.grip) app.sel = new Set([`n:${g.onto}`]);
     }
     // правка рукой (065, 066): что сдвинули, то и проверяем — точка, ушедшая с грани, и точки грани, которую сдвинули, если уже не на ней
     const moved = [g.onto && app.sc.nodes.has(g.onto) ? g.onto : g.id!, ...(g.pairs ?? [])].filter(id => app.sc.nodes.has(id));
@@ -298,8 +298,8 @@ export class Input {
     const parts = this.app.parts();
     const lines = [...this.app.sc.lines.values()].filter(l => l.a === id || l.b === id), faces = [...this.app.sc.faces.values()].filter(f => f.loop.includes(id));
     const selLines = lines.filter(l => parts.lines.has(l.id)).map(l => l.id), selFaces = faces.filter(f => this.app.sel.has(`f:${f.id}`)).map(f => f.id);
-    // всё, что здесь сходится, выбрано — едет сама точка; но ноль не двигается никогда: от него отделяется выбранное
-    if (selLines.length + selFaces.length === lines.length + faces.length && id !== this.app.sc.zero?.node) return;
+    // всё, что здесь сходится, выбрано — едет сама точка
+    if (selLines.length + selFaces.length === lines.length + faces.length) return;
     const nid = detachNode(this.app.sc, id, selLines, selFaces); if (!nid) return;
     g.pairs = []; g.seats = [];                                            // отделили часть — стена уже не ровная
     g.id = nid; const ch = this.app.chain;                                     // цепочка идёт дальше от отделённого конца

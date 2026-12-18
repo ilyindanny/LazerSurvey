@@ -147,11 +147,11 @@ function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] 
 
 /**
  * Срастить линию в точке (решение 061): узел, у которого остались ровно две линии на одной прямой и ничего больше (ни
- * замеров, ни объектов, ни чужих связей на него, не ноль), ничего не значит — две линии становятся одной, грани обходят его. Так после
+ * замеров, ни объектов, ни чужих связей на него), ничего не значит — две линии становятся одной, грани обходят его. Так после
  * слияния граней уходит угол, который делил плоскость. Ответ — сросли.
  */
 export function healNode(sc: Scene, id: string): boolean {
-  if (!sc.nodes.has(id) || sc.zero?.node === id || sc.zero?.dir === id) return false;
+  if (!sc.nodes.has(id)) return false;
   if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return false;
   // своя связь «на линии» не держит ничего сверх того, что точка на прямой; чужие связи на неё — держат
   if (sc.rels.some(r => (r.a === id && r.kind !== 'on') || (r.kind === 'on' ? r.from === id || r.to === id : r.b === id))) return false;
@@ -202,22 +202,18 @@ export function splitLine(sc: Scene, id: string, p: V3): string | null {
 
 /**
  * Удалить узел вместе с его линиями (грани с этими рёбрами перестают быть гранями), связями и замерами.
- * Из точек внутри граней узел просто убирается. Узел ровного объекта отдельно не удалить; узел нуля — тоже; замеренный —
- * тоже, пока замер не снят (068).
+ * Из точек внутри граней узел просто убирается; его замеры уходят с ним (069). Узел ровного объекта отдельно не удалить.
  */
 export function deleteNode(sc: Scene, id: string): { ok: boolean; reason?: string } {
   if (!sc.nodes.has(id)) return { ok: false, reason: 'нет узла' };
   for (const o of sc.objs.values()) if (o.nodes.includes(id)) return { ok: false, reason: `узел объекта ${o.id}` };
-  if (sc.zero?.node === id) return { ok: false, reason: 'узел нуля' };
-  // замеренную точку удаляет только снятие замера (068): факт молча не пропадает
-  if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) return { ok: false, reason: 'замер' };
   for (const l of [...sc.lines.values()]) if (l.a === id || l.b === id) deleteLine(sc, l.id);
   for (const f of [...sc.faces.values()]) {
     if (f.loop.includes(id)) { sc.faces.delete(f.id); for (const o of sc.objs.values()) if (o.attach && 'face' in o.attach.parent && o.attach.parent.face === f.id) { o.attach = undefined; o.turn = 'yaw'; } }
     else f.inner = f.inner.filter(n => n !== id);
   }
   sc.rels = sc.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
-  if (sc.zero?.dir === id) sc.zero.dir = sc.zero.node;
+  sc.meas = sc.meas.filter(m => (m.kind === 'coord' ? m.node !== id : m.from !== id && m.to !== id));   // замеры уходят с точкой (069)
   sc.nodes.delete(id);
   return { ok: true };
 }
@@ -249,7 +245,6 @@ export function detachNode(sc: Scene, id: string, lines: string[], faces: string
  * линия, сжавшаяся в точку, и повтор линии уходят, грань без площади — тоже.
  */
 export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
-  if (sc.zero?.node === drop) [keep, drop] = [drop, keep];                  // ноль остаётся нулём
   if (keep === drop || !sc.nodes.has(keep) || !sc.nodes.has(drop) || [...sc.objs.values()].some(o => o.nodes.includes(drop))) return false;
   const re = (x: string) => (x === drop ? keep : x);
   const seen = new Set<string>();

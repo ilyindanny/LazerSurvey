@@ -25,7 +25,7 @@ export class Numbers {
     out.push(...(app.current()?.fields?.(app) ?? []));
     if (app.arch) for (const t of TOOLS) out.push(...(t.selFields?.(app) ?? []));          // правка выбранного — только в архитектуре
     const pts = app.selIds('n');                                         // образмерка: числа выбранной точки (066)
-    if (!app.arch && pts.length === 1 && app.sel.size === 1 && pts[0] !== app.sc.zero?.node) {
+    if (!app.arch && pts.length === 1 && app.sel.size === 1) {
       const id = pts[0]!;
       for (const [axis, label] of [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const) {
         const m = app.measured(id, axis);

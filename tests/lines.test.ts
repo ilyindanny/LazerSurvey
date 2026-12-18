@@ -29,14 +29,14 @@ test('расщепить точку: выбранная линия уходит 
   assert.ok(sc2.faces.get(a)!.loop.includes(n2) && sc2.faces.get(b)!.loop.includes(shared));
 });
 
-test('свести точки: бросил конец на узел — соединились; повторы и линии-точки уходят; ноль остаётся нулём', () => {
-  const sc = new Scene(); const z = sc.node([0, 0, 0], 'zero'); sc.zero = { node: z, dir: z };
+test('свести точки: бросил конец на узел — соединились; повторы и линии-точки уходят; остаётся тот, на который бросили', () => {
+  const sc = new Scene(); const z = sc.node([0, 0, 0]);
   const a = sc.node([1000, 0, 0]), b = sc.node([1000, 0, 5]); const l1 = sc.line(z, a), l2 = sc.line(z, b), l3 = sc.line(a, b);
   assert.ok(mergeNodes(sc, a, b));
   assert.ok(!sc.nodes.has(b)); assert.ok(sc.lines.has(l1)); assert.ok(!sc.lines.has(l3), 'линия a–b сжалась в точку — ушла');
   assert.equal([...sc.lines.values()].filter(l => [l.a, l.b].sort().join() === [z, a].sort().join()).length, 1, 'повтор z–a ушёл');
   assert.ok(!sc.lines.has(l2) || sc.lines.size === 1);
-  const c = sc.node([2000, 0, 0]); sc.line(a, c); assert.ok(mergeNodes(sc, c, z), 'бросили ноль на узел — остаётся ноль'); assert.ok(sc.nodes.has('zero') && !sc.nodes.has(c));
+  const c = sc.node([2000, 0, 0]); sc.line(a, c); assert.ok(mergeNodes(sc, c, z)); assert.ok(sc.nodes.has(c) && !sc.nodes.has(z), 'бросили z на c — остался c');
 });
 
 test('3D: над точкой — ось высоты по шагу; вдоль — ось вдоль; на грани — точка на её плоскости; иначе — уровень точки', () => {
@@ -55,13 +55,13 @@ test('3D: над точкой — ось высоты по шагу; вдоль 
   assert.equal(snap3d(cam, B, nodes, [wall], pn.x, pn.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!.node, 'n', 'стоящий узел — первым');
 });
 
-test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят; ноль остаётся нулём', () => {
-  const sc = new Scene(); const z = sc.node([0, 0, 0], 'zero'); sc.zero = { node: z, dir: z };
+test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят', () => {
+  const sc = new Scene(); const z = sc.node([0, 0, 0]);
   const a = sc.node([1000, 0, 0]), c = sc.node([1000, 1000, 0]); sc.line(z, a); sc.line(a, c);
   const twin = sc.newId('n'); sc.nodes.set(twin, { id: twin, p: [1000, 0, 0.2] }); sc.lines.set('lt', { id: 'lt', a: twin, b: c } as never);
   const zt = sc.newId('n'); sc.nodes.set(zt, { id: zt, p: [0, 0, 0] }); sc.lines.set('lz', { id: 'lz', a: zt, b: c } as never);
   assert.equal(weldNodes(sc), 2);
-  assert.ok(!sc.nodes.has(twin) && !sc.nodes.has(zt) && sc.nodes.has('zero'));
+  assert.ok(!sc.nodes.has(twin) && !sc.nodes.has(zt) && sc.nodes.has(z));
   assert.equal(sc.lines.size, 3, 'a–c и двойник свелись в одну; z–c осталась своя');
   assert.equal(weldNodes(sc), 0, 'второй раз сводить нечего');
 });

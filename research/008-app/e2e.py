@@ -32,7 +32,7 @@ with sync_playwright() as p:
     for q in [[0, 0, 0], [2000, 0, 0], [2000, -1500, 0]]: click(q)
     pg.keyboard.press('Escape')
     check(S("window.__app.sc.lines.size") == 2, 'сверху нарисованы две линии')
-    check(S("[...window.__app.sc.lines.values()].some(l => l.a === 'zero' || l.b === 'zero')"), 'первая линия начата в нуле')
+    check(S("[...window.__app.sc.lines.values()].some(l => [l.a, l.b].some(n => window.__v(n).every(v => v === 0)))"), 'первая линия начата в нуле (там — обычный узел, 069)')
     pts = vw()
     check([2000, 0, 0] in pts, f'узел встал на сетку: {pts}')
     pg.screenshot(path=f'{OUT}/app_top.png')
@@ -78,10 +78,10 @@ with sync_playwright() as p:
     # удаление: выделить линию и Delete — висячий узел уходит вместе с ней
     n0 = S("window.__app.sc.nodes.size"); click([2000, -750, 0]); pg.keyboard.press('Delete')
     check(S("window.__app.sc.lines.size") == 3 and S("window.__app.sc.nodes.size") == n0 - 1, 'удалена линия и её висячий узел')
-    # ноль не удаляется (сверху над ним лазер — касание берёт лазер, он тоже не удаляется)
+    # ноль — знак вида, не узел (069): ни выбрать, ни удалить нечего (сверху над ним лазер — касание берёт лазер, он не удаляется)
     click([0, 0, 0]); pg.keyboard.press('Delete')
-    check(S("window.__app.sc.nodes.has('zero')"), 'ноль не удаляется')
-    check(S("window.__app.sel.has('n:zero')") is False, 'ноль не выбирается: это неподвижный знак')
+    check(S("!!window.__app.sc.zero && !window.__app.sc.nodes.has('zero')"), 'ноль на месте, и он не узел')
+    check(not any(k == 'n:zero' for k in S("[...window.__app.sel]")), 'ноль не выбирается: это знак')
     # перезагрузка: всё на месте
     pg.wait_for_timeout(500); n_lines = S("window.__app.sc.lines.size"); pg.reload(); pg.wait_for_function('window.__app'); pg.evaluate(install)
     check(S("window.__app.sc.lines.size") == n_lines, 'после перезагрузки чертёж на месте')

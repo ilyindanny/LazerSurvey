@@ -14,8 +14,7 @@ function room(): { s: Scene; walls: string[]; floor: string } {
   const s = new Scene();
   const r = s.room([[-2000, -1500], [2000, -1500], [2000, 1500], [-2000, 1500]], 2700, { floor: true, ceiling: true });
   for (const n of s.nodes.values()) n.p[2] -= 1100;
-  const z = [...s.nodes.values()].find(n => n.p[0] === 2000 && n.p[1] === -1500 && n.p[2] === -1100)!.id;
-  s.zero = { node: z, dir: z };
+  s.zero = { at: [2000, -1500, -1100], angle: 0 };
   return { s, walls: r.walls, floor: r.floor! };
 }
 
@@ -94,7 +93,7 @@ test('кубик перед фронтом: на стене за ним тень
 });
 
 test('грань в плоскости луча отпечатка не даёт; стена заслоняет то, что за ней', () => {
-  const s = new Scene(); const z = s.node([0, 0, -1100]); s.zero = { node: z, dir: z };
+  const s = new Scene(); s.zero = { at: [0, 0, -1100], angle: 0 };
   s.wall([-1000, 500], [1000, 500], 2000, -1100);        // стена вдоль синей оси (g = 500) — поперёк зелёного луча нет
   s.wall([0, -1000], [0, 1000], 2000, -1100);             // стена в плоскости синего луча (b = 0)
   const pr = beamPrints(s);
@@ -106,7 +105,7 @@ test('грань в плоскости луча отпечатка не даёт
 test('пол чертежа, где пол не нарисован: лучи ложатся на него до стен, за кубиком на полу — тень', () => {
   const s = new Scene(); const r = s.room([[-2000, -1500], [2000, -1500], [2000, 1500], [-2000, 1500]], 2700);
   for (const n of s.nodes.values()) n.p[2] -= 130;                        // лазер стоит на полу: горизонт в 130 над ним
-  const z = s.node([2000, -1500, -130]); s.zero = { node: z, dir: z }; void r;
+  s.zero = { at: [2000, -1500, -130], angle: 0 }; void r;
   const floor = { id: 'пол', P: [[-2500, -2000, -130], [2500, -2000, -130], [2500, 2000, -130], [-2500, 2000, -130]] as V3[] };
   const on = (pr: ReturnType<typeof beamPrints>, beam: Beam) => along(pr.filter(p => p.face === 'пол' && p.beam === beam), beam === 0 ? 1 : 0);
   let pr = beamPrints(s, undefined, [floor]);

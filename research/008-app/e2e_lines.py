@@ -90,18 +90,19 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{OUT}/l_3d.png')
     pg.keyboard.press('Meta+z')
 
-    # --- ноль: конец выбранной линии в нём — ручка; тянешь — отходит линия, ноль на месте ---
+    # --- ноль — знак (069): конец линии в нём — обычная ручка; тянешь — конец едет, ноль (начало вида) на месте ---
     S("window.__app.sel.clear(); window.__app.show('top')"); center([-500, 500, 0])
     pg.click('button[data-tool="line"]'); click([0, 0, 0]); click([-1000, 0, 0]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
     lz = S("[...window.__app.sel][0]")
-    check(S("window.__app.parts().nodes.has('zero')"), 'у линии от нуля в нуле — ручка')
-    drag([0, 0, 0], [0, 500, 0])
+    ez = S(f"(() => {{ const l = window.__app.sc.lines.get('{lz[2:]}'); return [l.a, l.b].find(n => window.__v(n).every(v => v === 0)); }})()")
+    check(ez and S(f"window.__app.parts().nodes.has('{ez}')"), 'у линии от нуля в нуле — ручка, как у всех')
+    z0 = S("JSON.stringify(window.__app.sc.zero)"); drag([0, 0, 0], [0, 500, 0])
     l = S(f"(() => {{ const l = window.__app.sc.lines.get('{lz[2:]}'); return [window.__v(l.a), window.__v(l.b)]; }})()")
-    check([0, 500, 0] in l and S("window.__v('zero')") == [0, 0, 0], f'конец линии отошёл от нуля, ноль на месте: {l}')
+    check([0, 500, 0] in l and S("JSON.stringify(window.__app.sc.zero)") == z0, f'конец линии уехал, ноль на месте: {l}')
     # --- ⌘Z / Ctrl+Z и в русской раскладке (там клавиша Z даёт «я») ---
     S("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'я', code: 'KeyZ', ctrlKey: true, cancelable: true }))")
-    l = S(f"(() => {{ const l = window.__app.sc.lines.get('{lz[2:]}'); return l ? [l.a, l.b] : null; }})()")
-    check(l and 'zero' in l, 'Ctrl+Z в русской раскладке отменяет: линия снова от нуля')
+    l = S(f"(() => {{ const l = window.__app.sc.lines.get('{lz[2:]}'); return l ? [window.__v(l.a), window.__v(l.b)] : null; }})()")
+    check(l and [0, 0, 0] in l, 'Ctrl+Z в русской раскладке отменяет: линия снова от нуля')
     # --- короткие линии на длинной: касание берёт короткую ---
     S("window.__app.sel.clear(); window.__app.show('front')"); center([-1500, 0, 1000])
     pg.click('button[data-tool="line"]'); click([-1500, 0, 0]); click([-1500, 0, 2000]); pg.keyboard.press('Escape')
@@ -111,7 +112,7 @@ with sync_playwright() as p:
     click([-1500, 0, 1500]); check(S("[...window.__app.sel]") != [short], 'мимо короткой — длинная')
 
     # --- задвоенное видно: два узла в одной точке ---
-    S("""(() => { const a = window.__app, sc = a.sc, n = [...sc.nodes.values()].find(x => x.id !== 'zero'); const id = sc.newId('n'); sc.nodes.set(id, { id, p: [...n.p] }); a.render(); })()""")
+    S("""(() => { const a = window.__app, sc = a.sc, n = [...sc.nodes.values()][0]; const id = sc.newId('n'); sc.nodes.set(id, { id, p: [...n.p] }); a.render(); })()""")
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f"\n{sum(ok)} из {len(ok)}"); sys.exit(0 if all(ok) else 1)

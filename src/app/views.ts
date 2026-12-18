@@ -17,8 +17,8 @@ export class Views {
   /** Вписать чертёж в камеру (поворот камеры не меняется). */
   frameCam(cam: Cam): void {
     const f = this.app.frame();
-    const qs = [...this.app.sc.nodes.values()].filter(n => n.id !== this.app.sc.zero?.node || this.app.sc.lines.size === 0).map(n => toView(f, n.p));
-    qs.push([0, 0, 0]); if (this.app.sc.lines.size) qs.push(toView(f, [0, 0, 0]));   // ноль и (когда есть чертёж) лазер — в кадре
+    const qs = [...this.app.sc.nodes.values()].map(n => toView(f, n.p));
+    qs.push([0, 0, 0]); if (this.app.sc.nodes.size) qs.push(toView(f, [0, 0, 0]));   // ноль и (когда есть чертёж) лазер — в кадре
     const a = this.area(); fit(cam, basis(cam), qs, a.x, a.y, a.w, a.h, appCfg.emptyViewMm);
   }
   /** Вид, который показан или в который сейчас поворачиваемся: по нему — меню и кнопки (не мелькает 3D посреди поворота). */

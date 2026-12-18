@@ -18,12 +18,12 @@ export interface Zone { sc: Scene; walls: WallRec[] }
 interface ZoneDoc { format: typeof ZONE_FORMAT; version: 1; scene: SceneData; walls?: WallRec[] }
 
 /**
- * Новый чертёж: узел нуля (неподвижный крестик) и лазер. Лазер стоит над нулём ровно, на полу (горизонт на высоте
+ * Новый чертёж: ноль (знак вида, 069) и лазер. Лазер стоит над нулём ровно, на полу (горизонт на высоте
  * корпуса — laserHeightMm); дальше его переставляют, поворачивают и поднимают туда, где он стоял на замере
  * (research/016-laser).
  */
 export function newScene(): Scene {
-  const s = new Scene(); const z = s.node([0, 0, 0], 'zero'); s.zero = { node: z, dir: z };
+  const s = new Scene(); s.zero = { at: [0, 0, 0], angle: 0 };
   placeLaser(s, [0, 0, appCfg.laserHeightMm], 0);
   return s;
 }
@@ -41,6 +41,10 @@ export function zoneFromText(text: string | null): Zone | null {
     const d = JSON.parse(text) as ZoneDoc;
     if (d.format !== ZONE_FORMAT || d.version !== 1) return null;
     const sc = Scene.fromJSON(d.scene);
+    // до 069 ноль был узлом: знак встал на его место (Scene.fromJSON); узел, на котором ничего нет, уходит
+    const z0 = d.scene.zero && 'node' in d.scene.zero ? d.scene.zero.node : null;
+    if (z0 && sc.nodes.has(z0) && ![...sc.lines.values()].some(l => l.a === z0 || l.b === z0) && ![...sc.faces.values()].some(f => f.loop.includes(z0) || f.inner.includes(z0))
+      && !sc.meas.some(m => (m.kind === 'coord' ? m.node === z0 : m.from === z0 || m.to === z0)) && ![...sc.objs.values()].some(o => o.nodes.includes(z0))) sc.nodes.delete(z0);
     // зона, записанная до лазера: лазер стоял в нуле ниже пола (горизонт на полу) — ставим на пол, чертёж стоит
     if (!d.scene.laser && sc.zero) { const p = laserPose(sc); placeLaser(sc, add(p.at, [0, 0, appCfg.laserHeightMm]), p.psi); }
     return { sc, walls: (d.walls ?? []).map(w => ({ ...w, bottom: [...w.bottom], top: [...w.top], faces: [...w.faces] })) };
@@ -183,10 +187,10 @@ export function liesOn(sc: Scene, fid: string, id: string): boolean {
 /**
  * Точка на грани держится за неё (решение 066, движок 4.5): узел, оказавшийся на грани, — в её точках (inner): поле
  * держит его на грани, едет с ней, место — от ближнего края и от низа, как окно. Узлы ids (по умолчанию все), кроме
- * нуля и узлов ровных объектов.
+ * узлов ровных объектов.
  */
 export function holdOnFaces(sc: Scene, ids?: Iterable<string>): void {
-  const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), list = [...(ids ?? sc.nodes.keys())].filter(id => sc.nodes.has(id) && id !== sc.zero?.node && !objN.has(id));
+  const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), list = [...(ids ?? sc.nodes.keys())].filter(id => sc.nodes.has(id) && !objN.has(id));
   for (const f of sc.faces.values()) {
     if (f.obj) continue;
     for (const id of list) if (!f.inner.includes(id) && liesOn(sc, f.id, id)) f.inner.push(id);

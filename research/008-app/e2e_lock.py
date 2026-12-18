@@ -1,8 +1,9 @@
-"""Число держит, рука рисует только не намеренное (решение 068). Сервер на 5173, затем python3 e2e_lock.py [папка].
-Три стены; в образмерке у левого угла фронта намерил глубину и высоту верха. В архитектуре на плане тянешь угол — он
-едет только вбок, глубину держит число (ребро целиком). Удалить угол нельзя — в меню сказано почему. Высоту стены с
-замеренным верхом не поменять. В образмерке стёр число — замер снят: число снова от поля, точка на месте; теперь рукой
-тянется и вглубь. Ctrl+Z возвращает замер."""
+"""Число держит, рука рисует только не намеренное (решения 068, 069). Сервер на 5173, затем python3 e2e_lock.py [папка].
+Три стены; в образмерке у левого угла фронта намерил глубину и высоту верха — на экране стена стоит, едет лазер. В
+архитектуре на плане тянешь угол — он едет только вбок, глубину держит число (ребро целиком). Высоту стены с замеренным
+верхом не поменять. Удалить угол можно — замеры уходят с ним, в меню сказано сколько, Ctrl+Z вернёт. В образмерке стёр
+число — замер снят: число снова от поля, точка на месте; «Удалить» в образмерке снимает все замеры точки, чертёж цел;
+без замеров угол тянется и вглубь."""
 import sys, json
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -37,8 +38,9 @@ with sync_playwright() as p:
 
     # образмерка: глубина угла на 50 больше, высота верха — как есть
     pg.click('button[data-act="arch"]'); sel(f'n:{c}')
-    d0 = abs(v_of(c)[1]); enter(f'm{kd}', str(round(d0 + 50)))
-    check(abs(v_of(c)[1] + d0 + 50) < 0.5, f'глубина угла по числу: {v_of(c)}')
+    lp = lambda nid, a: abs(S(f"window.__app.sc.p('{nid}')[{a}]"))
+    d0 = lp(c, kd); scr0 = v_of(c); enter(f'm{kd}', str(round(d0 + 50)))
+    check(abs(lp(c, kd) - d0 - 50) < 0.5 and v_of(c) == scr0, f'глубина угла по числу; на экране стена стоит, едет лазер (069): {v_of(c)}')
     sel(f'n:{top}'); enter(f'm{kh}', str(round(abs(S(f"window.__app.sc.p('{top}')[2]")))))
     check(S("window.__app.sc.meas.length") == 2, 'два замера')
 
@@ -52,15 +54,17 @@ with sync_playwright() as p:
     check(S("window.__app.z.walls.length") == 1, 'стена осталась ровной')
     pg.screenshot(path=f'{OUT}/lock_drag.png')
 
-    # удалить замеренный угол нельзя
-    sel(f'n:{c}'); pg.keyboard.press('Delete')
-    check(S(f"window.__app.sc.nodes.has('{c}')") and 'сними замер' in (S("window.__app.notice") or ''), f'не удалён, в меню — почему: {S("window.__app.notice")}')
     # высоту стены с замеренным верхом не поменять
     fid = S("window.__app.z.walls[0].faces[1]")                       # фронтальная — второй отрезок змейки
     sel(f'f:{fid}'); wkey = S("document.querySelector('button.fld[data-key^=\"wall:\"]')?.dataset.key")
     h0 = v_of(top)[2]; enter(wkey, '2500')
     check(abs(v_of(top)[2] - h0) < 0.5 and 'высоту держит число' in (S("window.__app.notice") or ''), f'высота стоит, в меню — почему: {S("window.__app.notice")}')
 
+    # удалить замеренный угол можно: замеры уходят с ним, в меню — сколько; Ctrl+Z возвращает (069)
+    sel(f'n:{c}'); pg.keyboard.press('Delete')
+    check(not S(f"window.__app.sc.nodes.has('{c}')") and S("window.__app.sc.meas.length") == 1 and 'ушли замеры: 1' in (S("window.__app.notice") or ''), f'удалён с замером, в меню — сколько: {S("window.__app.notice")}')
+    pg.keyboard.press('Control+z')
+    check(S(f"window.__app.sc.nodes.has('{c}')") and S("window.__app.sc.meas.length") == 2, 'Ctrl+Z — угол и его замер вернулись')
     # образмерка: стёр число глубины — замер снят, точка на месте, число от поля
     pg.click('button[data-act="arch"]'); sel(f'n:{c}'); before = v_of(c)
     enter(f'm{kd}', '')
@@ -69,11 +73,22 @@ with sync_playwright() as p:
     check('поле' in lab, f'число снова от поля: {lab}')
     pg.keyboard.press('Control+z')
     check(S("window.__app.sc.meas.length") == 2, 'Ctrl+Z — замер вернулся')
+    # «Удалить» в образмерке — все замеры точки (числа удаляются там, где живут), чертёж цел
+    sel(f'n:{top}'); n0 = S("window.__app.sc.nodes.size"); pg.keyboard.press('Delete')
+    check(S("window.__app.sc.meas.length") == 1 and S("window.__app.sc.nodes.size") == n0 and 'Снято замеров: 1' in (S("window.__app.notice") or ''), f'«Удалить» в образмерке снял замер верха, чертёж цел: {S("window.__app.notice")}')
     sel(f'n:{c}'); enter(f'm{kd}', '')
+    check(S("window.__app.sc.meas.length") == 0, 'замеров не осталось')
     # теперь рукой — и вглубь
     pg.click('button[data-act="arch"]'); S("window.__app.sel.clear(); window.__app.render()")
-    vc = v_of(c); click([vc[0], vc[1], 2700]); drag([vc[0], vc[1], 2700], [vc[0], vc[1] - 250, 2700])
-    check(abs(v_of(c)[1] - (vc[1] - 250)) < 0.5, f'без замера угол тянется и вглубь: {v_of(c)}')
+    vc = v_of(c); click([vc[0], vc[1], 2700]); drag([vc[0], vc[1], 2700], [vc[0], vc[1] - 300, 2700])
+    check(abs(v_of(c)[1] - (vc[1] - 300)) < 0.5, f'без замера угол тянется и вглубь: {v_of(c)}')
+    # свободная точка (осталась от прежних версий — линии удалены, замер был): рамка её берёт, «Удалить» убирает с замером (069)
+    S("(() => { const a = window.__app; a.change(() => { const f = a.frame(), q = [3000, -1000, 0]; const p = [0, 1, 2].map(k => f.origin[k] + q[0]*f.x[k] + q[1]*f.y[k] + q[2]*f.z[k]); const id = a.sc.node(p); a.sc.coord(id, 1, Math.abs(p[1])); window.__free = id; }); a.sel.clear(); a.render(); })()")
+    free = S("window.__free"); center([2000, -1000, 0], 0.15); m0 = S("window.__app.sc.meas.length")
+    drag([2700, -700, 0], [3300, -1300, 0])
+    check(S("[...window.__app.sel]") == [f'n:{free}'], f'рамка взяла свободную точку: {S("[...window.__app.sel]")}')
+    pg.keyboard.press('Delete')
+    check(not S(f"window.__app.sc.nodes.has('{free}')") and S("window.__app.sc.meas.length") == m0 - 1, 'удалена вместе со своим замером')
     check(not errors, f'ошибок нет {errors}')
     b.close()
 print(f'{sum(ok)}/{len(ok)}')

@@ -117,9 +117,9 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     for (const r of [5, 8]) { ctx.beginPath(); ctx.arc(p.x, p.y, r * st.mark, 0, Math.PI * 2); ctx.stroke(); }
   }
   // узлы; узлы выбранного — ручки; замеренные — кольцом, выбранная точка в образмерке — ореолом (066)
-  const zero = sc.zero?.node, measured = new Set(sc.meas.flatMap(m => (m.kind === 'coord' ? [m.node] : [m.from, m.to])));
+  const measured = new Set(sc.meas.flatMap(m => (m.kind === 'coord' ? [m.node] : [m.from, m.to])));
   for (const n of sc.nodes.values()) {
-    if (n.id === zero || !seen(q.get(n.id)!)) continue; const p = P(q.get(n.id)!);
+    if (!seen(q.get(n.id)!)) continue; const p = P(q.get(n.id)!);
     if (st.grips.has(n.id)) continue;
     ctx.globalAlpha = front([p.d]) ? 0.3 : 1;
     if (st.sel.has(`n:${n.id}`)) { ctx.fillStyle = c.selectHalo!; ctx.beginPath(); ctx.arc(p.x, p.y, 7 * st.mark, 0, Math.PI * 2); ctx.fill(); }

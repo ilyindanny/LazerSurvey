@@ -46,7 +46,7 @@ with sync_playwright() as p:
     pg.mouse.click(*at([0, -500, 0])); pg.mouse.click(*at([1000, -500, 0]))
     check(S("window.__app.sc.lines.size") == 1 and not errors, f'дальше рисуется без ошибок {errors}')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
-    S("(() => { const a = window.__app; a.change(() => { for (const id of [...a.sc.lines.keys()]) a.sc.lines.delete(id); }); a.change(() => { for (const id of [...a.sc.nodes.keys()]) if (id !== a.sc.zero.node) a.sc.nodes.delete(id); }); a.sel.clear(); a.render(); })()")
+    S("(() => { const a = window.__app; a.change(() => { for (const id of [...a.sc.lines.keys()]) a.sc.lines.delete(id); }); a.change(() => { for (const id of [...a.sc.nodes.keys()]) a.sc.nodes.delete(id); }); a.sel.clear(); a.render(); })()")
 
     # 3. начало на нуле — кольцо видно (раньше на стоящем узле кольца не было)
     pg.click('button[data-tool="line"]'); pg.mouse.click(*at([0, 0, 0]))

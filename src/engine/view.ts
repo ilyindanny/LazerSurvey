@@ -1,12 +1,11 @@
 /**
  * Вид: математика всегда в системе лазера, автор видит только сдвиг и поворот готовой картинки.
- * Ноль — узел чертежа, поставленный в неподвижный крестик нуля; второй узел первой полосы задаёт фронт.
- * После пересчёта вид снова привязывается к нулю: чертёж на экране стоит, двигается лазер.
+ * Ноль (решение 069) — знак вида: начало и поворот вида в системе лазера (zero.at, zero.angle), не точка чертежа.
+ * После пересчёта ноль переносится с чертежом (keepView): чертёж на экране в целом стоит, двигается лазер.
  *
- * Оси вида: x — по горизонтали от нуля к узлу фронта; z — вверх; y = z × x (в глубину, от фронта к лазеру).
- * Фронт узлом не задан — x повёрнут от зелёной оси на угол нуля (zero.angle): так чертёж стоит на экране, когда лазер
- * поворачивают (laser.ts). Без нуля: начало — лазер, x — по зелёной оси, y — к лазеру, z — вверх (DXF пишет Y = −y,
- * вглубь: см. dxf3d.ts).
+ * Оси вида: x — по горизонтали, повёрнут от зелёной оси на угол нуля; z — вверх; y = z × x (в глубину, от фронта к
+ * лазеру). Без нуля: начало — лазер, x — по зелёной оси, y — к лазеру, z — вверх (DXF пишет Y = −y, вглубь: см.
+ * dxf3d.ts).
  */
 import type { Scene } from './scene.ts';
 import { cross, dot, norm, sub, unit, UP, type V3 } from './vec.ts';
@@ -15,12 +14,27 @@ export interface ViewFrame { origin: V3; x: V3; y: V3; z: V3 }
 
 export function viewFrame(sc: Scene): ViewFrame {
   let origin: V3 = [0, 0, 0]; let x: V3 = [0, 1, 0];
-  if (sc.zero && sc.nodes.has(sc.zero.node)) {
-    origin = [...sc.p(sc.zero.node)] as V3;
-    const a = sc.zero.angle ?? 0; x = [-Math.sin(a), Math.cos(a), 0];
-    if (sc.nodes.has(sc.zero.dir)) { const d = sub(sc.p(sc.zero.dir), origin); const h: V3 = [d[0], d[1], 0]; if (norm(h) > 1e-6) x = unit(h); }
-  }
+  if (sc.zero) { origin = [...sc.zero.at] as V3; const a = sc.zero.angle; x = [-Math.sin(a), Math.cos(a), 0]; }
   const z = UP; return { origin, x, y: cross(z, x), z };
+}
+
+/**
+ * Перенести ноль с чертежом (069): after — тот же чертёж после пересчёта. Ноль сдвигается и поворачивается вокруг
+ * вертикали так же, как чертёж в целом, — лучшим жёстким совмещением всех узлов (наименьшие квадраты): на экране
+ * чертёж стоит как можно неподвижнее, едет лазер. Плавно: малое изменение чертежа — малое изменение вида.
+ */
+export function keepView(before: Scene, after: Scene): void {
+  if (!after.zero) return;
+  const ids = [...before.nodes.keys()].filter(id => after.nodes.has(id)); if (!ids.length) return;
+  const P = ids.map(id => before.p(id)), R = ids.map(id => after.p(id)), n = ids.length;
+  const mean = (A: V3[]) => [0, 1, 2].map(a => A.reduce((s, p) => s + p[a]!, 0) / n) as V3;
+  const c0 = mean(P), c1 = mean(R); let d = 0, c = 0;
+  for (let i = 0; i < n; i++) {
+    const a = sub(P[i]!, c0), b = sub(R[i]!, c1); d += a[0] * b[0] + a[1] * b[1]; c += a[0] * b[1] - a[1] * b[0];
+  }
+  const th = Math.hypot(d, c) > 1e-9 ? Math.atan2(c, d) : 0, cs = Math.cos(th), sn = Math.sin(th), r = sub(after.zero.at, c0);
+  after.zero.at = [c1[0] + cs * r[0] - sn * r[1], c1[1] + sn * r[0] + cs * r[1], c1[2] + r[2]];
+  after.zero.angle += th;
 }
 
 /** Точка системы лазера → координаты вида. */
