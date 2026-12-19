@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { holdOnFaces, newScene, releaseOffFaces, seat, wallSeats, type WallRec } from '../src/app/doc.ts';
 import { wallSegment } from '../src/app/tools/ops.ts';
-import { solve } from '../src/engine/solve.ts';
+import { solveField as solve } from '../src/engine/solve.ts';
 import { dot, sub, type V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
 

@@ -50,7 +50,8 @@ export class Panel {
     if (this.app.sel.has(LASER_KEY)) {                              // лазер (research/016-laser): как стоит — только сведения; как двигать
       const L = this.app.laserInfo(); hdr('Лазер');
       props.push(`<div class="m">стоит на ${mm(L.h - horizonAboveFoot())} · горизонт на ${mm(L.h)} (от пола чертежа) · повёрнут на ${fmtNum(Math.round(L.deg * 10) / 10)}°</div>`);
-      props.push('<div class="m">Корпус тянуть — переедет (липнет дном); на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже</div>');
+      props.push('<div class="m">Корпус тянуть — переедет (липнет дном); на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже. «Закончить» — вид встанет ровно по лучам</div>');
+      props.push('<button class="finish" data-act="laserdone">Закончить — лазер</button>');
     }
     if (one && nodes.length) hdr(this.app.arch ? 'Узел' : 'Точка');
     for (const k of ['m0', 'm1', 'm2']) if (byKey.has(k)) props.push(fld(k));   // числа точки (066)

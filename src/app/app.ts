@@ -160,6 +160,7 @@ export class App {
   }
   /** Открыть зону: прежняя записана, у открытой — своя отмена; пустая — в архитектуре, с нарисованным — в образмерке. */
   async openZone(objectId: string, zoneId: string): Promise<void> {
+    if (this.sel.delete(LASER_KEY)) this.render();                     // правка лазера кончается в своей зоне
     await this.flush(); await this.lib.setActive(objectId, zoneId);
     this.zoneId = zoneId; this.z = zoneFromText(await this.lib.loadZone(zoneId)) ?? newZone(); this.hist = new History();
     this.sel.clear(); this.chain = null; this.edit.close(); this.notice = ''; this.setTool(null);
@@ -425,6 +426,7 @@ export class App {
   current(): Tool | null { return toolById(this.tool); }
   /** Нажать или отжать инструмент: цепочка и поле длины сбрасываются. */
   setTool(id: string | null): void {
+    if (this.sel.delete(LASER_KEY)) this.render();                     // инструмент — конец правки лазера (074), до прицела
     this.tool = this.tool === id ? null : id; this.chain = null; this.held.clear(); this.snap = null; this.aim = null; this.unref(); this.notice = ''; this.edit.close();
     this.current()?.activate?.(this); this.render();
   }
@@ -682,6 +684,20 @@ export class App {
     if (x1 - x0 < 1 || y1 - y0 < 1) return null;
     return ([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]] as V3[]).map(q => fromView(f, q));
   }
+  /**
+   * Лазер — инструмент (решение 074): пока выбран — правится (двигаешь, поворачиваешь), вид держит чертёж. Снят выбор
+   * любым путём («Закончить», касание пустого места, другой выбор, инструмент, режим) — закончен: вид ровно по лучам,
+   * экран снова совпадает с системой лазера, лазер — в середине экрана. Это ловит render (laserLive), один шаг отмены.
+   * Смотреть вокруг (повернуть, сдвинуть, приблизить) правку не кончает.
+   */
+  laserDone(): void { this.sel.delete(LASER_KEY); this.render(); }
+  private laserLive = false;
+  private squareView(): void {
+    const sc = this.sc; if (!sc.zero || Math.abs(sc.zero.angle) < 1e-12) return;
+    this.hist.push(zoneToText(this.z)); sc.zero = { at: sc.zero.at, angle: 0 }; this.save();
+    const c = project(this.cam, this.B(), toView(this.frame(), [0, 0, 0]));
+    this.cam.cx += this.w / 2 - c.x; this.cam.cy += this.h / 2 - c.y;
+  }
   /** Как стоит лазер — для меню (только сведения): высота установки (горизонт над полом чертежа, мм) и поворот прибора (градусы). */
   laserInfo(): { h: number; deg: number } {
     const p = laserPose(this.sc); let d = (p.psi * 180) / Math.PI; d = ((((d + 180) % 360) + 360) % 360) - 180;
@@ -705,6 +721,7 @@ export class App {
   }
 
   render(): void {
+    const live = this.sel.has(LASER_KEY); if (this.laserLive && !live) this.squareView(); this.laserLive = live;
     if (this.edit.key && !this.numbers.field(this.edit.key)) this.edit.close();         // выбор сменился — поля больше нет
     const B = this.B(); const f = this.frame();
     const snap = this.chain ? this.heldAt(this.snap) : this.snap;                // набранное держит шаг — видно сразу

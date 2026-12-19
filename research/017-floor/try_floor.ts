@@ -1,7 +1,7 @@
 // Как движок сейчас ведёт пол и потолок, если они затянуты гранями (sc.room с полом и потолком): что будет с полом,
 // углами, стенами и потолком при точках на полу с высотами. Запуск: node --experimental-strip-types research/017-floor/try_floor.ts
 import { Scene } from '../../src/engine/scene.ts';
-import { solve } from '../../src/engine/solve.ts';
+import { solveField as solve } from '../../src/engine/solve.ts';
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 function room() {

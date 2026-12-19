@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
-import { solve } from '../src/engine/solve.ts';
+import { solveField as solve } from '../src/engine/solve.ts';
 import { laserPose, placeLaser } from '../src/engine/laser.ts';
 import { near } from './engine_util.ts';
 

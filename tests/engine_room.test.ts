@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
-import { solve } from '../src/engine/solve.ts';
+import { solveField as solve } from '../src/engine/solve.ts';
 import { sub, unit, dot, type V3 } from '../src/engine/vec.ts';
 import { box, dist, near, nearV, niche } from './engine_util.ts';
 

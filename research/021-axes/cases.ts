@@ -2,7 +2,7 @@
 // Печать: node --experimental-strip-types --no-warnings research/021-axes/cases.ts; тест — tests/axes_stand.test.ts.
 import { Scene, type Axis } from '../../src/engine/scene.ts';
 import type { V3 } from '../../src/engine/vec.ts';
-import { solveAxes } from './axes.ts';
+import { solveAxes } from '../../src/engine/axes.ts';
 import { room as fuzzRoom } from '../020-field/fuzz.ts';
 import { readFileSync } from 'node:fs';
 import { zoneFromText } from '../../src/app/doc.ts';

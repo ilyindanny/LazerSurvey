@@ -78,6 +78,7 @@ export class Input {
     else if (a === 'zone') void this.app.openZone(b.dataset.object!, b.dataset.zone!);
     else if (a === 'newzone') void this.app.newZoneHere();
     else if (a === 'newobject') void this.app.newObject();
+    else if (a === 'laserdone') this.app.laserDone();
     else if (a === 'savefile') void this.app.saveFile();
     else if (a === 'openfile') (this.app.menu.querySelector('#openFile') as HTMLInputElement | null)?.click();
     else if (a === 'fill') {
@@ -148,6 +149,8 @@ export class Input {
     if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false, from: st }; return; } }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
+    // лазер правится (074): нажал на точку — это конец правки лазера, не начало другой; вид встанет ровно, потом бери
+    if (id && app.sel.has(LASER_KEY)) { app.laserDone(); return; }
     if (id) { this.gesture = { kind: 'node', x, y, id, grip: !app.sel.has(`n:${id}`), moved: false, before: zoneToText(app.z), from: toView(app.frame(), app.sc.p(id)) }; return; }
     // лазер (архитектура, без инструмента): выбранный — за синий или зелёный луч на виде сверху повернуть; за корпус — тянуть
     const beam = app.arch && !app.tool ? app.beamAt(x, y) : null;

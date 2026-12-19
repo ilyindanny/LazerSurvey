@@ -1,5 +1,5 @@
 import { Scene } from '../../src/engine/scene.ts';
-import { solve } from '../../src/engine/solve.ts';
+import { solveField as solve } from '../../src/engine/solve.ts';
 import { pushIn } from '../../src/engine/edit.ts';
 const f = (p: number[]) => '(' + p.map(v => v.toFixed(1)).join(', ') + ')';
 const bbox = (s: Scene, o: string) => { const P = s.objs.get(o)!.nodes.map(n => s.p(n)); const lo = [0, 1, 2].map(a => Math.min(...P.map(p => p[a]!))), hi = [0, 1, 2].map(a => Math.max(...P.map(p => p[a]!))); return `b ${lo[0]!.toFixed(1)}…${hi[0]!.toFixed(1)} g ${lo[1]!.toFixed(1)}…${hi[1]!.toFixed(1)} h ${lo[2]!.toFixed(1)}…${hi[2]!.toFixed(1)}`; };

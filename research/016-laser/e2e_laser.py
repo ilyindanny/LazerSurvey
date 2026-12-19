@@ -1,7 +1,8 @@
 """Лазер и режимы (research/016-laser). Сервер разработки на 5173, затем python3 e2e_laser.py [папка].
 Лазер стоит в чертеже с самого начала — на полу (высота установки 130), корпус в IV четверти, в настоящем размере;
 тянешь корпус — едет, за синий или зелёный луч на виде сверху — поворачивается, спереди — по высоте (числом не
-задаётся, в меню — только сведения); чертёж при этом стоит. Отпечатки лучей — на гранях и на полу чертежа (до стен), за
+задаётся, в меню — только сведения); чертёж при этом стоит. «Закончить» (074) — вид встаёт ровно по лучам, лазер в
+середине экрана; отмена возвращает. Отпечатки лучей — на гранях и на полу чертежа (до стен), за
 кубиком тень. Пунктир лучей «насквозь» рисуется только в пределах экрана (иначе всё висло). «Архитектура» отжата — образмерка: инструментов архитектуры нет, стену
 можно выбрать целиком для «Орто», но не править; лазер не берётся. Пальцем — так же."""
 import sys, json, math
@@ -95,6 +96,27 @@ with sync_playwright() as p:
         check(abs(abs(d2) - 90) < 1e-6, f'{who}: у 90° прилип к оси чертежа ровно: {d2}')
         check(S("window.__app.sc.laser.turn") in (1, 3), f'{who}: повёрнут на четверть — синим стал другой луч прибора (цвет по роли)')
         pg.keyboard.press('Meta+z'); pg.keyboard.press('Meta+z'); check(abs(info()['deg']) < 1e-9, f'{who}: две отмены — снова ровно')
+        # лазер — инструмент (074): «Закончить» — вид встаёт ровно по лучам: лазер ровно, чертёж повернулся на экране,
+        # выбор снят; это шаг отмены
+        S("window.__app.sel = new Set(['L:laser']); window.__app.render()"); grab = [c[0] + 900, c[1], c[2]]; turn_to(30); d = info()['deg']
+        pg.click('button[data-act="laserdone"]'); d3 = info()['deg']
+        check(abs(d3) < 1e-6 and S("window.__app.sc.zero.angle") == 0 and not S("window.__app.sel.has('L:laser')"), f'{who}: «Закончить» — лазер ровно по экрану, выбор снят: {d3}')
+        off = S("(() => { const a = window.__app, q = a.screenOf(a.laserShape().at); return [Math.round(q[0] - a.w / 2), Math.round(q[1] - a.h / 2)]; })()")
+        check(views() != v0 and max(map(abs, off)) <= 2, f'{who}: … чертёж повернулся вокруг лазера, лазер — в середине экрана: {off}')
+        pg.keyboard.press('Meta+z'); check(abs(abs(info()['deg']) - abs(d)) < 1e-6, f'{who}: отмена — вид как до «Закончить»: {info()["deg"]}')
+        pg.keyboard.press('Meta+z'); check(abs(info()['deg']) < 1e-9 and views() == v0, f'{who}: ещё отмена — снова как было')
+        # Escape и нажатие на точку (выбрана вместе с лазером) — тоже конец правки лазера; точка при этом не едет:
+        # нажатие только кончает правку
+        scn = lambda: S("[...window.__app.sc.nodes.keys()].map(id => window.__app.sc.p(id).map(v => Math.round(v * 10) / 10))")
+        S("window.__app.sel = new Set(['L:laser']); window.__app.render()"); grab = [c[0] + 900, c[1], c[2]]; turn_to(30)
+        pg.keyboard.press('Escape'); check(abs(info()['deg']) < 1e-6, f'{who}: Escape — тоже «Закончить»: {info()["deg"]}')
+        pg.keyboard.press('Meta+z'); pg.keyboard.press('Meta+z')
+        S("window.__app.sel = new Set(['L:laser']); window.__app.render()"); turn_to(30); p0 = scn()
+        nid = S("[...window.__app.sc.nodes.keys()].find(id => window.__app.sc.lines.size && [...window.__app.sc.lines.values()].some(l => l.a === id || l.b === id))")
+        S(f"window.__app.sel.add('n:{nid}'); window.__app.render()"); nx, ny = S(f"window.__scr(window.__v('{nid}'))")
+        hit = S(f"window.__app.grabAt({nx}, {ny})"); drag(nx, ny, nx + 80, ny + 40)
+        check(hit and abs(info()['deg']) < 1e-6 and scn() == p0, f'{who}: нажал на точку при выбранном лазере — правка кончена, точка не уехала')
+        pg.keyboard.press('Meta+z'); pg.keyboard.press('Meta+z'); check(views() == v0, f'{who}: две отмены — как было')
 
         # высота установки: числом не задаётся — в меню сведения; спереди тянешь корпус — выше, вдоль не сдвинулся
         S("window.__app.sel = new Set(['L:laser']); window.__app.render()")

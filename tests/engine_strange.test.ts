@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
-import { solve } from '../src/engine/solve.ts';
+import { solveField as solve } from '../src/engine/solve.ts';
 import { box, dist, near, nearV, wall } from './engine_util.ts';
 
 test('пустой чертёж и одинокий узел: считается без ошибок; замеренный узел встаёт по числу', () => {

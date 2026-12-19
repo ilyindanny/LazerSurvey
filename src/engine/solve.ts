@@ -17,7 +17,7 @@
 import { buildGraph, FaceDeformer, FIELD, innerAnchorOf, minimalRotation, ObjDeformer, solveDepth, type Deformer, type FieldCfg, type FieldGraph, type GlueTarget } from './field.ts';
 import { to2 } from './scene.ts';
 import { BEAM_MM, sideOf, type Axis, type Meas, type Scene } from './scene.ts';
-import { keepView } from './view.ts';
+import { AXES, solveAxes, type AxesCfg } from './axes.ts';
 import { add, dist, dot, mean, mv, scale, type M3, type V3 } from './vec.ts';
 
 export interface Check { meas: string; kind: 'coord' | 'vector'; expected: number; actual: number; diff: number }
@@ -129,7 +129,32 @@ const BEAM_NAME = ['синий', 'зелёный', 'горизонт'];
 const CROSS_MM = 1e-3;
 const points = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'точка' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'точки' : 'точек'}`;
 
-export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; report: Report } {
+/**
+ * Пересчёт приложения (решение 074): растяжка по осям — каждая ось отдельно и линейно (axes.ts). Экран — система
+ * лазера: вид пересчёт не трогает. Пока ровные объекты и векторы не перенесены в растяжку (этапы 5 и 7), чертёж с
+ * ними считается прежним полем (solveField).
+ */
+export function solve(input: Scene, cfg: FieldCfg = FIELD, axes: AxesCfg = AXES): { scene: Scene; report: Report } {
+  if (input.objs.size || input.meas.some(m => m.kind === 'vector')) return solveField(input, cfg);
+  const t0 = performance.now();
+  const side0 = new Map<string, V3>(); for (const n of input.nodes.values()) side0.set(n.id, [sideOf(n, 0), sideOf(n, 1), sideOf(n, 2)]);
+  const { bodyOf, parentBody } = bodies(input, buildGraph(input)), pl = plan(input, bodyOf, parentBody);
+  const r = solveAxes(input, axes, pl.setters), sc = input.clone();
+  for (const [id, p] of r.p) sc.nodes.get(id)!.p.splice(0, 3, ...p);
+  const problems = [...pl.problems], numbered = new Set(input.meas.flatMap(m => (m.kind === 'coord' && pl.setters.has(m.id) ? [`${m.axis}:${m.node}`] : [])));
+  const by = ([0, 1, 2] as Axis[]).map(b => [b, r.report.stops.filter(x => x.beam === b).length] as const).filter(([, n]) => n);
+  if (by.length) problems.push(`упёрлись в луч: ${by.map(([b, n]) => `${BEAM_NAME[b]} — ${points(n)}`).join(', ')} (числа толкали за луч, стоят на нём)`);
+  for (const n of sc.nodes.values()) {
+    const s = side0.get(n.id)!;
+    for (const a of [0, 1, 2] as Axis[]) if (numbered.has(`${a}:${n.id}`) && s[a]! * n.p[a]! < -CROSS_MM) problems.push(`точка ${n.id}: по числам она за лучом «${BEAM_NAME[a]}», на чертеже — с другой стороны`);
+    delete n.side; const keep = [0, 1, 2].map(a => (Math.abs(n.p[a]!) <= BEAM_MM ? s[a]! : 0)) as V3;
+    if (keep.some(v => v !== 0)) n.side = keep;
+  }
+  return { scene: sc, report: { levels: 0, setters: [...pl.setters], checks: [], problems, stops: r.report.stops, iterations: 0, ms: performance.now() - t0 } };
+}
+
+/** Прежнее поле 071/073 — для ровных объектов и векторов, пока они не перенесены в растяжку, и для старых тестов. */
+export function solveField(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; report: Report } {
   const t0 = performance.now();
   // сторона каждого узла от каждого луча — какой её поставила рука (067)
   // (узлы чертежа; ровный объект — одно тело: остановка по узлу его сплющила бы; его правило — телом, с объектами в
@@ -165,7 +190,6 @@ export function solve(input: Scene, cfg: FieldCfg = FIELD): { scene: Scene; repo
     const keep = [0, 1, 2].map(a => (Math.abs(n.p[a]!) <= BEAM_MM ? s[a]! : 0)) as V3;
     if (keep.some(v => v !== 0)) n.side = keep;
   }
-  keepView(input, sc);                                                  // на экране чертёж стоит, едет лазер (069)
   return { scene: sc, report: { levels: r.levels, setters: r.setters, checks: r.checks, problems, stops: list, iterations, ms: performance.now() - t0 } };
 }
 

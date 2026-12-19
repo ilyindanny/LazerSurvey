@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { deleteLine } from '../src/engine/edit.ts';
 import { exportDxf3d } from '../src/engine/dxf3d.ts';
 import { Scene } from '../src/engine/scene.ts';
-import { solve } from '../src/engine/solve.ts';
+import { solve as solveApp, solveField as solve } from '../src/engine/solve.ts';
 import { fromProjection, fromView, laserInView, toProjection, toView, viewFrame } from '../src/engine/view.ts';
 import type { V3 } from '../src/engine/vec.ts';
 import { box, dist, near, nearV, wall } from './engine_util.ts';
@@ -56,14 +56,13 @@ test('удаление линии: грань с этим ребром пере�
   assert.deepEqual(out.report.problems, []); near(box(out.scene, win).lo[0], 900, 1e-3, 'окно стоит');
 });
 
-test('вид от нуля: ноль в начале, фронт по x; после пересчёта картинка стоит, лазер «едет»', () => {
+test('вид от нуля: ноль в начале, фронт по x; после пересчёта вид и лазер стоят (074)', () => {
   const { s, BL, BR } = wall(); s.zero = { at: [...s.p(BL)] as V3, angle: 0 };   // фронт по x: от BL к BR
   const f0 = viewFrame(s); nearV(toView(f0, s.p(BL)), [0, 0, 0], 1e-9, 'ноль'); nearV(toView(f0, s.p(BR)), [2000, 0, 0], 1e-9, 'фронт по x');
   const q: V3 = [123, -45, 678]; nearV(fromView(f0, toView(f0, q)), q, 1e-9, 'туда-обратно');
   s.coord(BL, 0, 1100); s.coord(BL, 1, -950);
-  const { scene } = solve(s); const f1 = viewFrame(scene);
-  for (const id of s.nodes.keys()) nearV(toView(f1, scene.p(id)), toView(f0, s.p(id)), 1e-3, `вид ${id}`);
-  const l0 = laserInView(f0), l1 = laserInView(f1); near(dist(l0, l1), Math.hypot(100, 50), 1e-3, 'лазер сдвинулся');
+  const { scene } = solveApp(s); const f1 = viewFrame(scene);
+  nearV(laserInView(f1), laserInView(f0), 0, 'лазер стоит'); near(dist(scene.p(BL), [1100, -950, s.p(BL)[2]]), 0, 1e-9, 'угол по числам');
 });
 
 test('проекции для правки: фронт, план, по линии — точка туда и обратно, глубина остаётся', () => {

@@ -1,5 +1,5 @@
 import { Scene } from '../../src/engine/scene.ts';
-import { solve } from '../../src/engine/solve.ts';
+import { solveField as solve } from '../../src/engine/solve.ts';
 const f = (p: number[]) => '(' + p.map(v => v.toFixed(1)).join(', ') + ')';
 // стена 2×2 м, на глубине b=1000 (синий луч), вдоль g от −1000 до 1000
 function wall() {

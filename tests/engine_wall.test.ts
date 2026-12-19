@@ -1,7 +1,7 @@
 // Движок: одна стена в 3D — сдвиг, поворот, продолжение, точки на стене, векторы, кольца, уровни, повторный пересчёт.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solve } from '../src/engine/solve.ts';
+import { solveField as solve } from '../src/engine/solve.ts';
 import type { Scene } from '../src/engine/scene.ts';
 import { dist, near, nearV, wall } from './engine_util.ts';
 

@@ -1,4 +1,4 @@
-// Растяжка по осям — прототип поля (research/021-axes, решение 074, проба). В приложение не подключён.
+// Растяжка по осям — поле приложения (решение 074, проба; модель, стенд и вопросы — research/021-axes).
 //
 // Лазер неподвижен: чертёж живёт в системе лазера, экран — тоже. Каждое число — расстояние от луча по одной оси,
 // и каждая ось считается отдельно, линейно: Δ_a(узел) — насколько узел сдвинется по оси a. Число по ширине меняет
@@ -17,9 +17,9 @@
 //  - точка на грани, вдоль которой идёт ось, с гранью не сварена: едет за ней пропорционально (доля по углам грани,
 //    отрезанной лучом — от луча), её не тянет; замеренная — стоит по числу. Кусок, стоящий на грани такими точками
 //    (кубик, контур), без своих чисел по этой оси едет за ними; со своими — едет по ним, грань не трогает.
-import { buildGraph } from '../../src/engine/field.ts';
-import { BEAM_MM, to2, type Axis, type Scene } from '../../src/engine/scene.ts';
-import type { V3 } from '../../src/engine/vec.ts';
+import { buildGraph } from './field.ts';
+import { BEAM_MM, to2, type Axis, type Scene } from './scene.ts';
+import type { V3 } from './vec.ts';
 
 export interface AxesCfg { tol: number; vertical: number; iters: number }
 export const AXES: AxesCfg = { tol: Math.sin(5 * Math.PI / 180), vertical: 100, iters: 20 };
@@ -35,11 +35,12 @@ function mvc(P: [number, number][], q: [number, number]): number[] {
   return Math.abs(s) > 1e-12 ? w.map(v => v / s) : w;
 }
 
-/** Решение по осям: новые положения узлов (сцена не меняется). */
-export function solveAxes(sc: Scene, cfg: AxesCfg = AXES): { p: Map<string, V3>; report: { parts: number[]; rounds: number[] } } {
+/** Решение по осям: новые положения узлов (сцена не меняется). setters — какие замеры задают (по умолчанию все
+ *  координаты; у одной оси точки — первый); stops — узлы, остановленные на луче (067). */
+export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>): { p: Map<string, V3>; report: { parts: number[]; rounds: number[]; stops: { node: string; beam: Axis }[] } } {
   const g = buildGraph(sc), N = g.verts.length, p0 = (i: number) => g.verts[i]!.p0;
   const pins = new Map<string, number>();
-  for (const m of sc.meas) if (m.kind === 'coord') { const i = g.nodeVert.get(m.node); if (i !== undefined) pins.set(`${m.axis}:${i}`, m.value); }
+  for (const m of sc.meas) if (m.kind === 'coord' && (setters ? setters.has(m.id) : true)) { const i = g.nodeVert.get(m.node); const k = `${m.axis}:${i}`; if (i !== undefined && (setters || !pins.has(k))) pins.set(k, m.value); }
   const on = new Map<number, { from: number; to: number }>();
   for (const r of sc.rels) if (r.kind === 'on') { const a = g.nodeVert.get(r.a), f = g.nodeVert.get(r.from), t = g.nodeVert.get(r.to); if (a !== undefined && f !== undefined && t !== undefined) on.set(a, { from: f, to: t }); }
   // предмет — кусок (рёбра граней, линии, точки на линиях), касающийся грани другого куска своими точками
@@ -51,7 +52,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES): { p: Map<string, V3>;
   for (const f of g.faces.values()) for (const i of f.innerAnchor.keys()) if (tf(i) !== tf(f.loop[0]!) && [...Array(N).keys()].some(j => j !== i && tf(j) === tf(i))) things.add(tf(i));
   const thing = (i: number) => things.has(tf(i));
   const D: number[][] = [0, 1, 2].map(() => new Array(N).fill(0));
-  const report = { parts: [] as number[], rounds: [] as number[] };
+  const report = { parts: [] as number[], rounds: [] as number[], stops: [] as { node: string; beam: Axis }[] };
 
   for (const a of [0, 1, 2] as Axis[]) {
     const pinned = (i: number) => pins.get(`${a}:${i}`);
@@ -178,7 +179,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES): { p: Map<string, V3>;
     }
     const add: number[] = [];
     for (let i = 0; i < N; i++) if (pinned(i) === undefined && !stops.has(i) && Math.abs(p0(i)[a]!) >= BEAM_MM && p0(i)[a]! * (p0(i)[a]! + d[i]!) < 0) add.push(i);
-    if (!add.length) { report.rounds.push(rounds); break; }
+    if (!add.length) { report.rounds.push(rounds); for (const i of stops) { const n = g.verts[i]!.node; if (n) report.stops.push({ node: n, beam: a }); } break; }
     for (const i of add) stops.add(i); d.fill(0);
     }
   }

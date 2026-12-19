@@ -2,7 +2,7 @@
 // Печать таблицей — stand.ts; проверка вместе с остальными тестами — tests/field_stand.test.ts.
 import { readFileSync } from 'node:fs';
 import { Scene, to2 } from '../../src/engine/scene.ts';
-import { solve as solve0 } from '../../src/engine/solve.ts';
+import { solveField as solve0 } from '../../src/engine/solve.ts';
 import { buildGraph, type FieldCfg } from '../../src/engine/field.ts';
 import { zoneFromText } from '../../src/app/doc.ts';
 import type { V3 } from '../../src/engine/vec.ts';

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pushIn, surfaceTris, hit } from '../src/engine/edit.ts';
 import { Scene } from '../src/engine/scene.ts';
-import { solve } from '../src/engine/solve.ts';
+import { solveField as solve } from '../src/engine/solve.ts';
 import { cross, dot, sub, unit, type V3 } from '../src/engine/vec.ts';
 import { box, dist, near, nearV, wall } from './engine_util.ts';
 

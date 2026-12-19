@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
 import { deleteNode, healNode, mergeNodes, splitLine } from '../src/engine/edit.ts';
 import { exportDxf3d } from '../src/engine/dxf3d.ts';
-import { solve } from '../src/engine/solve.ts';
+import { solveField as solve } from '../src/engine/solve.ts';
 import { wall } from './engine_util.ts';
 
 test('запрос: ставится и снимается по оси, хранится в файле, пересчёт его не читает', () => {

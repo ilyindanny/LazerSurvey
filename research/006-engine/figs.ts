@@ -1,7 +1,7 @@
 // Сцены для рисунков архитектуры движка: чертёж (до) и результат пересчёта (после). Пишет figs.json рядом.
 import { writeFileSync } from 'node:fs';
 import { Scene } from '../../src/engine/scene.ts';
-import { solve } from '../../src/engine/solve.ts';
+import { solveField as solve } from '../../src/engine/solve.ts';
 import { pushIn } from '../../src/engine/edit.ts';
 
 type Out = { title: string; before: unknown; after: unknown; pins: string[] };

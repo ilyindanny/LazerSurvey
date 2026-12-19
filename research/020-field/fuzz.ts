@@ -4,7 +4,7 @@
 // число чуть меняется — чертёж едет плавно, без скачков; за луч без чисел никто не уходит.
 // Отдельно: node --experimental-strip-types --no-warnings research/020-field/fuzz.ts [комнат] [зерно]
 import { Scene } from '../../src/engine/scene.ts';
-import { solve as solve0 } from '../../src/engine/solve.ts';
+import { solveField as solve0 } from '../../src/engine/solve.ts';
 import type { FieldCfg } from '../../src/engine/field.ts';
 import type { Axis } from '../../src/engine/scene.ts';
 
