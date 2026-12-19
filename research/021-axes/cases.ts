@@ -4,6 +4,8 @@ import { Scene, type Axis } from '../../src/engine/scene.ts';
 import type { V3 } from '../../src/engine/vec.ts';
 import { solveAxes } from './axes.ts';
 import { room as fuzzRoom } from '../020-field/fuzz.ts';
+import { readFileSync } from 'node:fs';
+import { zoneFromText } from '../../src/app/doc.ts';
 
 export type Row = { name: string; measure: string; limit: number; got: number };
 let rows: Row[] = [];
@@ -130,6 +132,25 @@ for (const ortho of [true, false]) {
   if (ortho) row('10. ниша по ортогоналям в развёрнутой стене: дно ровно', 'разброс сдвига дна по g, мм', 1e-6, Math.max(...dg) - Math.min(...dg));
   else row('10. ниша по стене: поворачивается с ней (пока отчасти)', 'минус разброс сдвига дна по g, мм (≥ 1 — поворачивается)', -1, -(Math.max(...dg) - Math.min(...dg)));
   row(`10. … ${ortho ? 'по ортогоналям' : 'по стене'}: высоты и b не тронуты`, 'наибольший сдвиг по b и h, мм', 0, Math.max(moved(s, Q, 0), moved(s, Q, 2)));
+}
+// 11. пары автора (2026-12-19, research/021-axes/pairs): стартовый чертёж и по одному числу. Справа стена f355
+//     пересекает синий луч: контур — на её части перед лучом (b > 0), ниша-коробка — за лучом (b < 0)
+{
+  const load = (f: string) => zoneFromText(JSON.parse(readFileSync(new URL(`./pairs/${f}`, import.meta.url), 'utf8')).object.zones[0].doc)!.sc;
+  const start = load('start.json'), contour = ['n357', 'n358', 'n360', 'n362'], niche = ['n365', 'n366', 'n368', 'n370', 'n373', 'n375', 'n386', 'n392'];
+  const run = (pins: [string, Axis, number][]) => { const s = start.clone(); for (const [n, a, v] of pins) s.coord(n, a, v); return { s, P: solve(s) }; };
+  { const { s, P } = run([['n345', 0, 100]]);                                               // отрезок от луча до угла 400 → 100
+    row('11. пара 1: отрезок перед лучом сжали вчетверо — контур сжимается с ним', 'отклонение b контура от b/4, мм', 1e-6, Math.max(...contour.map(id => Math.abs(P.get(id)![0] - s.p(id)[0] / 4))));
+    row('11. … ниша за лучом не тронута, высоты тоже', 'наибольший сдвиг, мм', 0, Math.max(...[0, 1, 2].map(a => moved(s, P, a as Axis, niche)), moved(s, P, 2))); }
+  { const { s, P } = run([['n351', 0, -100]]);                                              // за лучом 400 → 100
+    row('11. пара 2: отрезок за лучом сжали вчетверо — проём ниши сжимается с ним', 'отклонение b проёма от b/4, мм', 1e-6, Math.max(...niche.slice(0, 4).map(id => Math.abs(P.get(id)![0] - s.p(id)[0] / 4))));
+    row('11. … ниша цела: дно у своих сторон', 'наиб. расхождение по b дна и проёма у одной стороны, мм', 5, Math.max(Math.abs(P.get('n373')![0] - P.get('n365')![0]), Math.abs(P.get('n375')![0] - P.get('n366')![0])));
+    row('11. … контур перед лучом не тронут', 'наибольший сдвиг, мм', 0, Math.max(...[0, 1, 2].map(a => moved(s, P, a as Axis, contour)))); }
+  { const { s, P } = run([['n345', 1, 1800], ['n351', 1, 2000]]);                          // правую стену развернуть: дальний угол +100
+    const dg = (id: string) => P.get(id)![1] - s.p(id)[1];
+    row('11. пара 3: стену развернули — нарисованное на ней едет с ней', 'отклонение Δg контура от доли по стене, мм', 1e-3, Math.max(...contour.map(id => Math.abs(dg(id) - (400 - s.p(id)[0]) / 800 * 100))));
+    row('11. … дно ниши (нарисовано ровно) остаётся ровным', 'разброс Δg дна, мм', 1e-6, Math.max(...['n373', 'n375', 'n386', 'n392'].map(dg)) - Math.min(...['n373', 'n375', 'n386', 'n392'].map(dg)));
+    row('11. … b и высоты не тронуты', 'наибольший сдвиг, мм', 0, Math.max(moved(s, P, 0), moved(s, P, 2))); }
 }
 // 9. случайные комнаты: оси не мешают друг другу; повторный пересчёт ничего не меняет; за луч — никто
 {
