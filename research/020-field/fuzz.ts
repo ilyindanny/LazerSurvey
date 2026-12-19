@@ -83,7 +83,7 @@ export function fuzz(cfg: FieldCfg, n: number, seed0 = 1): Fuzz {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1] ?? '').href) {
   const { FIELD } = await import('../../src/engine/field.ts');
   const f = fuzz({ ...FIELD, ...JSON.parse(process.env.FIELD ?? '{}') }, Number(process.argv[2] ?? 200), Number(process.argv[3] ?? 1));
   console.log(JSON.stringify(f));
