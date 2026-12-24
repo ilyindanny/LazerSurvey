@@ -42,7 +42,9 @@ export function newell(P: V3[]): V3 {
  * Плоский вид: как повёрнута камера, как он называется и точка плоскости, в которой рисуем. cut — вид открыт на выбранное:
  * разрез по этой плоскости (что перед ней — светлее и не мешает), держится, пока ты в этом виде.
  */
-export interface View { name: string; turn: Turn; at: V3; cut?: boolean }
+/** Плоский вид: поворот, плоскость рисования через at; cut — разрез по ней; face — грань, по которой открыт вид (рисуешь
+ *  на ней: гнутая — точка ложится на её поверхность, 076). */
+export interface View { name: string; turn: Turn; at: V3; cut?: boolean; face?: string }
 
 const Q = Math.PI / 2;
 /** Прямые виды вдоль осей. Спереди — от лазера на фронт; слева — с левой стороны вправо и т. д. */
@@ -94,14 +96,23 @@ export function lookCandidates(S: V3[], planes: { n: V3; p: V3 }[], tol = 0.5): 
 
 /**
  * «Орто» (решение 050): наименьший поворот к прямому виду, в котором выбранное лежит плоско. Из кандидатов — тот, что
- * ближе всего к нынешнему взгляду; если выбранное видно ребром (поровну) — с той стороны, откуда пришёл (back — вид,
- * с которого ушёл на план), иначе — куда смотришь по горизонтали.
+ * ближе всего к нынешнему взгляду. Если выбранное видно ребром (поровну: с плана на стену) — с той стороны, откуда
+ * пришёл (back — вид, с которого ушёл на план); и там поровну — с той стороны, где середина чертежа (mid): на стену
+ * смотришь изнутри, оттуда, где нарисовано остальное, сколько бы стен ни было и где бы ни стоял лазер (076); середина в
+ * плоскости выбранного — куда смотришь по горизонтали.
  * Вертикаль остаётся вверх; прямо сверху или снизу — поворот вокруг вертикали к ближайшим 90° (план не крутится).
  * Плоскость рисования — через выбранное (не лежит плоско — через его дальнюю точку), без выбранного — через ноль.
  */
-export function orthoView(S: V3[], planes: { n: V3; p: V3 }[], from: Turn, back?: Turn): View {
-  const f0 = basis(from).f, ah = back ? basis(back).f : ahead(from);
-  const better = (v: V3, a: V3) => { const d = dot(v, f0) - dot(a, f0); return d > 1e-6 || (d > -1e-6 && dot(v, ah) > dot(a, ah) + 1e-6); };
+export function orthoView(S: V3[], planes: { n: V3; p: V3 }[], from: Turn, back?: Turn, mid?: V3): View {
+  const f0 = basis(from).f, fb = back ? basis(back).f : null, ah = ahead(from);
+  const c = S.length ? scale(S.reduce((a, q) => add(a, q), [0, 0, 0] as V3), 1 / S.length) : ([0, 0, 0] as V3);
+  const inward = (v: V3) => (mid ? dot(v, sub(c, mid)) : 0);           // взгляд от середины чертежа к выбранному
+  const better = (v: V3, a: V3) => {
+    const d = dot(v, f0) - dot(a, f0); if (Math.abs(d) > 1e-6) return d > 0;
+    const b = fb ? dot(v, fb) - dot(a, fb) : 0; if (Math.abs(b) > 1e-6) return b > 0;
+    const m = inward(v) - inward(a); if (Math.abs(m) > 1) return m > 0;
+    return dot(v, ah) > dot(a, ah) + 1e-6;
+  };
   const f = lookCandidates(S, planes).reduce((a, v) => (better(v, a) ? v : a));
   const turn = Math.abs(f[2]) > 0.999 ? { yaw: yaw90(from.yaw), pitch: f[2] < 0 ? Q : -Q } : turnAlong(f);
   const k = AXIS_DIRS.findIndex(a => dot(a, f) > 0.9999);

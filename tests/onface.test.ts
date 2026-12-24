@@ -45,12 +45,17 @@ test('стену поправили как стену (угол на плане)
   assert.equal(sc.faces.get(wall)!.inner.length, 4, 'все четыре — точки стены');
 });
 
-test('взятую точку повёл вдоль стены — осталась на стене; увёл поперёк — стена её отпустила', () => {
+test('тянешь саму точку стены — стена держит её и гнётся за ней (купол); ручкой невыбранная стена отпускает; за край — не на ней', () => {
   const { sc, pipe, wall } = room(); holdOnFaces(sc);
   let was = seatsOnFaces(sc, pipe[0]!); sc.moveNode(pipe[0]!, [1800, -1000, 1400]); releaseIfLeft(sc, pipe[0]!, was);
   assert.ok(sc.faces.get(wall)!.inner.includes(pipe[0]!), 'вдоль — точка стены');
   was = seatsOnFaces(sc, pipe[0]!); sc.moveNode(pipe[0]!, [1800, -800, 1400]); releaseIfLeft(sc, pipe[0]!, was);
-  assert.ok(!sc.faces.get(wall)!.inner.includes(pipe[0]!), 'поперёк — грань её отпустила');
+  const f = sc.faces.get(wall)!, s = faceSurface(sc, f);
+  assert.ok(f.inner.includes(pipe[0]!) && !s.flat && s.ids.includes(pipe[0]!), 'поперёк — стена гнётся через неё, точка её');
+  was = seatsOnFaces(sc, pipe[1]!); sc.moveNode(pipe[1]!, [2200, -700, 1500]); releaseIfLeft(sc, pipe[1]!, was, new Set([wall]));
+  assert.ok(!f.inner.includes(pipe[1]!), 'ручкой, стена не выбрана — отпустила');
+  was = seatsOnFaces(sc, pipe[2]!); sc.moveNode(pipe[2]!, [3300, -1000, 1700]); releaseIfLeft(sc, pipe[2]!, was);
+  assert.ok(!f.inner.includes(pipe[2]!), 'за край — уже не на ней');
 });
 
 test('гнутая стена (точку на ней намерили вне плоскости углов): стена проходит через свои точки, точка — на ней', () => {

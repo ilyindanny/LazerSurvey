@@ -5,7 +5,7 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { deleteFace, deleteLine, deleteNode, healNode, mergeNodes, splitLine, weldNodes } from '../engine/edit.ts';
+import { deleteFace, deleteLine, deleteNode, healNode, mergeNodes, rayTri, splitLine, weldNodes } from '../engine/edit.ts';
 import { solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { FLAT_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
@@ -268,7 +268,8 @@ export class App {
   polys(exclude: string[] = []): Poly[] {
     const f = this.frame();
     const at = (id: string) => toView(f, this.sc.p(id));
-    return [...this.sc.faces.values()].filter(fc => !fc.loop.some(id => exclude.includes(id))).map(fc => ({ id: fc.id, pts: fc.loop.map(at), parts: surfacePieces(this.sc, fc, at) }));
+    // без граней, которые двигаются с исключёнными: их углы и их точки (тянешь точку грани — грань гнётся за ней)
+    return [...this.sc.faces.values()].filter(fc => !fc.loop.some(id => exclude.includes(id)) && !fc.inner.some(id => exclude.includes(id))).map(fc => ({ id: fc.id, pts: fc.loop.map(at), parts: surfacePieces(this.sc, fc, at) }));
   }
   /**
    * Куда встанет точка (решения 054, 063). Плоский вид — в рабочей плоскости (глубина depth, обычно — через последнюю
@@ -290,8 +291,21 @@ export class App {
     for (const l of free) if (ch?.node && (l.a === ch.node || l.b === ch.node)) around.add(l.id);
     const dirLines = free.filter(l => around.has(l.id)).map(seg);
     const ctx = { refs: this.refPts(prev, exclude), segs, dirLines, step, nodePx, trackPx: this.snapPx(appCfg.snapTrackPx), linePx, hold: this.snap?.keys };
-    if (this.look) return snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { ...ctx, prev, grid: true });
+    if (this.look) return this.ontoFace(snapPoint(this.cam, B, nodes, x, y, depth ?? this.workDepth(B), { ...ctx, prev, grid: true }), B);
     return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { ...ctx, from: prev, axisPx: this.snapPx(appCfg.snapAxisPx) });
+  }
+  /** Одна выбранная грань (по ней «Орто» открывает вид, на ней рисуешь), иначе нет. */
+  selFace(): string | undefined { const ids = this.selIds('f'); return ids.length === 1 && this.sel.size === 1 ? ids[0] : undefined; }
+  /**
+   * Плоский вид открыт по грани (076): рисуешь на ней — если она гнутая, точка ложится на её поверхность под курсором
+   * (по лучу взгляда; плоская — и так в её плоскости). Узел и точка на линии остаются, где прилипли.
+   */
+  ontoFace(s: Snap | null, B: Basis): Snap | null {
+    const fc = this.look?.face ? this.sc.faces.get(this.look.face) : undefined;
+    if (!s || !fc || s.kind === 'node' || s.kind === 'line' || s.lines?.length) return s;
+    const fr = this.frame(), parts = surfacePieces(this.sc, fc, id => toView(fr, this.sc.p(id))); if (parts.length < 2) return s;
+    for (const [a, b, c] of parts) { const t = rayTri(s.q, B.f, { face: fc.id, a: a!, b: b!, c: c! }); if (t !== null) return { ...s, q: add(s.q, scale(B.f, t)) }; }
+    return s;
   }
   /**
    * Опорные (решения 054, 063, как в AutoCAD, SketchUp, Fusion): провёл курсор или палец мимо точки ближе refPx — она
@@ -609,7 +623,7 @@ export class App {
   orphan(id: string): boolean {
     const sc = this.sc; if (!sc.nodes.has(id)) return false;
     for (const l of sc.lines.values()) if (l.a === id || l.b === id) return false;
-    for (const f of sc.faces.values()) if (f.loop.includes(id) || f.inner.includes(id)) return false;
+    for (const f of sc.faces.values()) if (f.loop.includes(id)) return false;          // точка на грани ничего не держит — её держит грань
     for (const o of sc.objs.values()) if (o.nodes.includes(id)) return false;
     return true;
   }

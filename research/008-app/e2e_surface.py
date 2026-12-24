@@ -2,7 +2,7 @@
 Файл автора: контур на гнутой стене — стена на экране проходит через его точки (выбор и прилипание — по тем же кускам).
 Три стены, на фронтальной — труба (точки стены). Спереди потянул верхний угол стены вверх — труба стоит, где нарисована;
 сбоку тот же угол вглубь — труба едет вглубь со стеной, стена на экране проходит через её точки; Ctrl+Z — назад. Сверху
-увёл точку трубы поперёк стены — стена её отпустила."""
+тянешь саму точку трубы поперёк стены — стена гнётся за ней. Открыл вид по гнутой стене — новая точка ложится на неё."""
 import sys, json
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -79,11 +79,38 @@ with sync_playwright() as p:
     pg.keyboard.press('Meta+z')
     check(all(max(abs(a - b) for a, b in zip(v_of(i), q)) < 1e-6 for i, q in zip(pipe, p0)) and abs(v_of(c)[1] + 2000) < 0.5, 'Ctrl+Z — угол и труба на местах')
 
-    # --- сверху: точку трубы увёл поперёк стены — стена её отпустила
+    # --- сверху: саму точку трубы тянешь поперёк стены — стена держит её и гнётся за ней (купол из точки)
     S("window.__app.sel.clear(); window.__app.show('top'); window.__app.finishAnim()"); center([0, -1000, 0], 0.15)
     q0 = v_of(pipe[0]); S(f"window.__app.sel = new Set(['n:{pipe[0]}']); window.__app.render()")
     drag([q0[0], q0[1], q0[2]], [q0[0], q0[1] + 400, q0[2]])
-    check(pipe[0] not in S(f"window.__app.sc.faces.get('{fw}').inner") and abs(v_of(pipe[0])[1] - (q0[1] + 400)) < 1, f'увёл поперёк стены — отпустила: {v_of(pipe[0])}')
+    parts = S(f"window.__app.polys().find(p => p.id === '{fw}').parts"); q1 = v_of(pipe[0])
+    check(pipe[0] in S(f"window.__app.sc.faces.get('{fw}').inner") and abs(q1[1] - (q0[1] + 400)) < 1 and len(parts) > 1
+          and any(any(max(abs(v[k] - q1[k]) for k in range(3)) < 0.06 for v in t) for t in parts), f'тянешь точку стены поперёк — стена гнётся за ней: {q1}, кусков {len(parts)}')
+    pg.keyboard.press('Meta+z')
+
+    # --- спереди открыл вид по гнутой стене (выбрал её, «Орто») — новая точка ложится на её поверхность
+    S(f"window.__app.sel = new Set(['n:{pipe[0]}']); window.__app.render()")
+    drag([q0[0], q0[1], q0[2]], [q0[0], q0[1] + 400, q0[2]])                       # снова гнём стену точкой трубы
+    S(f"window.__app.sel = new Set(['f:{fw}']); window.__app.render()"); pg.click('button[data-act="ortho"]'); S("window.__app.finishAnim()")
+    look = S("window.__app.look && { name: window.__app.look.name, face: window.__app.look.face }")
+    check(look and look.get('face') == fw, f'«Орто» по стене — вид открыт по ней: {look}')
+    center([0, -2000, 1500], 0.15)
+    pg.click('button[data-tool="line"]'); p_new = [-400, -2000, 1300]
+    s = S(f"(() => {{ const a = window.__app, q = window.__scr({json.dumps(p_new)}); const s = a.snapAt(q[0], q[1]); return s && s.q; }})()")
+    on = S(f"""(async () => {{ const a = window.__app, V = await import('/src/engine/view.ts'), Sf = await import('/src/engine/surface.ts');
+        return Sf.surfaceTest(a.sc, a.sc.faces.get('{fw}'))(V.fromView(a.frame(), {json.dumps(s)})); }})()""") if s else False
+    check(s and abs(s[1] + 2000) > 1 and on, f'точка у трубы встаёт на гнутую стену, не в плоскость вида: {s}')
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+
+    # --- линию, нарисованную на стене, удалил — её концы, лежавшие на стене, уходят с ней (076)
+    S("window.__app.setArch(true)") if not S("window.__app.arch") else None
+    ends = S("""(async () => { const a = window.__app, V = await import('/src/engine/view.ts'); const f = a.frame(); let ids;
+        const qs = [[600, 600], [900, 900]].map(([x, z]) => { const s = window.__scr([x, -2000, z]); return a.snapAt(s[0], s[1]).q; });   // на гнутую стену — по виду на неё
+        a.change(() => { ids = qs.map(q => a.sc.node(V.fromView(f, q))); a.sc.line(ids[0], ids[1]); }); return ids; })()""")
+    on_wall = all(i in S(f"window.__app.sc.faces.get('{fw}').inner") for i in ends)
+    lid = S(f"[...window.__app.sc.lines.values()].find(l => l.a === '{ends[0]}' || l.b === '{ends[0]}').id")
+    S(f"window.__app.sel = new Set(['l:{lid}']); window.__app.deleteSelected()")
+    check(on_wall and not any(S(f"window.__app.sc.nodes.has('{i}')") for i in ends), 'линию на стене удалил — её концы ушли с ней (на стене пустых точек не осталось)')
 
     check(not errors, f'ошибок на странице нет: {errors[:2]}')
     b.close()

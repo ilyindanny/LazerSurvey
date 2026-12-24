@@ -21,6 +21,11 @@ export class Views {
     qs.push([0, 0, 0]); if (this.app.sc.nodes.size) qs.push(toView(f, [0, 0, 0]));   // ноль и (когда есть чертёж) лазер — в кадре
     const a = this.area(); fit(cam, basis(cam), qs, a.x, a.y, a.w, a.h, appCfg.emptyViewMm);
   }
+  /** Середина чертежа (в координатах вида) — середина его габарита; пусто — ноль. */
+  mid(): V3 {
+    const f = this.app.frame(), qs = [...this.app.sc.nodes.values()].map(n => toView(f, n.p)); if (!qs.length) return [0, 0, 0];
+    return [0, 1, 2].map(k => (Math.min(...qs.map(q => q[k]!)) + Math.max(...qs.map(q => q[k]!))) / 2) as V3;
+  }
   /** Вид, который показан или в который сейчас поворачиваемся: по нему — меню и кнопки (не мелькает 3D посреди поворота). */
   shown(): View | null { return this.app.anim ? this.app.anim.target : this.app.look; }
   lookName(): string { const v = this.shown(); return v ? v.name : '3D'; }
@@ -34,7 +39,7 @@ export class Views {
   /** Вид на уровне выбранного: через его дальнюю точку (лежит плоско — через него самого), без выбранного — как есть. */
   onSel(v: View): View {
     const S = this.app.selPts(); if (!S.length) return v;
-    const f = basis(v.turn).f; return { ...v, at: S.reduce((a, q) => (dot(q, f) > dot(a, f) ? q : a)), cut: true };
+    const f = basis(v.turn).f; return { ...v, at: S.reduce((a, q) => (dot(q, f) > dot(a, f) ? q : a)), cut: true, face: this.app.selFace() };
   }
   /** Прямой вид вдоль оси по имени (сверху, спереди…) — для будущих кнопок видов и для «Стены». */
   show(axis: keyof typeof AXES): void { this.go(axisView(AXES[axis])); }
@@ -43,10 +48,10 @@ export class Views {
    * выбрано — к ближайшему виду вдоль осей). Уже на нём — ещё раз: сверху; со вида сверху — обратно на свой вид.
    */
   ortho(): void {
-    const prev = this.app.look, S = this.app.selPts(), want = orthoView(S, this.app.planes(), this.app.cam, isPlan(prev) ? this.app.orthoBack?.turn : undefined);
+    const prev = this.app.look, S = this.app.selPts(), want = orthoView(S, this.app.planes(), this.app.cam, isPlan(prev) ? this.app.orthoBack?.turn : undefined, this.mid());
     const same = !!prev && (S.length ? sameView(want, prev) : sameView({ ...want, at: prev.at }, prev));   // без выбранного уровень не важен
     let next: View | null;
-    if (!same) next = want;
+    if (!same) next = { ...want, face: this.app.selFace() };
     else if (!isPlan(prev)) next = this.onSel(axisView(AXES.top));
     else next = this.app.orthoBack ?? this.onSel(axisView(AXES.front));            // пришёл сразу на план — второй вид спереди
     if (!next) return;

@@ -17,7 +17,7 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; loose?: Set<string>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
@@ -48,9 +48,14 @@ export class Input {
     }, { passive: false });
     addEventListener('keydown', e => this.key(e));
     this.app.top.addEventListener('click', e => this.act((e.target as HTMLElement).closest('button')));
-    this.app.menu.addEventListener('click', e => this.act((e.target as HTMLElement).closest('button')));
-    // кнопка калькулятора видна нажатой, пока держишь палец (касание на телефоне «:active» почти не показывает)
-    this.app.menu.addEventListener('pointerdown', e => (e.target as HTMLElement).closest('#keys button')?.classList.add('down'));
+    // клавиши калькулятора — по нажатию, как на настоящем: меню перерисовывается после каждой (и ещё раз, когда гаснет
+    // подсветка), и «клик» — отпустил на той же кнопке — терялся, если её успели заменить, пока палец на ней: быстрые
+    // цифры пропадали. Остальные кнопки меню — по клику
+    this.app.menu.addEventListener('click', e => { const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b?.closest('#keys')) this.act(b); });
+    this.app.menu.addEventListener('pointerdown', e => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('#keys button'); if (!b || e.button > 0) return;
+      b.classList.add('down'); this.act(b);                         // видна нажатой, пока держишь палец
+    });
     // список объектов и зон (шаг Б): имя правится в строке — запись по уходу из неё или Enter; файл — выбором файла
     this.app.menu.addEventListener('change', e => {
       const t = e.target as HTMLInputElement, r = t.dataset.rename;
@@ -301,9 +306,9 @@ export class Input {
       for (const k of [...app.sel]) if (!app.exists(k)) app.sel.delete(k);
       if (app.sc.nodes.has(g.onto) && !g.grip) app.sel = new Set([`n:${g.onto}`]);
     }
-    // правка рукой (065, 074): взятая точка уходит с грани, только если её увели поперёк грани или за край; точки грани,
-    // которую тянули за угол, ехали за ней и остаются её точками
-    if (g.was) releaseIfLeft(app.sc, g.id!, g.was);
+    // правка рукой (065, 076): саму точку грань держит и гнётся за ней, пока она над гранью; взятую ручкой выбранной линии
+    // невыбранная грань отпускает, если её увели поперёк; точки грани, которую тянули за угол, ехали за ней — её точки
+    if (g.was) releaseIfLeft(app.sc, g.id!, g.was, g.loose);
     releaseOutside(app.sc, [g.id!, ...(g.pairs ?? [])].filter(id => app.sc.nodes.has(id)));
     app.tidy();
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
@@ -335,5 +340,8 @@ export class Input {
   }
 
   /** Что едет за рукой (074): точки граней, у которых она двигает угол, и предметы на них; где взятая точка на гранях. */
-  follow(g: NonNullable<Input['gesture']>): void { g.follow = followOf(this.app.sc, [g.id!, ...(g.pairs ?? [])]); g.was = seatsOnFaces(this.app.sc, g.id!); }
+  follow(g: NonNullable<Input['gesture']>): void {
+    g.follow = followOf(this.app.sc, [g.id!, ...(g.pairs ?? [])]); g.was = seatsOnFaces(this.app.sc, g.id!);
+    g.loose = g.grip ? new Set([...g.was.keys()].filter(f => !this.app.sel.has(`f:${f}`))) : new Set();
+  }
 }

@@ -288,3 +288,17 @@ test('линия на экране обрезается по экрану: сл�
   const d = onScreen(100, 100, 200, 150, 800, 600)!; assert.deepEqual([d.x0, d.y0, d.x1, d.y1, d.skip], [100, 100, 200, 150, 0], 'внутри — как есть');
   const k = onScreen(400, 300, 400, 300 + 1e7, 800, 600)!; near(k.y1, 604, 1e-6, 'вниз до края'); near(k.skip, 0, 1e-9);
 });
+
+test('«Орто» с плана на то, что видно ребром, — из середины чертежа (076): сколько бы стен ни было и где бы ни стоял лазер', () => {
+  const mid: V3 = [0, -1000, 1350];                                   // фронт на y = −2000 и правая стена — середина чертежа
+  const right: V3[] = [[1500, -2000, 0], [1500, 0, 0], [1500, 0, 2700], [1500, -2000, 2700]];
+  nearV(basis(orthoView(right, [], AXES.top, undefined, mid).turn).f, [1, 0, 0], 1e-9, 'правая стена — изнутри, взгляд вправо');
+  const left = right.map(q => [-q[0]!, q[1]!, q[2]!] as V3);
+  nearV(basis(orthoView(left, [], AXES.top, undefined, mid).turn).f, [-1, 0, 0], 1e-9, 'левая — изнутри, взгляд влево');
+  // лазер в 100 мм от фронта, кубик на фронте глубиной 200: его передняя грань ближе к середине, чем лазер, — всё равно изнутри
+  const cube: V3[] = [[-100, -1800, 1000], [100, -1800, 1000], [100, -1800, 1200], [-100, -1800, 1200]];
+  nearV(basis(orthoView(cube, [], AXES.top, undefined, mid).turn).f, [0, -1, 0], 1e-9, 'перед кубика — вглубь, как на фронт');
+  const back = basis(axisView(AXES.back).turn);
+  nearV(basis(orthoView(right, [], AXES.top, axisView(AXES.left).turn, mid).turn).f, [1, 0, 0], 1e-9, 'пришёл с вида, где поровну, — середина решает');
+  nearV(basis(orthoView(cube, [], AXES.top, axisView(AXES.back).turn, mid).turn).f, back.f, 1e-9, 'пришёл с вида на неё — с той же стороны');
+});

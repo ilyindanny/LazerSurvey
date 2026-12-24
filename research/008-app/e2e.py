@@ -65,7 +65,9 @@ with sync_playwright() as p:
     S("window.__app.show('top')")
     click([1000, 0, 0])
     check(S("[...window.__app.sel][0]?.startsWith('l:')"), 'касание линии выделяет её')
-    pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Спереди', 'вид по выбранной линии — на её стену (линия вдоль — спереди)')
+    # линия в плоскости лазера, остальное нарисовано за ней, вглубь: с плана она видна ребром — смотришь на неё из
+    # середины чертежа, к лазеру (076)
+    pg.click('button[data-act="ortho"]'); check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Сзади', 'вид по выбранной линии — на её стену, из середины чертежа (сзади)')
     pg.screenshot(path=f'{OUT}/app_line.png')
     # тащить узел сверху: (2000,-1500) → (2500,-1500); тянется только выбранное (051) — сначала коснуться узла
     S("window.__app.show('top')"); pg.keyboard.press('Escape')

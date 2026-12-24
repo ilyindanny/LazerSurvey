@@ -58,6 +58,14 @@ with sync_playwright() as p:
     pg.click('#disp'); [pg.click(f'#keys button[data-key="{k}"]') for k in ['2', '×', '3']]; pg.click('#keys button[data-key="enter"]')
     check('6' in pg.inner_text('#disp') and S("window.__app.calc.on"), 'табло: 2×3 = 6, поля не тронуты')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); check(not S("window.__app.calc.on"), 'Esc — выход из табло')
+    # быстрые нажатия: палец ещё на кнопке, когда меню перерисовывается (после прошлой цифры гаснет подсветка) — цифра не теряется
+    pg.click('#disp')
+    pos = S("Object.fromEntries([...document.querySelectorAll('#keys button')].map(b => { const r = b.getBoundingClientRect(); return [b.dataset.key, [r.x + r.width / 2, r.y + r.height / 2]]; }))")
+    for k in '1234567':
+        pg.mouse.move(*pos[k])
+        pg.mouse.down(); pg.wait_for_timeout(110); pg.mouse.up(); pg.wait_for_timeout(40)
+    got = S("window.__app.calc.input"); check(got == '1234567', f'семь быстрых нажатий — семь цифр: {got}')
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
 
     # --- стена: с вида спереди сама уходит на план; высота с прошлого раза; длины числом ---
     S("window.__app.sel.clear(); window.__app.show('front')")
@@ -105,7 +113,8 @@ with sync_playwright() as p:
     for _ in range(3): pg.click('button[data-act="ortho"]'); seq.append(S("window.__app.look.name"))
     check(seq == ['Слева', 'Сверху', 'Слева'], f'помнит вид, с которого ушёл на план: {seq}')
     S("window.__app.show('top')"); click([1000, 0, 0]); pg.click('button[data-act="ortho"]')
-    check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Спереди' and 'Спереди' in pg.inner_text('#info'), '«Орто» с выбранной линией — на её стену (линия вдоль — спереди)')
+    # линия вдоль ближнего края чертежа (y = 0), с плана видна ребром — смотришь на неё из середины чертежа, к лазеру (076)
+    check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Сзади' and 'Сзади' in pg.inner_text('#info'), '«Орто» с выбранной линией — на её стену, из середины чертежа (сзади)')
 
     # --- 3D: линия рисуется в объёме — вверх по оси высоты по шагу и числом, на грань; цепочка живёт сквозь виды ---
     S("window.__app.sel.clear(); window.__app.show('top')"); pg.click('button[data-tool="line"]')

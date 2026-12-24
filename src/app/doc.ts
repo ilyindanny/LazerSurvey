@@ -190,15 +190,17 @@ export function seatsOnFaces(sc: Scene, id: string): Map<string, number> {
   return out;
 }
 /**
- * Правка рукой (065, 074): взятая точка уходит с грани, только если её увели поперёк грани (отступ от плоскости
- * поменялся больше FLAT_MM) или за край. Грань, которую двигали за угол, свои точки везёт сама (followOf) — не отпускает.
+ * Правка рукой (065, 076): тянешь саму точку грани — всё, что к ней сходится, тянется за ней: грань гнётся через неё и
+ * держит её, пока точка над гранью; увёл за край — уже не на ней. Взял её ручкой выбранной линии (loose — грани, что не
+ * выбраны) — такая грань остаётся, где была: точку, уведённую поперёк неё (отступ от плоскости поменялся больше
+ * FLAT_MM), она отпускает.
  */
-export function releaseIfLeft(sc: Scene, id: string, was: Map<string, number>): void {
+export function releaseIfLeft(sc: Scene, id: string, was: Map<string, number>, loose: Set<string> = new Set()): void {
   if (!sc.nodes.has(id)) return; const p = sc.p(id);
   for (const [fid, off] of was) {
     const f = sc.faces.get(fid); if (!f) continue;
     const P = f.loop.map(n => sc.p(n)), fr = faceFrame(P);
-    if (Math.abs(offsetFrom(sc, f, p) - off) > 0.5 || !inPolygon(to2(fr, p), P.map(v => to2(fr, v)))) f.inner = f.inner.filter(n => n !== id);
+    if ((loose.has(fid) && Math.abs(offsetFrom(sc, f, p) - off) > 0.5) || !inPolygon(to2(fr, p), P.map(v => to2(fr, v)))) f.inner = f.inner.filter(n => n !== id);
   }
 }
 /** Рука двигала углы moving (074): точка, оказавшаяся за краем своей грани (стену укоротили, опустили ниже неё), уже не
