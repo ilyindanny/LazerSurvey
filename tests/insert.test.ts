@@ -6,7 +6,7 @@ import { fillLoop, wallSegment, wallSplit } from '../src/app/tools/ops.ts';
 import { exportDxf3d } from '../src/engine/dxf3d.ts';
 import { splitLine } from '../src/engine/edit.ts';
 import { flatness } from '../src/engine/scene.ts';
-import { solveField as solve } from '../src/engine/solve.ts';
+import { solve } from '../src/engine/solve.ts';
 import { cross, norm, sub, type V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
 

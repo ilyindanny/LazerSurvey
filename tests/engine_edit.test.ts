@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { deleteLine } from '../src/engine/edit.ts';
 import { exportDxf3d } from '../src/engine/dxf3d.ts';
 import { Scene } from '../src/engine/scene.ts';
-import { solve as solveApp, solveField as solve } from '../src/engine/solve.ts';
+import { solve } from '../src/engine/solve.ts';
 import { fromProjection, fromView, laserInView, toProjection, toView, viewFrame } from '../src/engine/view.ts';
 import type { V3 } from '../src/engine/vec.ts';
 import { box, dist, near, nearV, wall } from './engine_util.ts';
@@ -61,7 +61,7 @@ test('вид от нуля: ноль в начале, фронт по x; пос�
   const f0 = viewFrame(s); nearV(toView(f0, s.p(BL)), [0, 0, 0], 1e-9, 'ноль'); nearV(toView(f0, s.p(BR)), [2000, 0, 0], 1e-9, 'фронт по x');
   const q: V3 = [123, -45, 678]; nearV(fromView(f0, toView(f0, q)), q, 1e-9, 'туда-обратно');
   s.coord(BL, 0, 1100); s.coord(BL, 1, -950);
-  const { scene } = solveApp(s); const f1 = viewFrame(scene);
+  const { scene } = solve(s); const f1 = viewFrame(scene);
   nearV(laserInView(f1), laserInView(f0), 0, 'лазер стоит'); near(dist(scene.p(BL), [1100, -950, s.p(BL)[2]]), 0, 1e-9, 'угол по числам');
 });
 

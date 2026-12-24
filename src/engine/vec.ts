@@ -9,7 +9,6 @@ export type M3 = [number, number, number, number, number, number, number, number
 export const B = 0, G = 1, H = 2;
 export const UP: V3 = [0, 0, 1];
 
-export const v3 = (x = 0, y = 0, z = 0): V3 => [x, y, z];
 export const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const scale = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
@@ -23,20 +22,9 @@ export const copy = (a: V3): V3 => [a[0], a[1], a[2]];
 export const mean = (ps: V3[]): V3 => { const s: V3 = [0, 0, 0]; for (const p of ps) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; } return ps.length ? scale(s, 1 / ps.length) : s; };
 
 export const I3 = (): M3 => [1, 0, 0, 0, 1, 0, 0, 0, 1];
-export const Z3 = (): M3 => [0, 0, 0, 0, 0, 0, 0, 0, 0];
 export const mv = (m: M3, v: V3): V3 => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
-export const mtv = (m: M3, v: V3): V3 => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
-export const mm = (a: M3, b: M3): M3 => {
-  const r = Z3();
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[3 * i + j] = a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j];
-  return r;
-};
 export const tr = (a: M3): M3 => [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]];
 export const det = (a: M3): number => a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
-/** Внешнее произведение a·bᵀ, накопленное в m с весом w. */
-export const addOuter = (m: M3, a: V3, b: V3, w: number): void => {
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[3 * i + j] += w * a[i] * b[j];
-};
 /** Матрица из столбцов. */
 export const cols = (a: V3, b: V3, c: V3): M3 => [a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2]];
 /** Поворот вокруг вертикали на угол t. */
@@ -48,8 +36,6 @@ export const rotVec = (w: V3): M3 => {
   const [x, y, z] = scale(w, 1 / t), c = Math.cos(t), s = Math.sin(t), C = 1 - c;
   return [c + x * x * C, x * y * C - z * s, x * z * C + y * s, y * x * C + z * s, c + y * y * C, y * z * C - x * s, z * x * C - y * s, z * y * C + x * s, c + z * z * C];
 };
-/** Угол поворота матрицы (рад). */
-export const rotAngle = (r: M3): number => Math.acos(Math.max(-1, Math.min(1, (r[0] + r[4] + r[8] - 1) / 2)));
 
 /** Собственные числа и векторы симметричной 3×3 (метод Якоби). Векторы — столбцы V. */
 export function eigSym(a: M3): { w: V3; V: M3 } {
@@ -81,27 +67,3 @@ export function eigSym(a: M3): { w: V3; V: M3 } {
   return { w: [A[0], A[4], A[8]], V };
 }
 
-/**
- * Ближайший поворот к матрице M (полярное разложение), det = +1.
- * Используется в локальном шаге поля: M = Σ w · e'·eᵀ.
- */
-export function nearestRotation(M: M3): M3 {
-  // M = U Σ Vᵀ; R = U·diag(1,1,±1)·Vᵀ. Через собственные векторы MᵀM.
-  const MtM = mm(tr(M), M);
-  const { w, V } = eigSym(MtM);
-  const order = [0, 1, 2].sort((i, j) => w[j]! - w[i]!);
-  const v = order.map(i => [V[i], V[3 + i], V[6 + i]] as V3);
-  const sig = order.map(i => Math.sqrt(Math.max(w[i]!, 0)));
-  const u: V3[] = [];
-  for (let k = 0; k < 2; k++) u.push(sig[k]! > 1e-12 * (sig[0]! || 1) ? unit(mv(M, v[k]!)) : [0, 0, 0]);
-  // вырожденные случаи: достраиваем ортонормальный базис
-  if (norm(u[0]!) < 0.5) return I3();
-  if (norm(u[1]!) < 0.5) { const t = Math.abs(u[0]![0]) < 0.9 ? [1, 0, 0] as V3 : [0, 1, 0] as V3; u[1] = unit(cross(u[0]!, t)); v[1] = unit(cross(v[0]!, Math.abs(v[0]![0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])); }
-  u[1] = unit(sub(u[1]!, scale(u[0]!, dot(u[0]!, u[1]!))));
-  u.push(cross(u[0]!, u[1]!));
-  v[2] = cross(v[0]!, v[1]!);
-  // R = Σ u_k v_kᵀ  (третья пара согласована так, что det R = +1)
-  const R = Z3();
-  for (let k = 0; k < 3; k++) addOuter(R, u[k]!, v[k]!, 1);
-  return R;
-}

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
-import { solveField as solve } from '../src/engine/solve.ts';
+import { solve } from '../src/engine/solve.ts';
 import { laserPose, placeLaser } from '../src/engine/laser.ts';
 import { near } from './engine_util.ts';
 
@@ -35,12 +35,12 @@ test('остановленная точка помнит сторону: сле�
   near(solve(s3).scene.p(BL)[1], 500, 1e-3, 'отошла на свою сторону');
 });
 
-test('сторону ставит рука: сдвинул точку — что помнила, забыто; на луче без стороны точка идёт, куда числа', () => {
+test('сторону ставит рука: сдвинул точку — что помнила, забыто; на луче без стороны точка стоит на луче — луч её видит (074)', () => {
   const { s, BL, BR, TL } = wall(); s.coord(BR, 1, 2900);
   const s2 = solve(s).scene; s2.moveNode(BL, [1000.1, 0, -130]); s2.moveNode(TL, [1000.1, 0, 1870]);   // рукой, по лучу
   assert.equal(s2.nodes.get(BL)!.side, undefined);
   s2.coord(BR, 1, 2800);
-  assert.ok(solve(s2).scene.p(BL)[1] < -50, 'стороны нет — луч её не держит');
+  near(solve(s2).scene.p(BL)[1], 0, 1e-9, 'на луче — на нём, сколько бы числа ни толкали');
 });
 
 test('горизонт — как все лучи: пол подняли числом — его углы не уходят выше горизонта', () => {

@@ -3,7 +3,7 @@
 import { Scene, type Axis } from '../../src/engine/scene.ts';
 import type { V3 } from '../../src/engine/vec.ts';
 import { solveAxes } from '../../src/engine/axes.ts';
-import { room as fuzzRoom } from '../020-field/fuzz.ts';
+import { room as fuzzRoom } from './rooms.ts';
 import { readFileSync } from 'node:fs';
 import { zoneFromText } from '../../src/app/doc.ts';
 

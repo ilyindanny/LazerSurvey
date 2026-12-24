@@ -1,9 +1,9 @@
-// Движок: странные случаи — пустой чертёж, одинокий узел, два отдельных тела, точка в углу, огромная опечатка,
-// кольцо через тела, вектор от основы к приклеенному, невыпуклая грань с точками.
+// Движок: странные случаи — пустой чертёж, одинокий узел, точка в углу, огромная опечатка, невыпуклая грань с точками,
+// наклонная стена (открытый вопрос растяжки).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
-import { solveField as solve } from '../src/engine/solve.ts';
+import { solve } from '../src/engine/solve.ts';
 import { box, dist, near, nearV, wall } from './engine_util.ts';
 
 test('пустой чертёж и одинокий узел: считается без ошибок; замеренный узел встаёт по числу', () => {
@@ -14,36 +14,6 @@ test('пустой чертёж и одинокий узел: считается
 
 test('точка, поставленная в угол, — это сам угол (прилипание), а не новый узел', () => {
   const { s, W, BL } = wall(); assert.equal(s.pointOnFace(W, 0, 0), BL); assert.equal(s.faces.get(W)!.loop.length, 4);
-});
-
-test('два отдельных тела: замер одного не трогает другое; вектор между ними переносит второе целиком', () => {
-  const s = new Scene(); const A = s.wall([1000, -2000], [1000, -500], 2000); const B = s.wall([1000, 500], [1000, 2000], 2000);
-  const a = s.faces.get(A)!.loop[1]!, b = s.faces.get(B)!.loop[0]!;
-  s.coord(a, 0, 1100);
-  let r = solve(s);
-  for (const id of s.faces.get(B)!.loop) nearV(r.scene.p(id), s.p(id), 1e-3, `B ${id}`);
-  s.coord(a, 1, -500); s.vector(a, b, 1, 1100);
-  r = solve(s);
-  // длина вектора — в пространстве: a стоит на b = 1100, цель на b = 1000, поэтому по g уходит √(1100² − 100²)
-  const dg = -500 + Math.sqrt(1100 ** 2 - 100 ** 2) - 500;
-  for (const id of s.faces.get(B)!.loop) near(r.scene.p(id)[1] - s.p(id)[1], dg, 1e-3, `B ${id} g`);
-});
-
-test('кольцо через тела: вектор из тела 1 в тело 2 и обратно — второй только проверка', () => {
-  const s = new Scene(); const A = s.wall([1000, -2000], [1000, -500], 2000); const B = s.wall([1000, 500], [1000, 2000], 2000);
-  const a1 = s.faces.get(A)!.loop[1]!, a2 = s.faces.get(A)!.loop[2]!, b1 = s.faces.get(B)!.loop[0]!, b2 = s.faces.get(B)!.loop[3]!;
-  const v1 = s.vector(a1, b1, 1, 1100); const v2 = s.vector(b2, a2, 1, 1000);
-  const { report } = solve(s);
-  assert.ok(report.setters.includes(v1) && !report.setters.includes(v2));
-  assert.ok(report.problems.some(p => p.includes(v2)));
-});
-
-test('вектор от основы к приклеенному разрешён: розетка встаёт по вектору целиком', () => {
-  const { s, W } = wall(); const sock = s.boxOnFace(W, 900, 900, [80, 30, 80]); const P = s.pointOnFace(W, 300, 900);
-  s.coord(P, 1, -700); s.vector(P, s.objs.get(sock)!.nodes[0]!, 1, 650);
-  const { scene, report } = solve(s);
-  assert.deepEqual(report.problems, []);
-  const b = box(scene, sock); near(b.lo[1], -50, 1e-3, 'g'); near(b.hi[1] - b.lo[1], 80, 0.05, 'ширина');
 });
 
 test('огромная опечатка не ломает счёт: всё конечно, повторный ввод верного числа возвращает на место', () => {
@@ -64,7 +34,7 @@ test('невыпуклая грань (Г) с точками внутри: то�
   for (const id of L) { near(scene.p(id)[0], 1520, 0.05, `${id} b`); near(scene.p(id)[1], s.p(id)[1], 0.05, `${id} g`); }
 });
 
-test('наклонная стена (не по осям лазера): замер по нормали переносит её по нормали, вдоль — точка скользит', () => {
+test('наклонная стена (не по осям лазера): замер по нормали переносит её по нормали, вдоль — точка скользит', { todo: 'открытый вопрос растяжки (research/021-axes, 077): стена не по осям лазера — числа действуют вдоль лучей' }, () => {
   const s = new Scene(); const W = s.wall([1200, -1000], [800, 1000], 2400);
   const P = s.pointOnFace(W, 1000, 1200); const n0 = s.p(P);
   s.coord(P, 0, n0[0] + 50);

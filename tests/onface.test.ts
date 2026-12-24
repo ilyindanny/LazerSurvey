@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { holdOnFaces, newScene, releaseIfLeft, seat, seatsOnFaces, setWallHeight, wallSeats, zoneFromText, type WallRec } from '../src/app/doc.ts';
 import { wallSegment } from '../src/app/tools/ops.ts';
-import { solve as solveApp, solveField as solve } from '../src/engine/solve.ts';
+import { solve } from '../src/engine/solve.ts';
 import { faceSurface, followOf, surfacePieces } from '../src/engine/surface.ts';
 import { dot, sub, type V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
@@ -61,7 +61,7 @@ test('тянешь саму точку стены — стена держит е
 test('гнутая стена (точку на ней намерили вне плоскости углов): стена проходит через свои точки, точка — на ней', () => {
   const { sc, a, b, pipe, wall } = room(); holdOnFaces(sc);
   sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950);   // углы на месте, точку трубы — на 50 ближе: стена гнётся
-  const { scene } = solveApp(sc); const f = scene.faces.get(wall)!, s = faceSurface(scene, f);
+  const { scene } = solve(sc); const f = scene.faces.get(wall)!, s = faceSurface(scene, f);
   near(scene.p(pipe[0]!)[1], -950, 1e-6, 'точка — по числу');
   assert.ok(!s.flat && s.ids.includes(pipe[0]!), 'стена гнутая — её поверхность через точки трубы');
   holdOnFaces(scene); assert.equal(f.inner.length, 4, 'никого не отпустили');
@@ -74,7 +74,7 @@ test('гнутую стену потянули за угол — точки ед
   const front = back.map(id => sc.node([sc.p(id)[0], -800, sc.p(id)[2]]));
   sc.face(back); sc.face(front); for (let k = 0; k < 4; k++) sc.face([back[k]!, back[(k + 1) % 4]!, front[(k + 1) % 4]!, front[k]!]);
   holdOnFaces(sc); assert.ok(back.every(id => sc.faces.get(wall)!.inner.includes(id)), 'кубик стоит на стене');
-  sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950); const bent = solveApp(sc).scene;   // стена гнутая
+  sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950); const bent = solve(sc).scene;   // стена гнутая
   assert.ok(!faceSurface(bent, bent.faces.get(wall)!).flat, 'стена гнутая');
   bent.meas = bent.meas.filter(m => m.kind !== 'coord' || m.node !== b);   // угол b — без числа: его потянут рукой
   const follow = followOf(bent, [b, w.top[1]!]), b0 = [...bent.p(back[1]!)], cube0 = back.map((id, k) => sub(bent.p(front[k]!), bent.p(id)));
