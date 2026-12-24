@@ -1,10 +1,9 @@
 // Движок: несколько граней (растяжка по осям, 074) — комната с полом и потолком, косой потолок, Г-образная комната
-// поперёк луча, ниша, угол не прямой.
+// поперёк луча, ниша.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
 import { solve } from '../src/engine/solve.ts';
-import type { V3 } from '../src/engine/vec.ts';
 import { box, near, nearV, niche } from './engine_util.ts';
 
 function closedRoom() {
@@ -60,17 +59,3 @@ test('фронт развернули числами — боковая стен
   for (const id of s.nodes.keys()) { near(scene.p(id)[1], s.p(id)[1], 1e-9, `${id} вдоль`); near(scene.p(id)[2], s.p(id)[2], 1e-9, `${id} высота`); }
 });
 
-test('угол не прямой: боковую стену замерили в двух точках под своим углом — она встаёт по своим числам, а не по фронту', { todo: 'открытый вопрос растяжки (research/021-axes, 077): грань, которую числа разворачивают, — плоскость через свои точки' }, () => {
-  const { s, L, F } = niche(); const f = s.faces.get(F)!.loop;
-  s.coord(f[0]!, 0, 1000); s.coord(f[1]!, 0, 1000);                                // фронт прямо
-  const P1 = s.pointOnFace(L, 150, 1000), P2 = s.pointOnFace(L, 550, 1000);         // точки на левой стене (b 450 и 850)
-  s.coord(P1, 1, -1010); s.coord(P2, 1, -1050);                                      // к фронту стена уходит наружу: 40 мм на 400
-  const { scene } = solve(s);
-  const l = s.faces.get(L)!.loop; const a = scene.p(l[0]!), b = scene.p(l[1]!);       // дальний край и угол у фронта
-  const off = (p: V3) => ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
-  // стена проходит через свои точки; от прямой по её углам они отходят на изгиб — доли миллиметра: числа двух точек
-  // объясняет поворот, не изгиб
-  near(off(scene.p(P1)), 0, 1, 'P1 у прямой по углам'); near(off(scene.p(P2)), 0, 1, 'P2 у прямой по углам');
-  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI; assert.ok(ang < -5.5 && ang > -6.5, `левая стена повёрнута на ${ang.toFixed(2)}°`);
-  for (const id of f) near(scene.p(id)[0], 1000, 0.05, `фронт ${id}`);
-});

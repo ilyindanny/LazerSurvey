@@ -45,12 +45,20 @@ function graphOf(sc: Scene) {
   return { verts, nodeVert, faces, freeLines };
 }
 
-/** Решение по осям: новые положения узлов (сцена не меняется). setters — какие замеры задают (по умолчанию все
- *  координаты; у одной оси точки — первый); stops — узлы, остановленные на луче (067). */
-export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>): { p: Map<string, V3>; report: { parts: number[]; rounds: number[]; stops: { node: string; beam: Axis }[] } } {
+/** Вектор для растяжки: от узла к узлу, ось, длина; level — порядок (источник задан векторами младших уровней). */
+export interface AxesVector { id: string; from: string; to: string; axis: Axis; length: number; level: number }
+
+/**
+ * Решение по осям: новые положения узлов (сцена не меняется). setters — какие координаты задают (по умолчанию все; у
+ * одной оси точки — первая); vectors — задающие векторы (этап 5): вектор даёт цели одну ось — от источника, по длине и
+ * двум другим осям, с той стороны, где цель стоит (как координату); источник при этом стоит — цель его не тянет.
+ * Другие оси нужны вектору готовыми, поэтому оси решаются по кругу, пока не сойдутся (у прямого вектора — сразу).
+ * stops — узлы, остановленные на луче (067); short — векторы короче расстояния по двум другим осям.
+ */
+export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>, vectors: AxesVector[] = []): { p: Map<string, V3>; report: { stops: { node: string; beam: Axis }[]; short: string[] } } {
   const g = graphOf(sc), N = g.verts.length, p0 = (i: number) => g.verts[i]!.p0, side = (i: number, a: Axis) => sideOf(sc.nodes.get(g.verts[i]!.node)!, a);
-  const pins = new Map<string, number>();
-  for (const m of sc.meas) if (m.kind === 'coord' && (setters ? setters.has(m.id) : true)) { const i = g.nodeVert.get(m.node); const k = `${m.axis}:${i}`; if (i !== undefined && (setters || !pins.has(k))) pins.set(k, m.value); }
+  const coords = [0, 1, 2].map(() => new Map<number, number>());
+  for (const m of sc.meas) if (m.kind === 'coord' && (setters ? setters.has(m.id) : true)) { const i = g.nodeVert.get(m.node); if (i !== undefined && (setters || !coords[m.axis]!.has(i))) coords[m.axis]!.set(i, m.value); }
   const on = new Map<number, { from: number; to: number }>();
   for (const r of sc.rels) if (r.kind === 'on') { const a = g.nodeVert.get(r.a), f = g.nodeVert.get(r.from), t = g.nodeVert.get(r.to); if (a !== undefined && f !== undefined && t !== undefined) on.set(a, { from: f, to: t }); }
   // предмет — кусок (рёбра граней, линии, точки на линиях), касающийся грани другого куска своими точками
@@ -61,11 +69,10 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>)
   const things = new Set<number>();
   for (const f of g.faces) for (const i of f.inner) if (tf(i) !== tf(f.loop[0]!) && [...Array(N).keys()].some(j => j !== i && tf(j) === tf(i))) things.add(tf(i));
   const thing = (i: number) => things.has(tf(i));
-  const D: number[][] = [0, 1, 2].map(() => new Array(N).fill(0));
-  const report = { parts: [] as number[], rounds: [] as number[], stops: [] as { node: string; beam: Axis }[] };
 
-  for (const a of [0, 1, 2] as Axis[]) {
-    const pinned = (i: number) => pins.get(`${a}:${i}`);
+  /** Одна ось с закреплёнными узлами pin (узел → координата): сдвиги узлов и кто упёрся в луч. */
+  const solveAxis = (a: Axis, pin: Map<number, number>): { d: number[]; stops: number[] } => {
+    const pinned = (i: number) => pin.get(i);
     const E: { i: number; j: number; w: number; rigid: boolean; vert: boolean }[] = []; const seen = new Set<string>();
     const edge = (i: number, j: number): void => {
       if (i === j) return;
@@ -129,7 +136,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>)
     // одно неизвестное: едет целиком ровно, без долей миллиметра. Иначе он гнётся между числами, но его вертикали
     // (по b и g), не растянутые числами, — тоже одно неизвестное: стена стоит прямо
     // точка, которую числа увели бы за луч, останавливается на нём (067): держится там, как числом
-    const stops = new Set<number>();
+    const stops = new Set<number>(), d = new Array<number>(N).fill(0);
     for (let pass = 0; pass < 8; pass++) {
     const fixedOf = (i: number): number | undefined => { const v = pinned(i); if (v !== undefined) return v - p0(i)[a]!; if (stops.has(i)) return -p0(i)[a]!; return Math.abs(p0(i)[a]!) < BEAM_MM && side(i, a) === 0 ? 0 : undefined; };   // на луче — на нём; помнит сторону — её держит упор
     const groups = (use: (e: typeof E[number]) => boolean) => {
@@ -156,7 +163,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>)
       if (ai * aj < 0 && Math.abs(ai) >= BEAM_MM && Math.abs(aj) >= BEAM_MM) { const t = ai / (ai - aj); springs.push({ u, w: e.w / t, zero: true, light }, { u: v, w: e.w / (1 - t), zero: true, light }); }
       else springs.push({ u, v, w: e.w, light });
     }
-    const d = D[a]!, X = new Array(nv).fill(0); d.fill(0);
+    const X = new Array(nv).fill(0); d.fill(0);
     const target = (i: number) => fol.get(i)!.reduce((s0, [c, w]) => s0 + (c < 0 ? 0 : d[c]! * w), 0);
     // два прохода: оболочка (предметы её не тянут), потом предметы — с оболочкой на месте
     let rounds = 0;
@@ -165,7 +172,6 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>)
       const vpar = [...Array(nv).keys()], vf = (x: number): number => (vpar[x] === x ? x : (vpar[x] = vf(vpar[x]!)));
       for (const sp of act) if (!('zero' in sp)) vpar[vf(sp.u)] = vf(sp.v);
       const parts = new Map<number, number[]>(); for (let u = 0; u < nv; u++) { const r = vf(u); if (!parts.has(r)) parts.set(r, []); parts.get(r)!.push(u); }
-      if (phase === 0) report.parts.push(parts.size);
       for (let it = 0; it < cfg.iters; it++, rounds++) {
         let change = 0;
         for (const vs of parts.values()) {
@@ -200,13 +206,37 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>)
     }
     const add: number[] = [];
     for (let i = 0; i < N; i++) { const sd = side(i, a); if (pinned(i) === undefined && !stops.has(i) && sd !== 0 && sd * (p0(i)[a]! + d[i]!) < 0) add.push(i); }
-    if (!add.length) { report.rounds.push(rounds); for (const i of stops) { const n = g.verts[i]!.node; if (n) report.stops.push({ node: n, beam: a }); } break; }
+    if (!add.length) break;
     for (const i of add) stops.add(i); d.fill(0);
     }
+    return { d, stops: [...stops] };
+  };
+
+  // оси по кругу: вектор берёт у цели свою ось по длине и двум другим осям, какие они вышли; источник решён без цели
+  // (младшие уровни раньше) и стоит; у прямых векторов (поперёк — ноль) хватает одного круга
+  const P = g.verts.map(v => [...v.p0] as V3), stopsBy = [0, 1, 2].map(() => [] as number[]), short = new Set<string>();
+  const vecs = vectors.map(v => ({ ...v, s: g.nodeVert.get(v.from)!, t: g.nodeVert.get(v.to)! })).filter(v => v.s !== undefined && v.t !== undefined);
+  for (let round = 0; round < (vecs.length ? 4 : 1); round++) {
+    short.clear();
+    for (const a of [2, 0, 1] as Axis[]) {
+      const pin = new Map(coords[a]!), mine = vecs.filter(v => v.axis === a).sort((x, y) => x.level - y.level);
+      for (const lv of [...new Set(mine.map(v => v.level))]) {
+        const { d } = solveAxis(a, pin);
+        for (const v of mine.filter(x => x.level === lv)) {
+          const S = P[v.s]!, T = P[v.t]!, xs = p0(v.s)[a]! + d[v.s]!;
+          let rad = v.length * v.length; for (const b of [0, 1, 2]) if (b !== a) rad -= (T[b]! - S[b]!) ** 2;
+          if (rad < 0) { short.add(v.id); continue; }
+          const sg = p0(v.t)[a]! - p0(v.s)[a]! < 0 ? -1 : 1;
+          pin.set(v.s, xs); pin.set(v.t, xs + sg * Math.sqrt(rad));
+        }
+      }
+      const r = solveAxis(a, pin); stopsBy[a] = r.stops;
+      g.verts.forEach((_, i) => { P[i]![a] = p0(i)[a]! + r.d[i]!; });
+    }
   }
-  const out = new Map<string, V3>();
-  g.verts.forEach((v, i) => { if (v.node) out.set(v.node, [0, 1, 2].map(a => v.p0[a]! + D[a]![i]!) as V3); });
-  return { p: out, report };
+  const out = new Map<string, V3>(); g.verts.forEach((v, i) => out.set(v.node, P[i]!));
+  const stops = ([0, 1, 2] as Axis[]).flatMap(a => stopsBy[a]!.map(i => ({ node: g.verts[i]!.node, beam: a })));
+  return { p: out, report: { stops, short: [...short] } };
 }
 
 function dense(A: number[], b: number[], n: number): number[] {

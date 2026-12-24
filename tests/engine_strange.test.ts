@@ -1,10 +1,9 @@
-// Движок: странные случаи — пустой чертёж, одинокий узел, точка в углу, огромная опечатка, невыпуклая грань с точками,
-// наклонная стена (открытый вопрос растяжки).
+// Движок: странные случаи — пустой чертёж, одинокий узел, точка в углу, огромная опечатка, невыпуклая грань с точками.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
 import { solve } from '../src/engine/solve.ts';
-import { box, dist, near, nearV, wall } from './engine_util.ts';
+import { box, near, nearV, wall } from './engine_util.ts';
 
 test('пустой чертёж и одинокий узел: считается без ошибок; замеренный узел встаёт по числу', () => {
   assert.deepEqual(solve(new Scene()).report.problems, []);
@@ -34,11 +33,3 @@ test('невыпуклая грань (Г) с точками внутри: то�
   for (const id of L) { near(scene.p(id)[0], 1520, 0.05, `${id} b`); near(scene.p(id)[1], s.p(id)[1], 0.05, `${id} g`); }
 });
 
-test('наклонная стена (не по осям лазера): замер по нормали переносит её по нормали, вдоль — точка скользит', { todo: 'открытый вопрос растяжки (research/021-axes, 077): стена не по осям лазера — числа действуют вдоль лучей' }, () => {
-  const s = new Scene(); const W = s.wall([1200, -1000], [800, 1000], 2400);
-  const P = s.pointOnFace(W, 1000, 1200); const n0 = s.p(P);
-  s.coord(P, 0, n0[0] + 50);
-  const { scene } = solve(s);
-  for (const id of s.faces.get(W)!.loop) near(scene.p(id)[0] - s.p(id)[0], 50, 0.05, `${id} b`);
-  near(dist(scene.p(P), n0), 50, 0.05, 'точка ушла на 50');
-});
