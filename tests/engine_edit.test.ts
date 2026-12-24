@@ -17,11 +17,15 @@ test('точка на ребре остаётся на прямой, когда 
   near(scene.p(ML)[0], 1000, 1e-3, 'b'); near(scene.p(ML)[1], -1000, 1e-3, 'g'); near(scene.p(ML)[2], 1200 * 2100 / 2000, 1e-3, 'на своей доле ребра: 1200 из 2000 → из 2100');
 });
 
-test('точка на ребре, замеренная вдоль ребра, скользит по нему; углы стоят', () => {
-  const { s, W } = wall(); const M = s.pointOnFace(W, 1000, 0); s.coord(M, 1, 250);
+test('точка на ребре, замеренная вдоль ребра, держит свою вертикаль: что за ней — едет целиком, до луча — тянется, за лучом стоит', () => {
+  const { s, W, BL, BR, TR, TL } = wall(); const M = s.pointOnFace(W, 1500, 0); s.coord(M, 1, 750);   // g 500 → 750
+  const mid = s.pointOnFace(W, 1250, 1000), far = s.pointOnFace(W, 1800, 1500);                     // на стене: g 250 и 800
   const { scene } = solve(s);
-  nearV(scene.p(M), [1000, 250, 0], 1e-3, 'M');
-  for (const id of s.faces.get(W)!.loop) if (id !== M) nearV(scene.p(id), s.p(id), 0.05, id);
+  nearV(scene.p(M), [1000, 750, 0], 1e-9, 'M');
+  for (const id of [BR, TR]) nearV(scene.p(id), [1000, 1250, s.p(id)[2]], 1e-9, `${id}: +250`);
+  for (const id of [BL, TL]) nearV(scene.p(id), s.p(id), 1e-9, `${id} за лучом стоит`);
+  near(scene.p(mid)[1], 375, 1e-9, 'между лучом и срезом — пропорционально: 250 → 375');
+  near(scene.p(far)[1], 1050, 1e-9, 'за срезом — целиком: +250');
 });
 
 test('связи прилипания: одна вертикаль и один уровень держатся; сдвиг рукой связь снимает', () => {

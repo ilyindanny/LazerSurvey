@@ -8,12 +8,13 @@ import { near, nearV, wall } from './engine_util.ts';
 
 const all = (s: Scene) => [...s.nodes.keys()];
 
-test('точка на стене по вектору вдоль стены: встаёт по длине и скользит по стене; стена и источник стоят', () => {
-  const { s, W } = wall(); const A = s.pointOnFace(W, 500, 1000), B = s.pointOnFace(W, 1500, 1000);
-  s.coord(A, 1, -500); const v = s.vector(A, B, 1, 1100);
+test('точка на стене по вектору вдоль стены: встаёт по длине и держит свою вертикаль — край стены за ней едет; источник и край за лучом стоят', () => {
+  const { s, W, BL, BR, TR, TL } = wall(); const A = s.pointOnFace(W, 500, 1000), B = s.pointOnFace(W, 1500, 1000);
+  s.coord(A, 1, -500); const v = s.vector(A, B, 1, 1100);                                             // B: g 500 → 600
   const { scene, report } = solve(s);
   nearV(scene.p(B), [1000, 600, 1000], 1e-9, 'B'); nearV(scene.p(A), [1000, -500, 1000], 1e-9, 'A');
-  for (const id of s.faces.get(W)!.loop) nearV(scene.p(id), s.p(id), 1e-9, `угол ${id}`);
+  for (const id of [BR, TR]) nearV(scene.p(id), [1000, 1100, s.p(id)[2]], 1e-9, `${id}: +100`);
+  for (const id of [BL, TL]) nearV(scene.p(id), s.p(id), 1e-9, `${id} стоит`);
   assert.ok(report.setters.includes(v)); assert.deepEqual(report.problems, []);
 });
 

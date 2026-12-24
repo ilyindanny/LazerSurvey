@@ -22,14 +22,15 @@ test('огромная опечатка не ломает счёт: всё ко�
   const r2 = solve(s2); nearV(box(r2.scene, win).lo, [900, -300, 800], 1e-3, 'окно на месте');
 });
 
-test('невыпуклая грань (Г) с точками внутри: точки скользят, грань цела; замер по нормали переносит грань', () => {
+test('невыпуклая грань (Г) с точками внутри: замер точки вдоль грани держит её вертикаль — за ней едет целиком, до луча тянется; замер по нормали переносит грань', () => {
   const s = new Scene();
   const L = [[0, 0], [2000, 0], [2000, 800], [800, 800], [800, 2000], [0, 2000]].map(([g, h]) => s.node([1500, g! - 1000, h!]));
   const f = s.face(L); const p1 = s.pointOnFace(f, 300, 1500), p2 = s.pointOnFace(f, 1500, 300);
-  s.coord(p1, 1, -600); s.coord(p2, 0, 1520);
+  s.coord(p1, 1, -600); s.coord(p2, 0, 1520);                                                         // p1: g −700 → −600
   const { scene, report } = solve(s);
   assert.deepEqual(report.problems, []);
   nearV(scene.p(p1), [1520, -600, 1500], 1e-3, 'p1');
-  for (const id of L) { near(scene.p(id)[0], 1520, 0.05, `${id} b`); near(scene.p(id)[1], s.p(id)[1], 0.05, `${id} g`); }
+  const want = (g: number) => (g < -700 ? g + 100 : g < 0 ? g * 600 / 700 : g);                       // за срезом +100, до луча — доля, за лучом стоит
+  for (const id of L) { near(scene.p(id)[0], 1520, 0.05, `${id} b`); near(scene.p(id)[1], want(s.p(id)[1]), 1e-6, `${id} g`); }
 });
 

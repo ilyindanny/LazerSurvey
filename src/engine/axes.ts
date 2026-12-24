@@ -15,12 +15,15 @@
 //    луче (067), помнит сторону: числа отпустили — отходит туда, толкают дальше — снова упирается;
 //  - числа — точно; кусок без чисел и без связей с ними стоит, как нарисован (отдельная колонна);
 //  - грань поперёк оси — одно целое со всеми точками на ней (точка на стене — точка стены: замер её тянет стену);
-//  - точка на грани, вдоль которой идёт ось, с гранью не сварена: едет за ней пропорционально (доля по углам грани,
-//    отрезанной лучом — от луча), её не тянет; замеренная — стоит по числу. Кусок, стоящий на грани такими точками
-//    (кубик, контур), без своих чисел по этой оси едет за ними; со своими — едет по ним, грань не трогает;
-//  - точка на линии, замеренная вдоль линии, по ней скользит — так же, концы её числа не чувствуют;
+//  - срез: замеренная точка грани, вдоль которой идёт ось (угол, точка на ребре, точка на стене), держит всю поперечину
+//    грани через себя — на стене по ширине вертикаль, по высоте горизонталь: поперёк оси грань жёсткая и там, где рёбер
+//    не нарисовано. Срез идёт дальше по граням с общим ребром — через всю комнату: что за ним и свободно, едет целиком,
+//    между ним и лучом (или другим числом) — тянется. Точка на линии — точка линии: делит её;
+//  - незамеренная точка на такой грани едет за ней — доли по углам полосы грани между соседними срезами (луч — тоже
+//    срез). Кусок, стоящий на грани своими точками (кубик, контур), без своих чисел едет за ними; со своими — едет по
+//    ним, грань не трогает;
 //  - ровный объект — одно тело: по каждой оси едет целиком (его повороты и приклейка — этап 7).
-import { BEAM_MM, faceFrame, sideOf, to2, type Axis, type Scene } from './scene.ts';
+import { BEAM_MM, faceFrame, inPolygon, sideOf, to2, type Axis, type Scene } from './scene.ts';
 import { mvc, triangulate } from './surface.ts';
 import type { V3 } from './vec.ts';
 
@@ -72,63 +75,90 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
 
   /** Одна ось с закреплёнными узлами pin (узел → координата): сдвиги узлов и кто упёрся в луч. */
   const solveAxis = (a: Axis, pin: Map<number, number>): { d: number[]; stops: number[] } => {
-    const pinned = (i: number) => pin.get(i);
+    // точки срезов на рёбрах граней — номера N… (срезы — в заголовке файла)
+    const Q: { p: V3; i: number; j: number }[] = [];
+    const at = (i: number): V3 => (i < N ? p0(i) : Q[i - N]!.p);
+    const isThing = (i: number): boolean => (i < N ? thing(i) : isThing(Q[i - N]!.i) && isThing(Q[i - N]!.j));
+    const pinned = (i: number) => (i < N ? pin.get(i) : undefined);
     const E: { i: number; j: number; w: number; rigid: boolean; vert: boolean }[] = []; const seen = new Set<string>();
     const edge = (i: number, j: number): void => {
       if (i === j) return;
-      if (slides.has(i) && onLine(i, j)) return edge(slides.get(i)!.from, slides.get(i)!.to);
-      if (slides.has(j) && onLine(j, i)) return edge(slides.get(j)!.from, slides.get(j)!.to);
       const k = i < j ? `${i}|${j}` : `${j}|${i}`; if (seen.has(k)) return; seen.add(k);
-      const u = [0, 1, 2].map(q => p0(j)[q]! - p0(i)[q]!), L = Math.hypot(u[0]!, u[1]!, u[2]!); if (L < 1e-9) return;
+      const pi = at(i), pj = at(j), u = [0, 1, 2].map(q => pj[q]! - pi[q]!), L = Math.hypot(u[0]!, u[1]!, u[2]!); if (L < 1e-9) return;
       const s = Math.abs(u[a]!) / L;
       const vert = a < 2 && Math.hypot(u[0]!, u[1]!) / L < cfg.tol;
       if (s < cfg.tol) E.push({ i, j, w: (vert ? cfg.vertical : 1) / L, rigid: true, vert });
       else E.push({ i, j, w: 1 / Math.abs(u[a]!), rigid: false, vert: false });
     };
+    const perp = new Set<string>(), along: typeof g.faces = [];
+    for (const f of g.faces) { if (f.obj) continue; if (Math.sqrt(Math.max(0, 1 - f.fr.n[a]! ** 2)) < cfg.tol) perp.add(f.id); else along.push(f); }
+    const ek = (i: number, j: number) => (i < j ? `${i}|${j}` : `${j}|${i}`), x0 = (i: number) => p0(i)[a]!;
+    // уровни срезов: у грани — её замеренные точки (углы, точки на рёбрах, свои точки внутри) и луч; дальше — по общим рёбрам
+    const levels: number[] = [], lvOf = (x: number) => { let k = levels.findIndex(v => Math.abs(v - x) <= BEAM_MM); if (k < 0) { levels.push(x); k = levels.length - 1; } return k; };
+    const mine = (f: typeof g.faces[number]) => [...f.loop, ...f.inner.filter(i => !(thing(i) && tf(i) !== tf(f.loop[0]!)))];
+    const lv = new Map(along.map(f => [f.id, new Set<number>()] as const)), byEdge = new Map<string, typeof along>();
+    for (const f of along) {
+      f.loop.forEach((i, k) => { const key = ek(i, f.loop[(k + 1) % f.loop.length]!); if (!byEdge.has(key)) byEdge.set(key, []); byEdge.get(key)!.push(f); });
+      for (const i of mine(f)) if (pin.has(i)) lv.get(f.id)!.add(lvOf(x0(i)));
+      const xs = f.loop.map(x0); if (Math.min(...xs) < -BEAM_MM && Math.max(...xs) > BEAM_MM) lv.get(f.id)!.add(lvOf(0));
+    }
+    const inside = (k: number, i: number, j: number) => levels[k]! > Math.min(x0(i), x0(j)) + BEAM_MM && levels[k]! < Math.max(x0(i), x0(j)) - BEAM_MM;
+    for (let todo = [...along]; todo.length;) {
+      const f = todo.pop()!;
+      f.loop.forEach((i, k) => { const j = f.loop[(k + 1) % f.loop.length]!;
+        for (const L of lv.get(f.id)!) if (inside(L, i, j)) for (const h of byEdge.get(ek(i, j))!) if (!lv.get(h.id)!.has(L)) { lv.get(h.id)!.add(L); todo.push(h); } });
+    }
+    const cuts = new Map<string, number[]>();
+    for (const f of along) f.loop.forEach((i, k) => {
+      const j = f.loop[(k + 1) % f.loop.length]!, key = ek(i, j); if (!cuts.has(key)) cuts.set(key, []);
+      for (const L of lv.get(f.id)!) if (inside(L, i, j) && !cuts.get(key)!.some(v => Math.abs(Q[v - N]!.p[a]! - levels[L]!) <= 1e-9)) {
+        const t = (levels[L]! - x0(i)) / (x0(j) - x0(i)); Q.push({ p: [0, 1, 2].map(q => p0(i)[q]! + t * (p0(j)[q]! - p0(i)[q]!)) as V3, i, j }); cuts.get(key)!.push(N + Q.length - 1);
+      }
+    });
+    const NN = N + Q.length;
     const split = new Map<string, number[]>();
     for (const [x, o] of on) { const k = `${o.from}|${o.to}`; if (!split.has(k)) split.set(k, []); split.get(k)!.push(x); }
-    // точка на линии, замеренная вдоль линии, по ней скользит: концы её числа не чувствуют (как точка на грани вдоль
-    // грани); линия держит свою длину между концами
-    const along = (o: { from: number; to: number }) => { const u = [0, 1, 2].map(q => p0(o.to)[q]! - p0(o.from)[q]!); return Math.abs(u[a]!) / Math.hypot(u[0]!, u[1]!, u[2]!) >= cfg.tol; };
-    const slides = new Map<number, { from: number; to: number }>();
-    for (const [x, o] of on) if (pinned(x) !== undefined && along(o)) slides.set(x, o);
-    const onLine = (x: number, y: number) => { const o = slides.get(x)!; return y === o.from || y === o.to || on.get(y)?.from === o.from && on.get(y)?.to === o.to; };
-    const chain = (i: number, j: number) => {
-      const pts = [...(split.get(`${i}|${j}`) ?? []), ...(split.get(`${j}|${i}`) ?? [])];
-      if (!pts.length) return edge(i, j);
-      const u = [0, 1, 2].map(q => p0(j)[q]! - p0(i)[q]!), t = (x: number) => [0, 1, 2].reduce((s, q) => s + (p0(x)[q]! - p0(i)[q]!) * u[q]!, 0);
-      const seq = [i, ...pts.sort((x, y) => t(x) - t(y)), j];
-      for (let k = 0; k + 1 < seq.length; k++) edge(seq[k]!, seq[k + 1]!);
+    /** Ребро с точками на нём (точки на линии, срезы) — цепочкой. */
+    const onEdge = (i: number, j: number) => {
+      const pts = [...(split.get(`${i}|${j}`) ?? []), ...(split.get(`${j}|${i}`) ?? []), ...(cuts.get(ek(i, j)) ?? [])];
+      const u = [0, 1, 2].map(q => p0(j)[q]! - p0(i)[q]!), t = (x: number) => [0, 1, 2].reduce((s, q) => s + (at(x)[q]! - p0(i)[q]!) * u[q]!, 0);
+      return [i, ...pts.sort((x, y) => t(x) - t(y)), j];
     };
+    const chain = (i: number, j: number) => { const seq = onEdge(i, j); for (let k = 0; k + 1 < seq.length; k++) edge(seq[k]!, seq[k + 1]!); };
     for (const l of sc.lines.values()) { const i = g.nodeVert.get(l.a), j = g.nodeVert.get(l.b); if (i !== undefined && j !== undefined) chain(i, j); }
     // ровный объект — одно тело: по каждой оси едет целиком (поворот и приклейка — этап 7)
     for (const o of sc.objs.values()) { const ix = o.nodes.map(n => g.nodeVert.get(n)).filter((i): i is number => i !== undefined); for (let k = 1; k < ix.length; k++) E.push({ i: ix[0]!, j: ix[k]!, w: 1, rigid: true, vert: false }); }
-    const perp = new Set<string>();
     for (const f of g.faces) {
       if (f.obj) continue;
       for (let k = 0; k < f.loop.length; k++) chain(f.loop[k]!, f.loop[(k + 1) % f.loop.length]!);
-      if (Math.sqrt(Math.max(0, 1 - f.fr.n[a]! ** 2)) < cfg.tol) { perp.add(f.id); for (const [x, y, z] of f.tris) { edge(x, y); edge(y, z); edge(z, x); } }
+      if (perp.has(f.id)) for (const [x, y, z] of f.tris) { edge(x, y); edge(y, z); edge(z, x); }
+    }
+    // грань вдоль оси: обход со срезами; на уровне среза её точки связаны поперёк оси (внутри грани)
+    const rings = new Map<string, number[]>();
+    for (const f of along) {
+      const ring = f.loop.flatMap((i, k) => onEdge(i, f.loop[(k + 1) % f.loop.length]!).slice(0, -1)); rings.set(f.id, ring);
+      const P2 = (i: number) => to2(f.fr, at(i)), poly = ring.map(P2), ua = [f.fr.t1[a]!, f.fr.t2[a]!];
+      const pts = [...new Set([...ring, ...mine(f).filter(i => pin.has(i))])], across = (i: number) => { const q = P2(i); return ua[0]! * q[1] - ua[1]! * q[0]; };
+      for (const L of lv.get(f.id)!) {
+        const row = pts.filter(i => Math.abs(at(i)[a]! - levels[L]!) <= BEAM_MM).sort((i, j) => across(i) - across(j));
+        for (let k = 0; k + 1 < row.length; k++) { const p = P2(row[k]!), q = P2(row[k + 1]!); if (inPolygon([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], poly)) edge(row[k]!, row[k + 1]!); }
+      }
     }
     for (const r of sc.rels) {
       if (r.kind === 'on') continue;
       const i = g.nodeVert.get(r.a), j = g.nodeVert.get(r.b);
       if (i !== undefined && j !== undefined && ((r.kind === 'vertical' && a < 2) || (r.kind === 'level' && a === 2))) E.push({ i, j, w: 1e-3, rigid: true, vert: false });
     }
-    // точки на гранях вдоль оси: доли по углам грани, отрезанной лучом (пересечения с лучом — сдвиг 0)
+    // незамеренные точки на гранях вдоль оси (и точки предметов) с гранью не сварены: едут за ней — доли по углам
+    // полосы грани между соседними срезами (луч — тоже срез); замеренная стоит по числу
     const fol = new Map<number, [number, number][]>();
-    for (const f of g.faces) {
-      if (f.obj || perp.has(f.id)) continue;
-      const P = f.loop.map(i => to2(f.fr, p0(i))), A = f.loop.map(i => p0(i)[a]!);
+    for (const f of along) {
+      const ring = rings.get(f.id)!, rx = ring.map(i => at(i)[a]!), L = [...lv.get(f.id)!].map(k => levels[k]!);
       for (const i of f.inner) {
-        if (pinned(i) !== undefined || Math.abs(p0(i)[a]!) < BEAM_MM) continue;
-        const s = Math.sign(p0(i)[a]!), poly: [number, number][] = [], who: number[] = [];
-        for (let k = 0; k < P.length; k++) {
-          const k2 = (k + 1) % P.length, a1 = A[k]!, a2 = A[k2]!;
-          if (Math.sign(a1) === s || Math.abs(a1) < BEAM_MM) { poly.push(P[k]!); who.push(Math.abs(a1) < BEAM_MM ? -1 : f.loop[k]!); }
-          if (a1 * a2 < 0 && Math.abs(a1) >= BEAM_MM && Math.abs(a2) >= BEAM_MM) { const t = a1 / (a1 - a2); poly.push([P[k]![0] + t * (P[k2]![0] - P[k]![0]), P[k]![1] + t * (P[k2]![1] - P[k]![1])]); who.push(-1); }
-        }
-        if (poly.length < 3) continue;
-        const w = mvc(poly, to2(f.fr, p0(i)));
+        if (pinned(i) !== undefined || Math.abs(x0(i)) < BEAM_MM) continue;
+        const x = x0(i), lo = Math.max(Math.min(...rx), ...L.filter(v => v <= x + BEAM_MM)), hi = Math.min(Math.max(...rx), ...L.filter(v => v > x + BEAM_MM));
+        let who = ring.filter((_, k) => rx[k]! >= lo - BEAM_MM && rx[k]! <= hi + BEAM_MM); if (who.length < 3) who = ring;
+        const w = mvc(who.map(v => to2(f.fr, at(v))), to2(f.fr, p0(i)));
         fol.set(i, who.map((v, k) => [v, w[k]!] as [number, number]));
       }
     }
@@ -136,35 +166,35 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     // одно неизвестное: едет целиком ровно, без долей миллиметра. Иначе он гнётся между числами, но его вертикали
     // (по b и g), не растянутые числами, — тоже одно неизвестное: стена стоит прямо
     // точка, которую числа увели бы за луч, останавливается на нём (067): держится там, как числом
-    const stops = new Set<number>(), d = new Array<number>(N).fill(0);
+    const stops = new Set<number>(), d = new Array<number>(NN).fill(0);
     for (let pass = 0; pass < 8; pass++) {
-    const fixedOf = (i: number): number | undefined => { const v = pinned(i); if (v !== undefined) return v - p0(i)[a]!; if (stops.has(i)) return -p0(i)[a]!; return Math.abs(p0(i)[a]!) < BEAM_MM && side(i, a) === 0 ? 0 : undefined; };   // на луче — на нём; помнит сторону — её держит упор
+    const fixedOf = (i: number): number | undefined => { const v = pinned(i); if (v !== undefined) return v - at(i)[a]!; if (stops.has(i)) return -at(i)[a]!; return Math.abs(at(i)[a]!) < BEAM_MM && (i >= N || side(i, a) === 0) ? 0 : undefined; };   // на луче — на нём; помнит сторону — её держит упор
     const groups = (use: (e: typeof E[number]) => boolean) => {
-      const pr = [...Array(N).keys()], f = (x: number): number => (pr[x] === x ? x : (pr[x] = f(pr[x]!)));
+      const pr = [...Array(NN).keys()], f = (x: number): number => (pr[x] === x ? x : (pr[x] = f(pr[x]!)));
       for (const e of E) if (use(e)) pr[f(e.i)] = f(e.j);
       const vals = new Map<number, Set<number>>();
-      for (let i = 0; i < N; i++) { const v = fixedOf(i); if (v === undefined) continue; const r = f(i); if (!vals.has(r)) vals.set(r, new Set()); vals.get(r)!.add(Math.round(v * 1e9) / 1e9); }
+      for (let i = 0; i < NN; i++) { const v = fixedOf(i); if (v === undefined) continue; const r = f(i); if (!vals.has(r)) vals.set(r, new Set()); vals.get(r)!.add(Math.round(v * 1e9) / 1e9); }
       return { f, calm: (i: number) => (vals.get(f(i))?.size ?? 0) <= 1 };
     };
     const rig = groups(e => e.rigid), ver = groups(e => e.rigid && e.vert);
-    const varOf = new Array<number>(N); let nv = 0; const key = new Map<string, number>();
-    for (let i = 0; i < N; i++) {
+    const varOf = new Array<number>(NN); let nv = 0; const key = new Map<string, number>();
+    for (let i = 0; i < NN; i++) {
       const k = rig.calm(i) ? `r${rig.f(i)}` : ver.calm(i) ? `v${ver.f(i)}` : `n${i}`;
       if (!key.has(k)) key.set(k, nv++); varOf[i] = key.get(k)!;
     }
-    const nodesOf = new Map<number, number[]>(); for (let i = 0; i < N; i++) { const u = varOf[i]!; if (!nodesOf.has(u)) nodesOf.set(u, []); nodesOf.get(u)!.push(i); }
-    const isThingVar = (u: number) => nodesOf.get(u)!.every(thing);
+    const nodesOf = new Map<number, number[]>(); for (let i = 0; i < NN; i++) { const u = varOf[i]!; if (!nodesOf.has(u)) nodesOf.set(u, []); nodesOf.get(u)!.push(i); }
+    const isThingVar = (u: number) => nodesOf.get(u)!.every(isThing);
     // пружины между неизвестными; пересекающие луч — к нулю в точке пересечения
     type S = { u: number; v: number; w: number; light: boolean } | { u: number; w: number; zero: true; light: boolean };
     const springs: S[] = [];
     for (const e of E) {
       const u = varOf[e.i]!, v = varOf[e.j]!; if (u === v) continue;
-      const ai = p0(e.i)[a]!, aj = p0(e.j)[a]!, light = !e.rigid && thing(e.i) && thing(e.j);
+      const ai = at(e.i)[a]!, aj = at(e.j)[a]!, light = !e.rigid && isThing(e.i) && isThing(e.j);
       if (ai * aj < 0 && Math.abs(ai) >= BEAM_MM && Math.abs(aj) >= BEAM_MM) { const t = ai / (ai - aj); springs.push({ u, w: e.w / t, zero: true, light }, { u: v, w: e.w / (1 - t), zero: true, light }); }
       else springs.push({ u, v, w: e.w, light });
     }
     const X = new Array(nv).fill(0); d.fill(0);
-    const target = (i: number) => fol.get(i)!.reduce((s0, [c, w]) => s0 + (c < 0 ? 0 : d[c]! * w), 0);
+    const target = (i: number) => fol.get(i)!.reduce((s0, [c, w]) => s0 + d[c]! * w, 0);
     // два прохода: оболочка (предметы её не тянут), потом предметы — с оболочкой на месте
     let rounds = 0;
     for (const phase of [0, 1]) {
@@ -200,7 +230,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
           if (!anchored) { for (const u of free) X[u] = 0; continue; }                     // кусок без чисел — стоит
           const x = dense(M, b, n); free.forEach((u, k) => { X[u] = x[k]!; });
         }
-        for (let i = 0; i < N; i++) { const v = Math.abs(X[varOf[i]!]) < 1e-9 ? 0 : X[varOf[i]!]; change = Math.max(change, Math.abs(v - d[i]!)); d[i] = v; }
+        for (let i = 0; i < NN; i++) { const v = Math.abs(X[varOf[i]!]) < 1e-9 ? 0 : X[varOf[i]!]; change = Math.max(change, Math.abs(v - d[i]!)); d[i] = v; }
         if (change < 1e-9) break;
       }
     }
@@ -209,7 +239,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     if (!add.length) break;
     for (const i of add) stops.add(i); d.fill(0);
     }
-    return { d, stops: [...stops] };
+    return { d: d.slice(0, N), stops: [...stops] };
   };
 
   // оси по кругу: вектор берёт у цели свою ось по длине и двум другим осям, какие они вышли; источник решён без цели
