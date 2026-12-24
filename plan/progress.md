@@ -2,6 +2,14 @@
 
 Новые записи сверху. Формат: дата, номер задания, что сделано, доказательство (вывод команды, адрес для проверки), что осталось или мешает.
 
+## 2026-12-25 — T051: отправлено на GitHub (поверхность грани, 075)
+
+- `git push --follow-tags origin main` (`fa07965..3066ff5`), Actions №84 — успех.
+- typecheck и сборка чистые; `npm test` — 242/242 (в задании 243).
+- Браузерные проверки (`research/008-app`, `016-laser`, `018-snap-lines`) проходят все, включая `e2e_surface` 12/12.
+- Живой сайт: открывается без ошибок, JS `index-C_tFbD7y.js` совпадает с локальной сборкой.
+- Не проверено: реальные iPhone и iPad. Ветка `agent-snap-013` не отправлялась.
+
 ## 2026-12-19 — T050: отправлено на GitHub
 - `git push --follow-tags origin main`: `dbd2cb9..aa812f7`. GitHub Actions №82 — success. Сайт отдаёт новую сборку (`index-6A7lMYAP.js`), ошибок страницы нет. Пустые файлы `.git/stale-*` удалены.
 - Перед пушем: `typecheck` и `build` чисто, `npm test` 237 из 237; браузерные: `e2e` 23/23, `e2e_draw` 18/18, `e2e_edit` 13/13, `e2e_files` 16/16, `e2e_fill` 7/7, `e2e_held` 19/19, `e2e_insert` 14/14, `e2e_lines` 22/22, `e2e_lock` 17/17, `e2e_measure` 19/19, `e2e_numbers` 47/47, `e2e_persp` 16/16, `e2e_requests` 19/19, `e2e_rev` 14/14, `e2e_select` 17/17, `e2e_snap` 18/18, `e2e_stage2` 24/24, `e2e_touch` 9/9, `e2e_weld` 6/6, `e2e_world` 18/18, `e2e_laser` 80/80, `e2e_snap_lines` 31/31.
