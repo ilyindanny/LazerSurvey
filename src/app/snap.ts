@@ -1,12 +1,14 @@
 // Куда встанет точка и что под курсором. Чистые функции: экранные расстояния — в пикселях, мир — в координатах вида (мм).
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { clipPoly, clipSeg, newell, NEAR_MM, project, ray, unproject, type Basis, type Cam } from './camera.ts';
-import { triangulate } from '../engine/field.ts';
+import { triangulate } from '../engine/surface.ts';
 import { FLAT_MM, faceFrame, flatness, to2 } from '../engine/scene.ts';
 
 export interface Pt { id: string; q: V3 }
 export interface Seg { id: string; a: V3; b: V3 }
-export interface Poly { id: string; pts: V3[] }
+/** Грань на экране: обход (pts) и куски её поверхности (parts: плоская — сам обход, гнутая — треугольники через её
+ *  точки, 074); без parts — куски по обходу. */
+export interface Poly { id: string; pts: V3[]; parts?: V3[][] }
 
 /**
  * Точка для рисования и перетаскивания. node — стоящий узел (соединиться с ним); proj — проекция узла с другой глубины
@@ -271,7 +273,10 @@ export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number
     return fromPlane(r, r.kind === 'line' ? 'line' : kind === 'face' ? 'face' : r.kind);
   };
   const f = pickFace(cam, B, faces, x, y);
-  if (f) { const pts = faces.find(p => p.id === f)!.pts; const nn = unit(newell(pts)); const s = at(rayPlane(cam, B, x, y, nn, dot(nn, pts[0]!)), nn, 'face'); if (s) return s; }
+  if (f) {                                                          // на грани — по её куску под курсором (гнутая — треугольник)
+    const F = faces.find(p => p.id === f)!, pts = (F.parts ?? pieces(F.pts)).find(q => cursorIn(cam, B, q, x, y)) ?? F.pts;
+    const nn = unit(newell(pts)); const s = at(rayPlane(cam, B, x, y, nn, dot(nn, pts[0]!)), nn, 'face'); if (s) return s;
+  }
   const o = from ?? [0, 0, 0], v = unit(ray(cam, B, x, y).dir);       // луч взгляда под курсором (в перспективе свой у каждой точки)
   if (Math.abs(v[2]) > 0.1) return at(rayPlane(cam, B, x, y, [0, 0, 1], o[2]), [0, 0, 1], 'plane');   // уровень предыдущей точки
   const h = unit([v[0], v[1], 0]); return at(rayPlane(cam, B, x, y, h, dot(h, o)), h, 'plane');       // вертикаль лицом к тебе
@@ -316,16 +321,11 @@ export function pickList(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], faces: Po
     const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (y - a.y) * ey) / L2)) : 0, d = Math.hypot(a.x + t * ex - x, a.y + t * ey - y);
     if (d <= o.linePx) ls.push({ hit: { kind: 'line', id: l.id }, cut: away(Math.max(dot(l.a, B.f), dot(l.b, B.f))), d, z: a.d + t * (b.d - a.d), L: Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]) });
   }
-  for (const f of faces) for (const pts of pieces(f.pts)) {
-    const P = clipPoly(cam, B, pts).map(q => project(cam, B, q)); if (P.length < 3) continue;
-    let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
-    if (Math.abs(area) / 2 < 20) continue;
-    let inside = false;
-    for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i]!, b = P[j]!; if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside; }
-    if (!inside) continue;
+  for (const f of faces) for (const pts of f.parts ?? pieces(f.pts)) {
+    const under = cursorIn(cam, B, pts, x, y); if (!under) continue;
     const n = newell(pts), hitq = rayPlane(cam, B, x, y, n, dot(n, pts[0]!));   // глубина самой грани под курсором: где луч её пересекает
-    const z = hitq ? dot(hitq, B.f) : P.reduce((s, p) => s + p.d, 0) / P.length;
-    fs.push({ hit: { kind: 'face', id: f.id }, cut: away(z), d: 0, z, L: Math.abs(area) });
+    const z = hitq ? dot(hitq, B.f) : under.d;
+    fs.push({ hit: { kind: 'face', id: f.id }, cut: away(z), d: 0, z, L: under.area });
   }
   const own = o.prefer ? [...ns.filter(c => o.prefer!.nodes.has(c.hit.id)).sort(cmp), ...ls.filter(c => o.prefer!.lines.has(c.hit.id)).sort(cmp)] : [];
   const all = [...own, ...ns.filter(c => c.hit.id !== o.skip).sort(cmp), ...ls.sort(cmp), ...fs.sort(cmp)].map(c => c.hit);
@@ -368,7 +368,17 @@ export function pick(cam: Cam, B: Basis, nodes: Pt[], segs: Seg[], x: number, y:
   return (pickList(cam, B, nodes, segs, [], x, y, { nodePx, linePx, prefer, cut, skip })[0] as { kind: 'node' | 'line'; id: string } | undefined) ?? null;
 }
 
-/** Плоские куски грани: плоская — она сама; неплоская — треугольниками, как в DXF (видна и выбирается с любой стороны). */
+/** Курсор над куском грани (видимым, не ребром к тебе): площадь куска на экране и средняя глубина; иначе null. */
+function cursorIn(cam: Cam, B: Basis, pts: V3[], x: number, y: number): { area: number; d: number } | null {
+  const P = clipPoly(cam, B, pts).map(q => project(cam, B, q)); if (P.length < 3) return null;
+  let area = 0; for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; area += a.x * b.y - b.x * a.y; }
+  if (Math.abs(area) / 2 < 20) return null;
+  let inside = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i]!, b = P[j]!; if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside; }
+  return inside ? { area: Math.abs(area), d: P.reduce((s, p) => s + p.d, 0) / P.length } : null;
+}
+
+/** Плоские куски обхода без её точек: плоский — он сам; неплоский — треугольниками (виден и выбирается с любой стороны). */
 export function pieces(P: V3[]): V3[][] {
   if (flatness(P) <= FLAT_MM) return [P];
   const fr = faceFrame(P); return triangulate(P.map(p => to2(fr, p)), []).map(t => t.map(i => P[i]!));

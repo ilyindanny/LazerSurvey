@@ -2,8 +2,8 @@
  * Правки чертежа, которые не замеры: «вдвинуть» объект до поверхности, линия между узлами, удаление линии.
  * Работают по текущему положению чертежа (после последнего пересчёта).
  */
-import { triangulate } from './field.ts';
-import { faceFrame, FLAT_MM, flatness, to2, type Scene } from './scene.ts';
+import { faceSurface } from './surface.ts';
+import { FLAT_MM, flatness, type Scene } from './scene.ts';
 import { add, cols, cross, dist, dot, eigSym, mean, mv, norm, rotVec, rotZ, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
 
 export type Tri = { face: string; a: V3; b: V3; c: V3 };
@@ -13,9 +13,8 @@ export function surfaceTris(sc: Scene, skipObjs: Set<string> = new Set()): Tri[]
   const out: Tri[] = [];
   for (const f of sc.faces.values()) {
     if (f.obj && skipObjs.has(f.obj)) continue;
-    const P = f.loop.map(n => sc.p(n)); const I = f.inner.map(n => sc.p(n)); const fr = faceFrame(P);
-    const all = [...P, ...I];
-    for (const [a, b, c] of triangulate(P.map(p => to2(fr, p)), I.map(p => to2(fr, p)))) out.push({ face: f.id, a: all[a]!, b: all[b]!, c: all[c]! });
+    const s = faceSurface(sc, f), V = s.ids.map(n => sc.p(n));
+    for (const [a, b, c] of s.tris) out.push({ face: f.id, a: V[a]!, b: V[b]!, c: V[c]! });
   }
   return out;
 }

@@ -26,6 +26,7 @@
  * Разбивки — по чертежу и устойчивые: углы грани — по обходу от первого угла (у прямоугольника обе диагонали
  * равноправны), точка на общей стороне треугольников — к первому: повторный пересчёт ничего не сдвигает.
  */
+import { triangulate } from './surface.ts';
 import { faceFrame, to2, type Scene } from './scene.ts';
 import { Skyline } from './sparse.ts';
 import { add, cols, cross, dist, dot, I3, mean, mm, mtv, mv, nearestRotation, norm, rotVec, scale, sub, unit, Z3, type M3, type V3 } from './vec.ts';
@@ -163,61 +164,6 @@ export function rayHit(q: [number, number], d: [number, number], poly: [number, 
     if (t > -1e-9 && u >= -1e-9 && u <= 1 + 1e-9 && t < bt) { bt = t; best = { s: t * (d[0] + d[1]), k: i, tau: Math.min(1, Math.max(0, u)) }; }
   }
   return best;
-}
-
-/**
- * Триангуляция многоугольника (отсечение ушей от первого угла — годится и для невыпуклых) с точками внутри
- * (каждая делит содержащий её треугольник, потом рёбра перебрасываются по Делоне).
- */
-export function triangulate(poly: [number, number][], inner: [number, number][]): [number, number, number][] {
-  const n = poly.length; const pts = [...poly, ...inner];
-  const area2 = (a: number, b: number, c: number) => (pts[b]![0] - pts[a]![0]) * (pts[c]![1] - pts[a]![1]) - (pts[c]![0] - pts[a]![0]) * (pts[b]![1] - pts[a]![1]);
-  let ccw = 0; for (let i = 0; i < n; i++) { const a = poly[i]!, b = poly[(i + 1) % n]!; ccw += a[0] * b[1] - b[0] * a[1]; }
-  // обход против часовой, первое ухо — у первого угла при любой ориентации рамки: разбивка не зависит от мелких сдвигов
-  const idx = ccw < 0 ? [0, ...[...Array(n).keys()].slice(1).reverse()] : [...Array(n).keys()];
-  const inTri = (p: number, a: number, b: number, c: number) => area2(a, b, p) >= -1e-9 && area2(b, c, p) >= -1e-9 && area2(c, a, p) >= -1e-9;
-  const tris: [number, number, number][] = [];
-  let guard = 0;
-  while (idx.length > 3 && guard++ < 10000) {
-    let cut = false;
-    for (let k = 0; k < idx.length; k++) {
-      const a = idx[(k + idx.length - 1) % idx.length]!, b = idx[k]!, c = idx[(k + 1) % idx.length]!;
-      if (area2(a, b, c) <= 1e-9) continue;
-      // ухо годится, если внутри треугольника и на его диагонали нет других вершин
-      const same = (q: number, r: number) => pts[q]![0] === pts[r]![0] && pts[q]![1] === pts[r]![1];
-      if (idx.some(q => q !== a && q !== b && q !== c && !same(q, a) && !same(q, b) && !same(q, c) && inTri(q, a, b, c))) continue;
-      tris.push([a, b, c]); idx.splice(k, 1); cut = true; break;
-    }
-    if (!cut) { tris.push([idx[idx.length - 1]!, idx[0]!, idx[1]!]); idx.splice(0, 1); }
-  }
-  if (idx.length === 3 && area2(idx[0]!, idx[1]!, idx[2]!) > 1e-9) tris.push([idx[0]!, idx[1]!, idx[2]!]);
-  for (let q = n; q < pts.length; q++) {
-    const t = tris.findIndex(([a, b, c]) => inTri(q, a, b, c));
-    if (t < 0) continue;
-    const [a, b, c] = tris[t]!; tris.splice(t, 1, [a, b, q], [b, c, q], [c, a, q]);
-  }
-  // перебрасывание по Делоне — только с точками внутри (качество треугольников у точек). Без них разбивка — по обходу:
-  // у прямоугольника обе диагонали равноправны, и выбор «по Делоне» решали бы доли миллиметра — повторный пересчёт
-  // менял бы поверхность скрученной грани (071)
-  for (let pass = 0; pass < 20 && inner.length; pass++) {
-    let flipped = false;
-    for (let i = 0; i < tris.length && !flipped; i++) for (let j = i + 1; j < tris.length && !flipped; j++) {
-      const A = tris[i]!, Bt = tris[j]!; const sh = A.filter(v => Bt.includes(v)); if (sh.length !== 2) continue;
-      const p = A.find(v => !sh.includes(v))!, q = Bt.find(v => !sh.includes(v))!; const [u, v] = sh as [number, number];
-      if (u < n && v < n && (Math.abs(u - v) === 1 || Math.abs(u - v) === n - 1)) continue;   // ребро обхода не трогаем
-      const [ax, ay] = pts[p]!, [bx, by] = pts[u]!, [cx, cy] = pts[v]!, [dx, dy] = pts[q]!;
-      const m = [[ax - dx, ay - dy, (ax - dx) ** 2 + (ay - dy) ** 2], [bx - dx, by - dy, (bx - dx) ** 2 + (by - dy) ** 2], [cx - dx, cy - dy, (cx - dx) ** 2 + (cy - dy) ** 2]];
-      let det3 = m[0]![0]! * (m[1]![1]! * m[2]![2]! - m[1]![2]! * m[2]![1]!) - m[0]![1]! * (m[1]![0]! * m[2]![2]! - m[1]![2]! * m[2]![0]!) + m[0]![2]! * (m[1]![0]! * m[2]![1]! - m[1]![1]! * m[2]![0]!);
-      if (area2(p, u, v) < 0) det3 = -det3;
-      if (det3 > 1e-6 && area2(p, u, q) * area2(p, q, v) > 0) {
-        const o1: [number, number, number] = area2(p, u, q) > 0 ? [p, u, q] : [p, q, u];
-        const o2: [number, number, number] = area2(p, q, v) > 0 ? [p, q, v] : [p, v, q];
-        tris.splice(j, 1); tris.splice(i, 1, o1, o2); flipped = true;
-      }
-    }
-    if (!flipped) break;
-  }
-  return tris;
 }
 
 /**

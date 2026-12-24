@@ -1,7 +1,7 @@
 // Прогон вариантов (research/017-floor): пол и потолок — рельефы; что их задаёт и что к ним прилегает. Не движок — только
 // высоты: рельеф через свои точки, линейно между ними, за крайними — по горизонту; стены стоят на рельефах.
 // Запуск: node --experimental-strip-types research/017-floor/try_relief.ts
-import { triangulate } from '../../src/engine/field.ts';
+import { triangulate } from '../../src/engine/surface.ts';
 
 type P = { x: number; y: number; h: number };
 const r1 = (v: number) => Math.round(v * 10) / 10;

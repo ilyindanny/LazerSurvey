@@ -1,11 +1,12 @@
 // Рисование чертежа на canvas: сетка проекции, грани с отпечатками лучей, линии, узлы, лазер, крестик нуля, выделение,
 // прилипание.
-import { FLAT_MM, flatness, type Scene } from '../engine/scene.ts';
+import { type Scene } from '../engine/scene.ts';
+import { surfacePieces } from '../engine/surface.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { toView, type ViewFrame } from '../engine/view.ts';
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import { clipPoly, clipSeg, NEAR_MM, project, type Basis, type Cam } from './camera.ts';
-import { pieces, type Snap } from './snap.ts';
+import { type Snap } from './snap.ts';
 
 export type Colors = Record<string, string>;
 /** Цвета осей вида — как у лазера: вдоль (x) — зелёная, вглубь (y) — синяя, высота (z) — сиреневая. */
@@ -79,13 +80,14 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // разрез: что целиком между тобой и рабочей плоскостью — перед разрезом
   const front = (ds: number[]) => st.cut !== undefined && ds.every(d => d < st.cut! - 1);
   // грани: от дальних к ближним; перед разрезом — без заливки (не закрывают то, на что смотришь)
-  const faces = [...sc.faces.values()].map(f => ({ f, V: f.loop.map(id => q.get(id)!) }))
+  const faces = [...sc.faces.values()].map(f => ({ f, V: f.loop.map(id => q.get(id)!), parts: surfacePieces(sc, f, id => q.get(id)!) }))
     .map(x => ({ ...x, d: x.V.reduce((s, v) => s + P(v).d, 0) / x.V.length })).sort((a, b) => b.d - a.d);
-  for (const { f, V } of faces) {
+  for (const { f, V, parts } of faces) {
     const sel = st.sel.has(`f:${f.id}`), cut = front(V.map(v => P(v).d)); if (cut && !sel) continue;
-    const path = poly, bent = flatness(V) > FLAT_MM;
-    // неплоская — треугольниками, каждый отдельно (как в DXF): одним контуром с какой-то стороны она «пропадала»
-    if (!cut) for (const t of bent ? pieces(V) : [V]) {
+    const path = poly, bent = parts.length > 1;
+    // поверхность грани (074): плоская — одним контуром; гнутая — треугольниками через углы и её точки, каждый отдельно
+    // (как в DXF): точка на стене лежит на нарисованной стене; одним контуром с какой-то стороны она «пропадала»
+    if (!cut) for (const t of parts) {
       if (!path(t)) continue; ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
       if (bent) { ctx.globalAlpha = 0.3; ctx.fillStyle = c.warnLine!; ctx.fill(); ctx.globalAlpha = 1; }   // грань не плоская — оранжевый тон
     }

@@ -6,7 +6,8 @@ import { add, dist, dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
-import { releaseOffFaces, seat, wallSeats, zoneToText, type Seat } from './doc.ts';
+import { followOf } from '../engine/surface.ts';
+import { releaseIfLeft, releaseOutside, seat, seatsOnFaces, wallSeats, zoneToText, type Seat } from './doc.ts';
 import { hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
 
@@ -16,7 +17,7 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
@@ -212,7 +213,7 @@ export class Input {
         app.sc.moveNode(g.id!, T); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined; g.on = s.lines;
         const at = app.sc.p(g.id!); g.held = dist(at, fromView(f, s.q)) > app.sc.snapTol;   // число не пустило туда, куда показал
         for (const p of g.pairs ?? []) app.sc.moveNode(p, [at[0], at[1], app.sc.p(p)[2]!]);
-        seat(app.sc, g.seats ?? []);
+        seat(app.sc, g.seats ?? []); g.follow?.();                     // точки на кромках — по кромкам; на гранях — за гранью (074)
       }
       app.render(); return;
     }
@@ -300,9 +301,10 @@ export class Input {
       for (const k of [...app.sel]) if (!app.exists(k)) app.sel.delete(k);
       if (app.sc.nodes.has(g.onto) && !g.grip) app.sel = new Set([`n:${g.onto}`]);
     }
-    // правка рукой (065, 066): что сдвинули, то и проверяем — точка, ушедшая с грани, и точки грани, которую сдвинули, если уже не на ней
-    const moved = [g.onto && app.sc.nodes.has(g.onto) ? g.onto : g.id!, ...(g.pairs ?? [])].filter(id => app.sc.nodes.has(id));
-    releaseOffFaces(app.sc, [...app.sc.faces.values()].filter(f => moved.some(id => f.loop.includes(id))).map(f => f.id), moved);
+    // правка рукой (065, 074): взятая точка уходит с грани, только если её увели поперёк грани или за край; точки грани,
+    // которую тянули за угол, ехали за ней и остаются её точками
+    if (g.was) releaseIfLeft(app.sc, g.id!, g.was);
+    releaseOutside(app.sc, [g.id!, ...(g.pairs ?? [])].filter(id => app.sc.nodes.has(id)));
     app.tidy();
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
     app.snap = null; app.unref(); app.render();
@@ -318,16 +320,20 @@ export class Input {
     // точки на кромках стен этого угла едут по кромкам — стена остаётся ровной (065)
     // (за угол берут и низ, и верх: на плане сверху под курсором — верх)
     g.seats = g.pairs.length ? wallSeats(this.app.sc, this.app.z.walls.filter(w => w.bottom.includes(id) || w.top.includes(id))) : [];
-    if (!g.grip) { this.app.sel = new Set([`n:${id}`]); return; }
+    if (!g.grip) { this.app.sel = new Set([`n:${id}`]); this.follow(g); return; }
     const parts = this.app.parts();
     const lines = [...this.app.sc.lines.values()].filter(l => l.a === id || l.b === id), faces = [...this.app.sc.faces.values()].filter(f => f.loop.includes(id));
     const selLines = lines.filter(l => parts.lines.has(l.id)).map(l => l.id), selFaces = faces.filter(f => this.app.sel.has(`f:${f.id}`)).map(f => f.id);
     // всё, что здесь сходится, выбрано — едет сама точка
-    if (selLines.length + selFaces.length === lines.length + faces.length) return;
-    const nid = detachNode(this.app.sc, id, selLines, selFaces); if (!nid) return;
+    if (selLines.length + selFaces.length === lines.length + faces.length) { this.follow(g); return; }
+    const nid = detachNode(this.app.sc, id, selLines, selFaces); if (!nid) { this.follow(g); return; }
     g.pairs = []; g.seats = [];                                            // отделили часть — стена уже не ровная
     g.id = nid; const ch = this.app.chain;                                     // цепочка идёт дальше от отделённого конца
     if (ch?.node === id && ch.lines.some(l => selLines.includes(l))) ch.node = nid;
     if (ch?.first === id && ch.lines.some(l => selLines.includes(l))) ch.first = nid;
+    this.follow(g);
   }
+
+  /** Что едет за рукой (074): точки граней, у которых она двигает угол, и предметы на них; где взятая точка на гранях. */
+  follow(g: NonNullable<Input['gesture']>): void { g.follow = followOf(this.app.sc, [g.id!, ...(g.pairs ?? [])]); g.was = seatsOnFaces(this.app.sc, g.id!); }
 }

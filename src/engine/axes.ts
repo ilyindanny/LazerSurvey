@@ -19,21 +19,11 @@
 //    (кубик, контур), без своих чисел по этой оси едет за ними; со своими — едет по ним, грань не трогает.
 import { buildGraph } from './field.ts';
 import { BEAM_MM, to2, type Axis, type Scene } from './scene.ts';
+import { mvc } from './surface.ts';
 import type { V3 } from './vec.ts';
 
 export interface AxesCfg { tol: number; vertical: number; iters: number }
 export const AXES: AxesCfg = { tol: Math.sin(5 * Math.PI / 180), vertical: 100, iters: 20 };
-
-/** Средние значения (mean value coordinates) точки q в многоугольнике P: веса углов, сумма 1. */
-function mvc(P: [number, number][], q: [number, number]): number[] {
-  const n = P.length, w = new Array(n).fill(0);
-  const d = P.map(p => [p[0] - q[0], p[1] - q[1]] as [number, number]), r = d.map(v => Math.hypot(v[0], v[1]));
-  for (let i = 0; i < n; i++) if (r[i]! < 1e-9) { w[i] = 1; return w; }
-  const tan = (i: number) => { const j = (i + 1) % n, a = d[i]!, b = d[j]!; return Math.tan(Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]) / 2); };
-  let s = 0;
-  for (let i = 0; i < n; i++) { w[i] = (tan((i + n - 1) % n) + tan(i)) / r[i]!; s += w[i]; }
-  return Math.abs(s) > 1e-12 ? w.map(v => v / s) : w;
-}
 
 /** Решение по осям: новые положения узлов (сцена не меняется). setters — какие замеры задают (по умолчанию все
  *  координаты; у одной оси точки — первый); stops — узлы, остановленные на луче (067). */

@@ -637,6 +637,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Решения 072, 073, 074 (шаги 1–2 plan/NOW.md: keepView убран, лазер — инструмент с «Закончить», пересчёт — растяжка по осям src/engine/axes.ts), подсветка нажатой кнопки калькулятора, метки before-smenshchik и before-deputy. Код и проверки сделал ведущий (npm test 238 на Маке, 467 в браузере); не переделывать. Сделано: запушено aa812f7, Actions №82 зелёный."
+    },
+    {
+      "id": "T051",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub (поверхность грани и правка рукой — 075)",
+      "do": "Как T050: git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Решение 075: стена рисуется через свои точки (src/engine/surface.ts), правка рукой везёт нарисованное на грани. Код и проверки сделал ведущий (npm test 243 на Маке, 479 в браузере); не переделывать."
     }
   ]
 }

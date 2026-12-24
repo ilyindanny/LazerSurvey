@@ -9,7 +9,7 @@
  * (beamPrints) — за кубиком на стене остаётся тень.
  */
 import device from './laser.json' with { type: 'json' };
-import { triangulate } from './field.ts';
+import { faceSurface, triangulate } from './surface.ts';
 import { faceFrame, to2, type Scene } from './scene.ts';
 import { add, dist, dot, lerp, scale, type V3 } from './vec.ts';
 import { toView, viewFrame } from './view.ts';
@@ -97,12 +97,13 @@ const MIN_MM = 1;
 export function beamPrints(sc: Scene, dev: Device = DEVICE, extra: { id: string; P: V3[] }[] = []): Print[] {
   const { lamps } = laserGeom(sc, dev);
   const tris: { face: string; P: V3[] }[] = [];
-  const polys = [...[...sc.faces.values()].map(f => ({ id: f.id, P: f.loop.map(id => sc.p(id)), I: f.inner.map(id => sc.p(id)) })), ...extra.map(e => ({ ...e, I: [] as V3[] }))];
-  for (const f of polys) {
-    const { P, I } = f; if (P.length < 3) continue;
-    if (P.length === 3 && !I.length) { tris.push({ face: f.id, P }); continue; }
-    const fr = faceFrame(P), all = [...P, ...I];
-    for (const t of triangulate(P.map(p => to2(fr, p)), I.map(p => to2(fr, p)))) tris.push({ face: f.id, P: t.map(i => all[i]!) });
+  for (const f of sc.faces.values()) {                              // грань — её поверхность (074): через её точки, если гнутая
+    if (f.loop.length < 3) continue; const s = faceSurface(sc, f);
+    for (const t of s.tris) tris.push({ face: f.id, P: t.map(i => sc.p(s.ids[i]!)) });
+  }
+  for (const e of extra) {
+    if (e.P.length < 3) continue; const fr = faceFrame(e.P);
+    for (const t of triangulate(e.P.map(p => to2(fr, p)), [])) tris.push({ face: e.id, P: t.map(i => e.P[i]!) });
   }
   const out: Print[] = [];
   for (const beam of [0, 1, 2] as const) {

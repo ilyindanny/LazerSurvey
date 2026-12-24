@@ -6,10 +6,10 @@
  * Слои: ARCH — грани и линии архитектуры, OBJECTS — ровные объекты, POINTS — замеренные и запрошенные узлы, LASER.
  * Подписи — латиницей: ASCII R12 не знает юникода.
  */
-import { triangulate } from './field.ts';
-import { FLAT_MM, faceFrame, flatness, to2, type Scene } from './scene.ts';
+import { faceSurface } from './surface.ts';
+import { type Scene } from './scene.ts';
 import { toView, viewFrame, type ViewFrame } from './view.ts';
-import { add, dot, norm, scale, sub, type V3 } from './vec.ts';
+import { type V3 } from './vec.ts';
 
 const num = (v: number): string => (Math.round(v * 1000) / 1000).toFixed(3);
 const pair = (code: number, value: string | number): string => `${code}\n${value}\n`;
@@ -20,23 +20,6 @@ export interface Dxf3dResult { text: string; counts: { lines: number; faces: num
 /** Координаты вида → DXF: y вида смотрит к лазеру (на экране это не зеркалит), в DXF ось Y — вглубь, к фронту. */
 export const toDxf = (q: V3): V3 => [q[0], -q[1], q[2]];
 
-/**
- * Форма грани — её углы: точки обхода, лежащие на прямой между соседями (точка на кромке: к стене пришла линия), формы
- * не меняют и в грань DXF не идут — стена остаётся одним четырёхугольником; линии у такой точки делятся, как в чертеже.
- */
-function corners(sc: Scene, loop: string[]): string[] {
-  let L = [...loop];
-  for (let changed = true; changed && L.length > 3;) {
-    changed = false;
-    for (let i = 0; i < L.length && L.length > 3; i++) {
-      const a = sc.p(L[(i - 1 + L.length) % L.length]!), p = sc.p(L[i]!), b = sc.p(L[(i + 1) % L.length]!), u = sub(b, a), L2 = dot(u, u);
-      const t = L2 > 1e-12 ? dot(sub(p, a), u) / L2 : -1;
-      if (t > 0 && t < 1 && norm(sub(p, add(a, scale(u, t)))) <= FLAT_MM) { L.splice(i, 1); changed = true; break; }
-    }
-  }
-  return L;
-}
-
 export function exportDxf3d(sc: Scene, frame: ViewFrame = viewFrame(sc)): Dxf3dResult {
   const V = (id: string): V3 => toDxf(toView(frame, sc.p(id)));
   const ent: string[] = []; const counts = { lines: 0, faces: 0, points: 0 };
@@ -46,17 +29,14 @@ export function exportDxf3d(sc: Scene, frame: ViewFrame = viewFrame(sc)): Dxf3dR
   }
   for (const f of sc.faces.values()) {
     const layer = f.obj ? 'OBJECTS' : 'ARCH';
-    const shape = corners(sc, f.loop), Pc = shape.map(id => sc.p(id)), fr0 = faceFrame(Pc);
-    // точки на грани (труба на стене) в грань идут, только если её гнут (замер по нормали); на плоской — форму не меняют
-    const bend = f.inner.filter(id => Math.abs(dot(sub(sc.p(id), fr0.o), fr0.n)) > FLAT_MM || flatness(Pc) > FLAT_MM);
-    const ids = [...shape, ...bend]; const P = ids.map(id => sc.p(id));
-    const n = shape.length;
+    // поверхность грани (074): плоская — по углам (точки на кромках и на ней самой формы не меняют); гнутая — через
+    // углы и все её точки, как её видно на экране
+    const { flat, ids, n, tris } = faceSurface(sc, f);
     // одна грань — один объект: треугольник и плоский четырёхугольник — 3DFACE; остальное — многогранная сеть (POLYLINE 64),
     // внутри неё треугольники с невидимыми внутренними рёбрами — в AutoCAD это одна грань, а не россыпь треугольников
-    if (!bend.length && (n === 3 || (n === 4 && flatness(P) <= FLAT_MM))) {
+    if (flat && (n === 3 || n === 4)) {
       ent.push(pair(0, '3DFACE') + pair(8, layer) + [0, 1, 2, 3].map(k => xyz(k, V(ids[Math.min(k, n - 1)]!))).join('')); counts.faces++; continue;
     }
-    const fr = faceFrame(P.slice(0, n)); const tris = triangulate(P.slice(0, n).map(p => to2(fr, p)), P.slice(n).map(p => to2(fr, p)));
     const border = (a: number, b: number) => a < n && b < n && (Math.abs(a - b) === 1 || Math.abs(a - b) === n - 1);
     const ix = (a: number, b: number) => (border(a, b) ? 1 : -1) * (a + 1);   // минус — ребро от этой вершины невидимо
     ent.push(pair(0, 'POLYLINE') + pair(8, layer) + pair(66, 1) + xyz(0, [0, 0, 0]) + pair(70, 64) + pair(71, ids.length) + pair(72, tris.length) +

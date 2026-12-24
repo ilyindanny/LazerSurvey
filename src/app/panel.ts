@@ -1,6 +1,7 @@
 // Верхние кнопки и правое меню: подсказка, где курсор, вид; поля; что выбрано; «Затянуть»; калькулятор; низ меню.
 import { horizonAboveFoot } from '../engine/laser.ts';
 import { FLAT_MM, flatness } from '../engine/scene.ts';
+import { offsetFrom } from '../engine/surface.ts';
 import { toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { fmtNum } from './field.ts';
@@ -64,8 +65,9 @@ export class Panel {
     }
     if (one && lines.length) hdr('Линия');
     else if (one && faces.length) {
-      const w = this.app.wallOfFace(faces[0]!), fr = this.app.frame(), dev = flatness(this.app.sc.faces.get(faces[0]!)!.loop.map(id => toView(fr, this.app.sc.p(id))));
-      const bent = dev > FLAT_MM ? ` — не плоская: угол отходит на ${fmtNum(dev)} мм` : '';     // так видно микросмещения
+      const f = this.app.sc.faces.get(faces[0]!)!, w = this.app.wallOfFace(f.id), fr = this.app.frame(), dev = flatness(f.loop.map(id => toView(fr, this.app.sc.p(id))));
+      const pt = Math.max(0, ...f.inner.map(id => Math.abs(offsetFrom(this.app.sc, f, this.app.sc.p(id)))));   // гнут её точки (074)
+      const bent = dev > FLAT_MM ? ` — не плоская: угол отходит на ${fmtNum(dev)} мм` : pt > FLAT_MM ? ` — гнутая: точка на ней отходит на ${fmtNum(pt)} мм` : '';     // так видно микросмещения
       if (w) { hdr('Стена' + bent); if (byKey.has(`wall:${w.id}`)) props.push(fld(`wall:${w.id}`)); } else hdr('Грань' + bent);
     } else if (!one && (nodes.length || lines.length || faces.length) && (this.app.arch || nodes.length < 2)) props.push(`<div class="m">Выбрано: граней ${faces.length}, линий ${lines.length}, узлов ${nodes.length}</div>`);
     const fill = this.app.selCells();

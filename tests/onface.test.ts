@@ -1,11 +1,13 @@
-// Точка на грани держится за неё (решение 066): труба, нарисованная на стене, — точки стены; замер двигает стену —
-// труба едет с ней (место от ближнего края и от низа, как окно); правка стены как стены везёт её; сдвинул рукой с
-// грани — отпустила.
+// Точка на грани держится за неё (решения 066, 074): труба, нарисованная на стене, — точки стены; замер двигает стену —
+// труба едет с ней; рука двигает угол стены — точки и предметы на ней едут за ней долями углов; стена проходит через
+// свои точки и гнутая; сдвинул точку рукой поперёк стены или за край — отпустила, вдоль — нет.
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { holdOnFaces, newScene, releaseOffFaces, seat, wallSeats, type WallRec } from '../src/app/doc.ts';
+import { holdOnFaces, newScene, releaseIfLeft, seat, seatsOnFaces, setWallHeight, wallSeats, zoneFromText, type WallRec } from '../src/app/doc.ts';
 import { wallSegment } from '../src/app/tools/ops.ts';
-import { solveField as solve } from '../src/engine/solve.ts';
+import { solve as solveApp, solveField as solve } from '../src/engine/solve.ts';
+import { faceSurface, followOf, surfacePieces } from '../src/engine/surface.ts';
 import { dot, sub, type V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
 
@@ -33,13 +35,67 @@ test('замер сдвинул стену — труба едет с ней, н
   assert.ok(scene.faces.get(wall)!.inner.length === 4);
 });
 
-test('стену поправили как стену (угол на плане) — труба на ней на прежнем месте от ближнего угла; сдвинул рукой — отпустила', () => {
+test('стену поправили как стену (угол на плане) — труба держит место вдоль и по высоте, едет вглубь вместе со стеной', () => {
   const { sc, w, a, b, pipe, wall } = room(); holdOnFaces(sc);
-  const seats = wallSeats(sc, [w]); sc.moveNode(b, [3000, -1300, 0]); sc.moveNode(w.top[1]!, [3000, -1300, 2700]); seat(sc, seats);
+  const seats = wallSeats(sc, [w]), follow = followOf(sc, [b, w.top[1]!]);
+  sc.moveNode(b, [3000, -1300, 0]); sc.moveNode(w.top[1]!, [3000, -1300, 2700]); seat(sc, seats); follow();
   const u = sub(sc.p(b), sc.p(a)), L = Math.hypot(u[0], u[1]); const e: V3 = [u[0] / L, u[1] / L, 0];
-  const d = (p: string) => dot(sub(sc.p(p), sc.p(b)), e);
-  near(d(pipe[1]!), -800, 1e-6, 'дальний от a край трубы — в 800 от ближнего угла b, как было');
-  nearV(sc.p(pipe[1]!), [sc.p(b)[0] - e[0] * 800, sc.p(b)[1] - e[1] * 800, 1500], 1e-6, 'на стене и на прежней высоте');
-  sc.moveNode(pipe[0]!, [2000, -800, 1500]); releaseOffFaces(sc, [], [pipe[0]!]);
-  assert.ok(!sc.faces.get(wall)!.inner.includes(pipe[0]!), 'точку сняли с грани — грань её отпустила');
+  nearV(sc.p(pipe[1]!), [2200, -1000 + e[1] * L * 2200 / 3000, 1500], 1e-6, 'край трубы — там же вдоль и по высоте, вглубь — со стеной');
+  near(Math.abs(dot(sub(sc.p(pipe[3]!), sc.p(a)), [-e[1], e[0], 0])), 0, 1e-6, 'и другие точки — на стене');
+  assert.equal(sc.faces.get(wall)!.inner.length, 4, 'все четыре — точки стены');
+});
+
+test('взятую точку повёл вдоль стены — осталась на стене; увёл поперёк — стена её отпустила', () => {
+  const { sc, pipe, wall } = room(); holdOnFaces(sc);
+  let was = seatsOnFaces(sc, pipe[0]!); sc.moveNode(pipe[0]!, [1800, -1000, 1400]); releaseIfLeft(sc, pipe[0]!, was);
+  assert.ok(sc.faces.get(wall)!.inner.includes(pipe[0]!), 'вдоль — точка стены');
+  was = seatsOnFaces(sc, pipe[0]!); sc.moveNode(pipe[0]!, [1800, -800, 1400]); releaseIfLeft(sc, pipe[0]!, was);
+  assert.ok(!sc.faces.get(wall)!.inner.includes(pipe[0]!), 'поперёк — грань её отпустила');
+});
+
+test('гнутая стена (точку на ней намерили вне плоскости углов): стена проходит через свои точки, точка — на ней', () => {
+  const { sc, a, b, pipe, wall } = room(); holdOnFaces(sc);
+  sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950);   // углы на месте, точку трубы — на 50 ближе: стена гнётся
+  const { scene } = solveApp(sc); const f = scene.faces.get(wall)!, s = faceSurface(scene, f);
+  near(scene.p(pipe[0]!)[1], -950, 1e-6, 'точка — по числу');
+  assert.ok(!s.flat && s.ids.includes(pipe[0]!), 'стена гнутая — её поверхность через точки трубы');
+  holdOnFaces(scene); assert.equal(f.inner.length, 4, 'никого не отпустили');
+});
+
+test('гнутую стену потянули за угол — точки едут за ней, не отрываются; предмет на стене едет целиком', () => {
+  const { sc, w, a, b, pipe, wall } = room();
+  // кубик 200 × 200 × 200 стоит на стене задней гранью (её углы — точки стены)
+  const back = [[600, 1000], [800, 1000], [800, 1200], [600, 1200]].map(([x, z]) => sc.node([x!, -1000, z!]));
+  const front = back.map(id => sc.node([sc.p(id)[0], -800, sc.p(id)[2]]));
+  sc.face(back); sc.face(front); for (let k = 0; k < 4; k++) sc.face([back[k]!, back[(k + 1) % 4]!, front[(k + 1) % 4]!, front[k]!]);
+  holdOnFaces(sc); assert.ok(back.every(id => sc.faces.get(wall)!.inner.includes(id)), 'кубик стоит на стене');
+  sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950); const bent = solveApp(sc).scene;   // стена гнутая
+  assert.ok(!faceSurface(bent, bent.faces.get(wall)!).flat, 'стена гнутая');
+  bent.meas = bent.meas.filter(m => m.kind !== 'coord' || m.node !== b);   // угол b — без числа: его потянут рукой
+  const follow = followOf(bent, [b, w.top[1]!]), b0 = [...bent.p(back[1]!)], cube0 = back.map((id, k) => sub(bent.p(front[k]!), bent.p(id)));
+  bent.moveNode(b, [3000, -1300, 0]); bent.moveNode(w.top[1]!, [3000, -1300, 2700]); follow();
+  assert.equal(bent.faces.get(wall)!.inner.length, 8, 'все точки — по-прежнему точки стены');
+  near(bent.p(pipe[0]!)[1], -950, 1e-9, 'замеренная ось точки держит число');
+  assert.ok(bent.p(pipe[1]!)[1] < -1000, 'незамеренные точки трубы поехали со стеной');
+  const dy = bent.p(back[1]!)[1] - b0[1]!;
+  assert.ok(dy < -1, `кубик поехал со стеной: ${dy}`);
+  for (let k = 0; k < 4; k++) nearV(sub(bent.p(front[k]!), bent.p(back[k]!)), cube0[k]!, 1e-6, 'кубик целый: перед — против зада, как был');
+});
+
+test('файл автора (2026-12-25): контур на гнутой стене — каждая его точка лежит на нарисованной стене', () => {
+  const o = JSON.parse(readFileSync(new URL('../research/021-axes/author-2026-12-25-wall-points.json', import.meta.url), 'utf8'));
+  const sc = zoneFromText(o.object.zones[0].doc)!.sc, f = sc.faces.get('f378')!;
+  const parts = surfacePieces(sc, f);
+  assert.ok(parts.length > 1, 'стена гнутая — рисуется треугольниками');
+  for (const id of f.inner) assert.ok(parts.some(t => t.some(v => v.every((x, i) => x === sc.p(id)[i]))), `точка ${id} — угол куска нарисованной стены`);
+});
+
+test('стену опустили ниже трубы — точки за краем стена отпускает, остальные стоят на своих местах', () => {
+  const { sc, w, pipe, wall } = room(); holdOnFaces(sc);
+  const line = [sc.node([0, -1000, 2400]), sc.node([3000, -1000, 2400])]; sc.line(line[0]!, line[1]!); holdOnFaces(sc);
+  setWallHeight(sc, w, 1600);
+  nearV(sc.p(pipe[0]!), [2000, -1000, 1500], 1e-9, 'точка ниже нового верха — на месте');
+  nearV(sc.p(line[0]!), [0, -1000, 2400], 1e-9, 'линия выше — на месте');
+  const inner = sc.faces.get(wall)!.inner;
+  assert.ok(inner.includes(pipe[0]!) && !inner.includes(pipe[3]!) && !inner.includes(line[0]!), 'что выше нового верха — уже не на стене');
 });

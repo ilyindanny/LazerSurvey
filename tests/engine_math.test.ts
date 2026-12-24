@@ -1,7 +1,8 @@
 // Движок: базовая математика — повороты, разреженная система, триангуляция, вектор, подгонка.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { minimalRotation, rayHit, rigidFit, triangulate } from '../src/engine/field.ts';
+import { minimalRotation, rayHit, rigidFit } from '../src/engine/field.ts';
+import { triangulate } from '../src/engine/surface.ts';
 import { vectorTarget } from '../src/engine/solve.ts';
 import { Skyline } from '../src/engine/sparse.ts';
 import { det, mm, mv, nearestRotation, rotVec, tr, type M3, type V3 } from '../src/engine/vec.ts';

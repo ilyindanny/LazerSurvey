@@ -10,6 +10,7 @@ import { solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { FLAT_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
+import { surfacePieces } from '../engine/surface.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
@@ -266,7 +267,8 @@ export class App {
 
   polys(exclude: string[] = []): Poly[] {
     const f = this.frame();
-    return [...this.sc.faces.values()].filter(fc => !fc.loop.some(id => exclude.includes(id))).map(fc => ({ id: fc.id, pts: fc.loop.map(id => toView(f, this.sc.p(id))) }));
+    const at = (id: string) => toView(f, this.sc.p(id));
+    return [...this.sc.faces.values()].filter(fc => !fc.loop.some(id => exclude.includes(id))).map(fc => ({ id: fc.id, pts: fc.loop.map(at), parts: surfacePieces(this.sc, fc, at) }));
   }
   /**
    * Куда встанет точка (решения 054, 063). Плоский вид — в рабочей плоскости (глубина depth, обычно — через последнюю

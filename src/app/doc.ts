@@ -3,6 +3,7 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { laserPose, placeLaser } from '../engine/laser.ts';
 import { faceFrame, inPolygon, Scene, to2, type SceneData } from '../engine/scene.ts';
+import { followOf, offsetFrom, surfaceTest } from '../engine/surface.ts';
 import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 
 export const ZONE_FORMAT = 'laser-survey-zone';
@@ -108,33 +109,22 @@ export function wallHeightMeasured(sc: Scene, w: WallRec, walls: WallRec[] = [w]
  */
 export function setWallHeight(sc: Scene, w: WallRec, h: number, walls: WallRec[] = [w]): void {
   if (wallHeightMeasured(sc, w, walls)) return;
-  const seats = wallSeats(sc, [w]);
+  const seats = wallSeats(sc, [w]), tops = w.top.filter(t => ownTop(walls, w, t)), follow = followOf(sc, tops);
   for (let i = 0; i < w.bottom.length; i++) if (ownTop(walls, w, w.top[i]!)) sc.moveNode(w.top[i]!, add(sc.p(w.bottom[i]!), [0, 0, h]) as V3);
-  seat(sc, seats); w.height = h;
+  seat(sc, seats); follow(); releaseOutside(sc, tops); w.height = h;
 }
 
+/** Место точки на кромке ровной стены: на прямой от угла c к углу o, в d от c (c — ближний угол). */
+export interface Seat { n: string; c: string; o: string; d: number }
 /**
- * Место точки на стене: на кромке — на прямой от угла c к углу o, в d от c (c — ближний угол); внутри грани (h задано)
- * — от ближнего нижнего угла c вдоль низа к o на d и на h выше, как окно.
- */
-export interface Seat { n: string; c: string; o: string; d: number; h?: number }
-/**
- * Точки ровных стен (решения 065, 066): на кромках — ближний угол и расстояние до него; на самой стене (точки грани) —
- * ближний нижний угол, расстояние вдоль низа и высота, как у окна. Правка стены как стены — высота, угол на плане
- * ребром — держит их на местах (seat), стена остаётся ровной; точку, взятую рукой, двигаешь только её.
+ * Точки на кромках ровных стен (решение 065): ближний угол и расстояние до него. Правка стены как стены — высота, угол на
+ * плане ребром — держит их на кромках (seat), стена остаётся ровной; точку, взятую рукой, двигаешь только её. Точки на
+ * самой стене едут за ней долями углов (followOf, 074).
  */
 export function wallSeats(sc: Scene, walls: WallRec[]): Seat[] {
   const out = new Map<string, Seat>();
   for (const w of walls) {
     const corner = new Set([...w.bottom, ...w.top]);
-    w.faces.forEach((fid, k) => {
-      const f = sc.faces.get(fid); if (!f) return;
-      const b0 = w.bottom[k]!, b1 = w.bottom[(k + 1) % w.bottom.length]!, A = sc.p(b0), e = sub(sc.p(b1), A), u = [e[0], e[1], 0] as V3, Lh = norm(u);
-      if (Lh > 1e-9) for (const x of f.inner) {                       // точки на самой стене — как окно
-        if (out.has(x)) continue; const p = sc.p(x), t = dot(sub(p, A), u) / Lh;
-        out.set(x, t <= Lh / 2 ? { n: x, c: b0, o: b1, d: t, h: p[2] - A[2] } : { n: x, c: b1, o: b0, d: Lh - t, h: p[2] - sc.p(b1)[2] });
-      }
-    });
     for (const fid of w.faces) {
       const L = sc.faces.get(fid)?.loop; if (!L) continue; const m = L.length;
       L.forEach((x, i) => {
@@ -153,10 +143,6 @@ export function seat(sc: Scene, seats: Seat[]): void {
   for (const t of seats) {
     if (![t.n, t.c, t.o].every(id => sc.nodes.has(id))) continue;
     const A = sc.p(t.c), e = sub(sc.p(t.o), A);
-    if (t.h !== undefined) {                                           // на стене: вдоль низа и вверх, грань её держит
-      const u = [e[0], e[1], 0] as V3, L = norm(u); if (L < 1e-9) continue;
-      sc.moveNode(t.n, add(add(A, scale(u, t.d / L)), [0, 0, t.h])); continue;
-    }
     const L = norm(e); if (L < 1e-9) continue;
     const d = Math.min(t.d, L), at = add(A, scale(e, d / L)); sc.moveNode(t.n, at);
     if (dist(sc.p(t.n), at) > sc.snapTol) continue;                   // замеренное число держит точку не на кромке (068)
@@ -178,30 +164,50 @@ export class History {
   get canRedo(): boolean { return this.future.length > 0; }
 }
 
-/** Точка лежит на грани: в её плоскости (до 0,5 мм) и внутри контура (на кромке — тоже: кромка держит своё, 064). */
+/** Точка лежит на грани (074): на её поверхности — через углы и её другие точки (гнутая грань тоже) — и внутри обхода
+ *  (на кромке — тоже: кромка держит своё, 064). */
 export function liesOn(sc: Scene, fid: string, id: string): boolean {
   const f = sc.faces.get(fid); if (!f || f.obj || f.loop.includes(id)) return false;
-  const P = f.loop.map(n => sc.p(n)), fr = faceFrame(P), p = sc.p(id);
-  return Math.abs(dot(sub(p, fr.o), fr.n)) <= 0.5 && inPolygon(to2(fr, p), P.map(q => to2(fr, q)));
+  return surfaceTest(sc, f, id)(sc.p(id));
 }
 /**
- * Точка на грани держится за неё (решение 066, движок 4.5): узел, оказавшийся на грани, — в её точках (inner): поле
- * держит его на грани, едет с ней, место — от ближнего края и от низа, как окно. Узлы ids (по умолчанию все), кроме
- * узлов ровных объектов.
+ * Точка на грани держится за неё (решение 066, движок 4.5): узел, оказавшийся на грани, — в её точках (inner): поверхность
+ * проходит через него, грань везёт его с собой. Узлы ids (по умолчанию все), кроме узлов ровных объектов.
  */
 export function holdOnFaces(sc: Scene, ids?: Iterable<string>): void {
   const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), list = [...(ids ?? sc.nodes.keys())].filter(id => sc.nodes.has(id) && !objN.has(id));
   for (const f of sc.faces.values()) {
     if (f.obj) continue;
-    for (const id of list) if (!f.inner.includes(id) && liesOn(sc, f.id, id)) f.inner.push(id);
+    const cand = list.filter(id => !f.inner.includes(id) && !f.loop.includes(id)); if (!cand.length) continue;
+    const on = surfaceTest(sc, f);
+    for (const id of cand) if (on(sc.p(id))) f.inner.push(id);
   }
 }
-/** Правка рукой (065): точки, что уже не лежат на своих гранях (сдвинули точку или саму грань), их отпускают. */
-export function releaseOffFaces(sc: Scene, faces: Iterable<string>, nodes: Iterable<string> = []): void {
-  const ns = new Set(nodes);
+/** Где точка стоит на гранях: отступ от плоскости каждой грани, точка которой она (до того, как её возьмут рукой). */
+export function seatsOnFaces(sc: Scene, id: string): Map<string, number> {
+  const out = new Map<string, number>(); if (!sc.nodes.has(id)) return out;
+  for (const f of sc.faces.values()) if (!f.obj && f.inner.includes(id)) out.set(f.id, offsetFrom(sc, f, sc.p(id)));
+  return out;
+}
+/**
+ * Правка рукой (065, 074): взятая точка уходит с грани, только если её увели поперёк грани (отступ от плоскости
+ * поменялся больше FLAT_MM) или за край. Грань, которую двигали за угол, свои точки везёт сама (followOf) — не отпускает.
+ */
+export function releaseIfLeft(sc: Scene, id: string, was: Map<string, number>): void {
+  if (!sc.nodes.has(id)) return; const p = sc.p(id);
+  for (const [fid, off] of was) {
+    const f = sc.faces.get(fid); if (!f) continue;
+    const P = f.loop.map(n => sc.p(n)), fr = faceFrame(P);
+    if (Math.abs(offsetFrom(sc, f, p) - off) > 0.5 || !inPolygon(to2(fr, p), P.map(v => to2(fr, v)))) f.inner = f.inner.filter(n => n !== id);
+  }
+}
+/** Рука двигала углы moving (074): точка, оказавшаяся за краем своей грани (стену укоротили, опустили ниже неё), уже не
+ *  на ней — грань её отпускает; остальные — её точки, как были. */
+export function releaseOutside(sc: Scene, moving: Iterable<string>): void {
+  const M = new Set(moving);
   for (const f of sc.faces.values()) {
-    if (f.obj) continue;
-    const touched = [...faces].includes(f.id);
-    f.inner = f.inner.filter(id => sc.nodes.has(id) && (!(touched || ns.has(id)) || liesOn(sc, f.id, id)));
+    if (f.obj || !f.loop.some(id => M.has(id))) continue;
+    const P = f.loop.map(n => sc.p(n)), fr = faceFrame(P), P2 = P.map(v => to2(fr, v));
+    f.inner = f.inner.filter(id => sc.nodes.has(id) && inPolygon(to2(fr, sc.p(id)), P2));
   }
 }

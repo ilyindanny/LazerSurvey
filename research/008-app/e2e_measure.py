@@ -79,19 +79,19 @@ with sync_playwright() as p:
     check(abs(r_of(rc)[0] - 1500) < 0.5 and abs(r_of(ids[0])[0] - 500) < 0.5, 'Ctrl+Z — назад')
 
     # архитектура, план: повернул фронтальную стену за правый угол (на плане под курсором — верх угла) — труба на ней
-    # едет со стеной, на прежнем месте от ближнего угла и на прежней высоте (065, 066)
+    # держит место вдоль стены и по высоте и едет вглубь вместе со стеной, остаётся её точками (066, 074)
     pg.click('button[data-act="arch"]'); S("window.__app.sel.clear(); window.__app.show('top'); window.__app.finishAnim()"); center([0, -1000, 0], 0.15)
     r0 = node_at([1500, -2000, 0]); l0 = node_at([-1500, -2000, 0])
     def drag(q0, q1):
         x0, y0 = at(q0); x1, y1 = at(q1); pg.mouse.move(x0, y0); pg.mouse.down(); pg.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, steps=4); pg.mouse.move(x1, y1, steps=4); pg.mouse.up()
+    pv1 = [v_of(i) for i in ids]
     click([1500, -2000, 2700]); drag([1500, -2000, 2700], [1500, -2300, 2700])
     R, Lc = v_of(r0), v_of(l0); ux, uy = R[0] - Lc[0], R[1] - Lc[1]; Lw = math.hypot(ux, uy); ux, uy = ux / Lw, uy / Lw
     check(abs(R[1] + 2300) < 1, f'угол стены повёрнут: {R}')
     pv2 = [v_of(i) for i in ids]
     off = [abs((q[0] - Lc[0]) * uy - (q[1] - Lc[1]) * ux) for q in pv2]
     check(max(off) < 0.5, f'труба осталась на стене: от плоскости {[round(o, 2) for o in off]}')
-    far = [math.hypot(R[0] - q[0], R[1] - q[1]) for q in pv2]
-    check(abs(far[1] - 800) < 0.5 and abs(pv2[1][2] - 1500) < 0.5, f'место трубы — от ближнего угла (800) и по высоте (1500): {round(far[1], 2)}, {pv2[1][2]}')
+    check(all(abs(q[0] - o[0]) < 1e-6 and abs(q[2] - o[2]) < 1e-6 for q, o in zip(pv2, pv1)), f'труба вдоль и по высоте — где нарисована (074): {[q[0] for q in pv2]}, {pv2[1][2]}')
     inner = S("(() => { const a = window.__app, w = a.z.walls[0]; return w.faces.map(f => a.sc.faces.get(f).inner).flat(); })()")
     check(all(i in inner for i in ids), 'точки трубы по-прежнему точки стены')
     pg.screenshot(path=f'{OUT}/measure_turn.png')
