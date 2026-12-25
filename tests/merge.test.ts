@@ -34,6 +34,16 @@ test('срастается только точка, что ничего не д�
   assert.ok(healNode(sc, m) && lineOf(sc, a, b) && !sc.nodes.has(m), 'ничего не держит — срослась');
 });
 
+test('срослась точка, на половине которой стоит другая точка: та остаётся на сросшейся линии (как при разрезе — на половине)', () => {
+  const sc = newScene(); const a = sc.node([0, 0, 0]), b = sc.node([1000, 0, 0]), m = sc.node([300, 0, 0]), n = sc.node([700, 0, 0]);
+  sc.line(a, m); sc.line(m, n); sc.line(n, b);
+  sc.rels.push({ kind: 'on', a: m, from: a, to: b, d: 300 }, { kind: 'on', a: n, from: m, to: b, d: 400 });   // n — на половине m–b
+  sc.meas.push({ kind: 'coord', id: 'c1', node: n, axis: 0, value: 700 });                       // n замерена — нужна
+  assert.ok(healNode(sc, m), 'm ничего не держит — срослась, хоть n и стоит на её половине');
+  assert.deepEqual(sc.rels.find(r => r.a === n), { kind: 'on', a: n, from: b, to: a, d: 300 }, 'n — на сросшейся линии a–b, от ближнего конца');
+  assert.ok(lineOf(sc, a, n) && lineOf(sc, n, b) && !sc.nodes.has(m));
+});
+
 test('ровная стена: удалил ребро угла, который делил прямой отрезок, — плоскость одна, стена снова ровная', () => {
   const sc = newScene(); const w: WallRec = { id: 'w1', bottom: [], top: [], faces: [], height: 2500, closed: false };
   const p = [[0, 0], [3000, 0], [3000, -2000]].map(([x, y]) => sc.node([x!, y!, 0]));

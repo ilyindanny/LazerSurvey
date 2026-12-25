@@ -17,7 +17,7 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; loose?: Set<string>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'vend' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; loose?: Set<string>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
@@ -158,6 +158,8 @@ export class Input {
     if (e.button === 1 || e.button === 2) { this.gesture = { kind: 'pan', x, y, moved: false }; return; }
     const st = app.tool ? app.chainStart() : null;               // начало цепочки до первого отрезка — прицел (кольцо)
     if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false, from: st }; return; } }
+    const ve = app.vectorEnd();                                     // конец выбранного вектора — прицел: повёл — цель заново
+    if (ve) { const p = project(app.cam, app.B(), ve.at); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'vend', x, y, moved: false, id: ve.id }; return; } }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
     // лазер правится (074): нажал на точку — это конец правки лазера, не начало другой; вид встанет ровно, потом бери
@@ -210,6 +212,11 @@ export class Input {
       if (s && app.chain) { app.chain.q = s.q; app.chain.node = s.node ?? null; app.chain.on = s.lines; app.chain.first = s.node ?? null; app.snap = s; app.render(); }
       return;
     }
+    if (g.kind === 'vend') {                                        // ведёшь конец вектора: резинка от источника, прилипание — как при постановке
+      if (!g.moved) return;
+      if (!app.retarget) app.beginRetarget(g.id!);
+      app.snap = app.snapAt(x, y); app.render(); return;
+    }
     if (g.kind === 'laser' || g.kind === 'turn') { if (g.moved) { if (g.kind === 'laser') this.dragLaser(g, x, y); else this.turnLaser(g, x, y); } return; }
     if (g.kind === 'node') {
       if (!g.moved) return;
@@ -249,6 +256,7 @@ export class Input {
       app.notice = ''; app.render(); return;
     }
     if (g.kind === 'pan' || g.kind === 'orbit' || (g.kind === 'start' && g.moved)) return;
+    if (g.kind === 'vend' && g.moved) { const s = app.retarget ? app.snap : null; if (s) app.current()?.at(app, s); else app.endChain(); app.snap = null; app.render(); return; }
     const tool = app.current();
     if (tool) {                                                      // с инструментом — точка там, где отпустил
       // указатель, поставивший точку, своё направление отдал (055): следующему шагу его показывают заново — мышью

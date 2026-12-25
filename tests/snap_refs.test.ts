@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basis, project, type Cam, type Turn } from '../src/app/camera.ts';
-import { gridStep, snap3d, snapPoint } from '../src/app/snap.ts';
+import { gridStep, sections, snap3d, snapPoint } from '../src/app/snap.ts';
 import type { V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
 
@@ -68,3 +68,24 @@ test('3D: на уровне и на стене — координаты опор
 });
 
 function near3(a: V3, b: V3): boolean { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6; }
+
+test('план: стена, срезанная плоскостью точки, — линия на ней; гнутая — по своим треугольникам; точка ложится на стену', () => {
+  const c: Cam = { ...TOP, s: 0.2, cx: 400, cy: 300 }, B = basis(c), at = (q: V3) => project(c, B, q);
+  const H = 1000, D = H * B.f[2]!;                                  // плоскость плана на высоте 1000
+  const flat = { id: 'F', pts: [[-1500, -2000, 0], [1500, -2000, 0], [1500, -2000, 2000], [-1500, -2000, 2000]] as V3[] };
+  const s1 = sections([flat], B.f, D);
+  assert.equal(s1.length, 1); for (const p of [s1[0]!.a, s1[0]!.b]) { near(p[2], H, 1e-9, 'на высоте плоскости'); near(p[1], -2000, 1e-9, 'на стене'); }
+  // верх правого края отклонён на 300: стена гнутая — два треугольника, срез идёт наискось
+  const A: V3 = [-1500, -2000, 0], Bq: V3 = [1500, -2000, 0], C: V3 = [1500, -1700, 2000], Dq: V3 = [-1500, -2000, 2000];
+  const bent = { id: 'G', pts: [A, Bq, C, Dq], parts: [[A, Bq, C], [A, C, Dq]] };
+  const s2 = sections([bent], B.f, D);
+  assert.equal(s2.length, 2, 'по куску на треугольник'); assert.ok(s2.every(l => Math.abs(l.a[2] - H) < 1e-9 && Math.abs(l.b[2] - H) < 1e-9));
+  const right = s2.flatMap(l => [l.a, l.b]).find(p => Math.abs(p[0] - 1500) < 1e-6)!; near(right[1], -1850, 1e-9, 'у правого края — на середине отклонения');
+  // курсор у среза — точка на стене (грань G), без среза — в воздухе по сетке
+  const p = at([1000, -1830, 0]);
+  const s = snapPoint(c, B, [], p.x, p.y, D, { refs: [], step: 50, nodePx: 12, trackPx: 8, grid: true, cuts: s2 })!;
+  assert.equal(s.kind, 'face'); assert.deepEqual(s.faces, ['G']); assert.equal(s.lines, undefined, 'настоящих линий нет — линию не режет');
+  near(s.q[2], H, 1e-9); near(s.q[1], -1850, 1e-9, 'на срезе треугольника A-B-C: от середины A–C до середины B–C');
+  const g = snapPoint(c, B, [], p.x, p.y, D, { refs: [], step: 50, nodePx: 12, trackPx: 8, grid: true })!;
+  assert.equal(g.kind, 'grid', 'без срезов — в воздухе');
+});

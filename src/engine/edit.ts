@@ -3,7 +3,7 @@
  * Работают по текущему положению чертежа (после последнего пересчёта).
  */
 import { faceSurface } from './surface.ts';
-import { FLAT_MM, flatness, type Scene } from './scene.ts';
+import { FLAT_MM, flatness, type Line, type Scene } from './scene.ts';
 import { add, cols, cross, dist, dot, eigSym, mean, mv, norm, rotVec, rotZ, scale, sub, unit, UP, type M3, type V3 } from './vec.ts';
 
 export type Tri = { face: string; a: V3; b: V3; c: V3 };
@@ -146,25 +146,39 @@ function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] 
 
 /**
  * Срастить линию в точке (решение 061): узел, у которого остались ровно две линии на одной прямой и ничего больше (ни
- * замеров и запросов, ни объектов, ни чужих связей на него), ничего не значит — две линии становятся одной, грани обходят его. Так после
+ * замеров и запросов, ни объектов, ни чужих связей на него), ничего не значит — две линии становятся одной, грани обходят его;
+ * точки, стоявшие на его половинах, — на сросшейся линии. Так после
  * слияния граней уходит угол, который делил плоскость. Ответ — сросли.
  */
 export function healNode(sc: Scene, id: string): boolean {
-  if (!sc.nodes.has(id)) return false;
-  if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return false;
-  // своя связь «на линии» не держит ничего сверх того, что точка на прямой; чужие связи на неё — держат
-  if (sc.rels.some(r => (r.a === id && r.kind !== 'on') || (r.kind === 'on' ? r.from === id || r.to === id : r.b === id))) return false;
-  if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)) || sc.req.has(id)) return false;   // замер или запрос — точка нужна
-  if ([...sc.faces.values()].some(f => f.inner.includes(id))) return false;
-  const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id); if (ls.length !== 2) return false;
-  const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string];
-  const pa = sc.p(A), pz = sc.p(Z), p = sc.p(id), u = sub(pz, pa), L2 = dot(u, u), t = L2 > 1e-12 ? dot(sub(p, pa), u) / L2 : -1;
-  if (t <= 0 || t >= 1 || norm(sub(p, add(pa, scale(u, t)))) > sc.snapTol) return false;
-  const keep = ls[0]!.id;
+  const ls = healable(sc, id); if (!ls) return false;
+  const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string], keep = ls[0]!.id;
   for (const l of ls) sc.lines.delete(l.id); sc.line(A, Z, keep);
   for (const f of sc.faces.values()) f.loop = f.loop.filter(n => n !== id);
-  sc.rels = sc.rels.filter(r => r.a !== id); sc.nodes.delete(id);
+  // стоявшая на прямой через этот узел — на той же прямой: его конец заменяет сосед по ту сторону от неё (дальний от
+  // другого конца), отсчёт — от ближнего конца (как ставит точку на линию scene.splitEdge)
+  const onAZ = (r: Extract<Scene['rels'][number], { kind: 'on' }>) => {
+    const o = r.from === id ? r.to : r.from, e = dist(sc.p(A), sc.p(o)) >= dist(sc.p(Z), sc.p(o)) ? A : Z, p = sc.p(r.a), de = dist(p, sc.p(e)), dz = dist(p, sc.p(o));
+    return de <= dz ? { ...r, from: e, to: o, d: de } : { ...r, from: o, to: e, d: dz };
+  };
+  sc.rels = sc.rels.filter(r => r.a !== id).map(r => (r.kind === 'on' && (r.from === id || r.to === id) ? onAZ(r) : r)); sc.nodes.delete(id);
   return true;
+}
+
+/** Узел срастается (healNode): ничего не держит и только делит прямую — его две линии; иначе null. */
+export function healable(sc: Scene, id: string): [Line, Line] | null {
+  if (!sc.nodes.has(id)) return null;
+  if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return null;
+  // своя связь «на линии» не держит ничего сверх того, что точка на прямой; чужие «на линии» с концом в ней переходят на
+  // сросшуюся линию (как при разрезе — на половину); другие связи на неё держат
+  if (sc.rels.some(r => (r.a === id && r.kind !== 'on') || (r.kind !== 'on' && r.b === id))) return null;
+  if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)) || sc.req.has(id)) return null;   // замер или запрос — точка нужна
+  if ([...sc.faces.values()].some(f => f.inner.includes(id))) return null;
+  const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id); if (ls.length !== 2) return null;
+  const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string];
+  const pa = sc.p(A), pz = sc.p(Z), p = sc.p(id), u = sub(pz, pa), L2 = dot(u, u), t = L2 > 1e-12 ? dot(sub(p, pa), u) / L2 : -1;
+  if (t <= 0 || t >= 1 || norm(sub(p, add(pa, scale(u, t)))) > sc.snapTol) return null;
+  return [ls[0]!, ls[1]!];
 }
 
 /**

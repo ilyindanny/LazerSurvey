@@ -2,7 +2,9 @@
 Образмерка: «Вектор» — касание по точке (источник), касание по цели; вектор сразу выбран, курсор — в его длине; Enter —
 пересчёт: цель встаёт по длине. Цвет — по направлению, кнопки переключают; «задаёт» снимается — вектор проверяет, видно
 расхождение; второй вектор в ту же ось — проверка; у точки цели ось «по вектору»; стрелка выбирается касанием; «Убрать
-вектор» — уходит только вектор; длина, набранная до цели, откладывает цель от источника."""
+вектор» — уходит только вектор; длина, набранная до цели, откладывает цель от источника. Конец только что поставленного
+вектора — прицел: повёл — цель встала заново, пустая прежняя ушла. Точка без линий в образмерке удаляется. На плане
+гнутая стена, срезанная плоскостью точки, — линия: цель прилипает к её поверхности на высоте источника."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -106,6 +108,55 @@ with sync_playwright() as p:
     # три вектора нарисованы: проверка — пунктиром; длины у середины
     shot = S("(() => { const a = window.__app; return a.vectorsDraw().map(v => [v.axis, v.setter, v.length]); })()")
     check(len(shot) == 3 and [s[1] for s in shot].count(False) == 1, f'рисуются три вектора, один — проверка: {shot}')
+
+    # конец только что поставленного вектора — прицел: повёл — цель встала заново, прежняя пустая точка ушла (052)
+    pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")
+    if not S("window.__app.tool"): pg.click('button[data-tool="vector"]')
+    click([-1500, -2000, 0]); x, y = at([300, -2000, 0]); pg.mouse.move(x - 20, y); pg.mouse.click(x, y)
+    v4 = [v for v in vecs() if v['id'] not in (v1, v2, v3[0]['id'] if v3 else '')][0]; t4 = v4['to']
+    check(S("!!window.__app.vectorEnd()"), 'у конца нового вектора — прицел (кольцо)')
+    a, z = at([300, -2000, 0]), at([800, -2000, 0])
+    pg.mouse.move(a[0], a[1]); pg.mouse.down(); pg.mouse.move(a[0] + 40, a[1], steps=3); pg.mouse.move(z[0], z[1], steps=4); pg.mouse.up()
+    v4b = [v for v in vecs() if v['id'] == v4['id']][0]
+    check(v4b['to'] != t4 and abs(v_of(v4b['to'])[0] - 800) < 0.5, f'повёл конец — цель встала заново: {v_of(v4b["to"])}')
+    check(not S(f"window.__app.sc.nodes.has('{t4}')"), 'прежняя цель была пустой — ушла')
+    check(S("[...window.__app.sel]") == [f"v:{v4['id']}"] and len(vecs()) == 4, 'вектор тот же, выбран; новых нет')
+
+    # точка без линий в образмерке удаляется: убрал вектор — его цель стоит (002), выделил — «Удалить»
+    pg.click('button[data-act="vdel"]'); t5 = v4b['to']
+    check(S(f"window.__app.sc.nodes.has('{t5}')"), '«Убрать вектор» — цель стоит (002)')
+    pg.keyboard.press('Escape'); S(f"window.__app.sel = new Set(['n:{t5}']); window.__app.render()")
+    check(S("!document.querySelector('button[data-act=\"delete\"]').disabled"), 'у пустой точки «Удалить» доступно')
+    pg.click('button[data-act="delete"]')
+    check(not S(f"window.__app.sc.nodes.has('{t5}')") and 'точек 1' in menu(), f'точка образмерки удалена: {menu()[:80]}')
+    corner = S(f"window.__app.sc.nodes.has('{L}')")
+    S(f"window.__app.sel = new Set(['n:{RB}']); window.__app.render()"); pg.click('button[data-act="delete"]') if S("!document.querySelector('button[data-act=\"delete\"]').disabled") else None
+    check(corner and S(f"window.__app.sc.nodes.has('{RB}')"), 'угол стены в образмерке не удаляется — только его замеры')
+
+    # гнутая стена на плане: вектор от точки на высоте 1000 — цель на поверхности стены на той же высоте
+    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)
+    for q in ([-1500, 0, 0], [-1500, -2000, 0], [1500, -2000, 0], [1500, 0, 0]): click(q)
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+    H = S("(() => { const a = window.__app; return Math.max(...[...a.sc.nodes.keys()].map(id => window.__v(id)[2])); })()")
+    TR = node_at([1500, -2000, H]); L0, B0 = node_at([-1500, -2000, 0]), node_at([-1500, 0, 0])
+    toS = "(q) => { const f = window.__app.frame(); return [0,1,2].map(k => f.origin[k] + q[0]*f.x[k] + q[1]*f.y[k] + q[2]*f.z[k]); }"
+    S(f"(() => {{ const a = window.__app, toS = {toS}; a.change(() => {{ a.sc.moveNode('{TR}', toS([1500, -2300, {H}]));"
+      f" const lf = [...a.sc.faces.values()].find(f => f.loop.includes('{L0}') && f.loop.includes('{B0}')); a.sc.pointOnFaceAt(lf.id, toS([-1500, -1000, 1000])); }}); }})()")
+    SRC = node_at([-1500, -1000, 1000]); check(SRC, f'точка на левой стене на высоте 1000: {SRC}')
+    front = S(f"[...window.__app.sc.faces.values()].find(f => f.loop.includes('{TR}')).id")
+    pg.click('button[data-act="arch"]'); pg.click('button[data-tool="vector"]')
+    click([-1500, -1000, 1000]); check(S("window.__app.chain?.node") == SRC, 'источник — точка на стене на высоте 1000')
+    # стена у правого края отклонена: на высоте 1000 её срез идёт наискось; курсор — у среза
+    y_at = -2000 - 300 * 1000 / H * (1000 + 1500) / 3000                # оценка: срез между низом и отклонённым верхом
+    x, y = at([1000, y_at, 1000]); pg.mouse.move(x - 15, y); pg.mouse.move(x, y)
+    sn = S("(() => { const s = window.__app.snap; return s ? { kind: s.kind, faces: s.faces, q: s.q } : null; })()")
+    check(sn and sn['kind'] == 'face' and sn['faces'] == [front] and abs(sn['q'][2] - 1000) < 0.5, f'у гнутой стены — прилипает к ней на высоте 1000 (подсветка среза): {sn}')
+    check(S("(window.__app.snap?.hl ?? []).some(h => h.kind === 'on')"), 'срез стены подсвечен — «прилипнет к стене»')
+    pg.screenshot(path=f'{OUT}/vector_bent.png')
+    pg.mouse.click(x, y)
+    vt = vecs()[-1]['to'] if vecs() else None
+    check(vt and S(f"window.__app.sc.faces.get('{front}').inner.includes('{vt}')") and abs(v_of(vt)[2] - 1000) < 0.5, f'цель — точка гнутой стены на высоте 1000: {v_of(vt) if vt else None}')
     check(not errors, f'ошибок на странице нет: {errors[:2]}')
     b.close()
 print(f'{sum(ok)}/{len(ok)}')
