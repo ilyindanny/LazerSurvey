@@ -6,6 +6,7 @@ import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.
 import { toView, type ViewFrame } from '../engine/view.ts';
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import { clipPoly, clipSeg, NEAR_MM, project, type Basis, type Cam } from './camera.ts';
+import { fmtNum } from './field.ts';
 import { type Snap } from './snap.ts';
 
 export type Colors = Record<string, string>;
@@ -53,6 +54,10 @@ export interface DrawState {
   /** Рамка выбора, пока её тянут: слева направо — сплошная (целиком внутри), справа налево — пунктир (задела). */
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
   laser: LaserDraw;
+  /** Векторы (этап 5): откуда, куда, ось (цвет), задаёт ли (проверка — пунктиром), длина (нет — «?»). */
+  vectors: { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null }[];
+  /** Ставишь вектор: резинка — стрелкой в цвете оси, которую он даст (догадка или выбранная рукой). */
+  rubberAxis?: 0 | 1;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
@@ -101,6 +106,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     if (!st.sel.has(`l:${l.id}`)) continue;
     ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 6; ctx.lineCap = 'round'; line(q.get(l.a)!, q.get(l.b)!);
   }
+  vectors(ctx, st, P, seen, line);
   // задвоенное: разные узлы в одной точке и линии с концами в одних и тех же точках — не соединены, видно оранжевым
   const key = (v: V3) => v.map(x => Math.round(x * 10)).join(',');
   const at = new Map<string, string[]>(); for (const [id, v] of q) at.set(key(v), [...(at.get(key(v)) ?? []), id]);
@@ -188,7 +194,10 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
       const e: V3 = [0, 0, 0]; e[st.snap.axis] = 1e6;                  // далеко в обе стороны — видно до горизонта, за спиной отсечено
       ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1.2 * m; ctx.setLineDash([6 * m, 4 * m]); line(add(st.prev, scale(e, -1)), add(st.prev, e)); ctx.setLineDash([]);
     }
-    if (st.from) { ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.4 * m; ctx.setLineDash([6 * m, 4 * m]); line(st.from, st.snap.q); ctx.setLineDash([]); }
+    if (st.from) {
+      ctx.strokeStyle = st.rubberAxis !== undefined ? c[BEAM_COLOR[st.rubberAxis]]! : c.archLine!; ctx.lineWidth = 1.4 * m; ctx.setLineDash([6 * m, 4 * m]); line(st.from, st.snap.q); ctx.setLineDash([]);
+      if (st.rubberAxis !== undefined) head(ctx, P, st.from, st.snap.q, 10 * m);
+    }
     // к узлу — соединится (сплошное кольцо); проекция узла с другой глубины — не соединится (пунктирное)
     ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * m; if (st.snap.kind === 'proj') ctx.setLineDash([3 * m, 3 * m]);
     ctx.beginPath(); ctx.arc(s.x, s.y, (st.snap.node || st.snap.kind === 'proj' ? 8 : 5) * st.mark, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
@@ -206,6 +215,33 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.fillStyle = c.selectHalo!; ctx.globalAlpha = 0.12; ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.globalAlpha = 1;
     ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 1.5; if (crossing) ctx.setLineDash([6, 4]);
     ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.setLineDash([]);
+  }
+}
+
+/** Наконечник стрелки у конца b отрезка a→b: треугольник на экране длиной L пикселей (цвет — текущий). */
+function head(ctx: CanvasRenderingContext2D, P: (v: V3) => { x: number; y: number; z: number }, a: V3, b: V3, L: number): void {
+  const p = P(a), q = P(b); if (q.z <= NEAR_MM) return;
+  const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy); if (d < 2) return;
+  const ux = dx / d, uy = dy / d, l = Math.min(L, d * 0.45), w = l * 0.45;
+  ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - ux * l - uy * w, q.y - uy * l + ux * w); ctx.lineTo(q.x - ux * l + uy * w, q.y - uy * l - ux * w); ctx.closePath(); ctx.fill();
+}
+
+/**
+ * Векторы (этап 5, docs/ui/tools/vector.md): стрелка от источника к цели в цвете оси, которую вектор даёт цели;
+ * проверка — пунктиром; у середины — длина, пока её нет — «?»; выбранный — с ореолом.
+ */
+function vectors(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, seen: (v: V3) => boolean, line: (a: V3, b: V3) => void): void {
+  const { c } = st, m = st.mark;
+  for (const v of st.vectors) {
+    if (st.sel.has(`v:${v.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 7 * m; ctx.lineCap = 'round'; line(v.a, v.b); }
+    ctx.strokeStyle = c[BEAM_COLOR[v.axis]]!; ctx.lineWidth = 2 * m; ctx.lineCap = 'round';
+    if (!v.setter) ctx.setLineDash([5 * m, 4 * m]); line(v.a, v.b); ctx.setLineDash([]); head(ctx, P, v.a, v.b, 11 * m);
+    if (!seen(v.a) || !seen(v.b)) continue;
+    const p = P(v.a), q = P(v.b), dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy); if (d < 12) continue;
+    const t = v.length === null ? '?' : fmtNum(v.length), nx = -dy / d, ny = dx / d, o = 10 * m;
+    ctx.font = `600 ${Math.round(12 * m)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const x = (p.x + q.x) / 2 + nx * o, y = (p.y + q.y) / 2 + ny * o;
+    ctx.lineWidth = 3; ctx.strokeStyle = c.canvasBg!; ctx.strokeText(t, x, y); ctx.fillStyle = c[BEAM_COLOR[v.axis]]!; ctx.fillText(t, x, y);
   }
 }
 

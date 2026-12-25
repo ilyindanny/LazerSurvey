@@ -6,7 +6,7 @@ import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, healNode, mergeNodes, rayTri, splitLine, weldNodes } from '../engine/edit.ts';
-import { solve } from '../engine/solve.ts';
+import { plan as solvePlan, solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { FLAT_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
@@ -24,6 +24,7 @@ import { BOX_FACES, draw, FLOOR_PRINTS, type Colors, type LaserDraw } from './re
 import { alongRay, boxPick, gridStep, hitKey, LASER_KEY, pickList, screenDist, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
 import { flatCells, loopOf, wallSplit } from './tools/ops.ts';
+import { axisOf, patchVector, vectorState, vecOf } from './tools/vector.ts';
 import type { Tool } from './tools/tool.ts';
 import { Views } from './views.ts';
 
@@ -75,6 +76,8 @@ export class App {
    */
   chain: { node: string | null; q: V3; on?: string[]; first: string | null; count: number; lines: string[]; wall?: string } | null = null;
   sel = new Set<string>();
+  /** Ось, выбранная рукой у вектора (решение 003): держится на следующие векторы, пока инструмент нажат. */
+  vecAxis: 0 | 1 | null = null;
   snap: Snap | null = null;
   /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
   refs: string[] = [];
@@ -199,7 +202,7 @@ export class App {
 
   frame(): ViewFrame { return viewFrame(this.sc); }
   B(): Basis { return basis(this.cam); }
-  exists(k: string): boolean { if (k === LASER_KEY) return true; const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : this.sc.faces.has(id); }
+  exists(k: string): boolean { if (k === LASER_KEY) return true; const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : k[0] === 'v' ? !!vecOf(this.sc, id) : this.sc.faces.has(id); }
   /** Точки выбранного в координатах вида: узлы, концы линий, углы граней (лазер — не чертёж: по нему ни плоскость рисования, ни «Орто»). */
   selPts(): V3[] { const fr = this.frame(); return [...this.parts().nodes].map(id => toView(fr, this.sc.p(id))); }
   /** Плоскости граней (нормаль и точка) — среди них «Орто» ищет плоскость выбранной линии. */
@@ -392,7 +395,7 @@ export class App {
     const sign = sideOf(this.sc.nodes.get(id)!, axis);
     if (!sign && v > 0) return this.measured(id, axis) === null ? 'Точка стоит на луче: на какую сторону — покажи рукой, сдвинь её'
       : 'Точка замерена на луче: сними замер (сотри число), покажи рукой сторону и введи снова';
-    this.recount(() => this.sc.coord(id, axis, (sign || 1) * v));
+    this.recount(() => { this.sc.coord(id, axis, (sign || 1) * v); });
   }
   /**
    * Снять замер (068): число по оси уходит, точка остаётся, где стоит, — теперь её держит поле, а рука снова может её
@@ -402,12 +405,24 @@ export class App {
     if (this.measured(id, axis) === null) return;
     this.recount(() => { this.sc.meas = this.sc.meas.filter(m => !(m.kind === 'coord' && m.node === id && m.axis === axis)); });
   }
-  /** Поменять замеры и пересчитать — один шаг отмены; сообщения пересчёта — в меню. */
-  private recount(edit: () => void): void {
+  /** Поменять замеры и пересчитать — один шаг отмены; сообщения пересчёта — в меню. edit вернула false — отказ. */
+  recount(edit: () => boolean | void): boolean {
     let problems: string[] = [];
-    this.change(() => { edit(); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
+    const done = this.change(() => { if (edit() === false) return false; const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
     if (problems.length) { const t = problems.join('; '); this.note(t[0]!.toUpperCase() + t.slice(1)); }
+    return done;
   }
+  /** Поменять вектор (длину, ось, «задаёт») и пересчитать; ось, выбранная рукой, держится на следующие векторы. */
+  setVector(id: string, p: { length?: number | null; axis?: 0 | 1; setter?: boolean }): string | void {
+    const r: { err?: string } = {};
+    this.recount(() => { r.err = patchVector(this.sc, id, p) || undefined; return !r.err; });
+    if (!r.err && p.axis !== undefined && this.tool === 'vector') this.vecAxis = p.axis;
+    return r.err;
+  }
+  /** «Задаёт» у вектора: задаёт — станет проверкой; проверка — станет задавать, если не замкнёт кольцо. */
+  toggleSetter(id: string): void { const st = vectorState(this.sc, id); if (st.setter || st.canSet) this.setVector(id, { setter: !st.setter }); }
+  /** Убрать вектор (002): уходит только он, точки остаются; пересчёт. */
+  removeVector(id: string): void { this.sel.delete(`v:${id}`); this.recount(() => { this.sc.meas = this.sc.meas.filter(m => m.id !== id); }); }
   /**
    * Запрос (014): галочка «эту ось мерю я» у точек ids — одним жестом всем: у всех уже стоит — снять, иначе поставить.
    * Пересчёт его не читает; шаг отмены — как у любой правки.
@@ -443,7 +458,7 @@ export class App {
   /** Нажать или отжать инструмент: цепочка и поле длины сбрасываются. */
   setTool(id: string | null): void {
     if (this.sel.delete(LASER_KEY)) this.render();                     // инструмент — конец правки лазера (074), до прицела
-    this.tool = this.tool === id ? null : id; this.chain = null; this.held.clear(); this.snap = null; this.aim = null; this.unref(); this.notice = ''; this.edit.close();
+    this.tool = this.tool === id ? null : id; this.chain = null; this.vecAxis = null; this.held.clear(); this.snap = null; this.aim = null; this.unref(); this.notice = ''; this.edit.close();
     this.current()?.activate?.(this); this.render();
   }
 
@@ -509,9 +524,27 @@ export class App {
     const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B) });
     // образмерка (030, 066): берутся точки — их числа — и плоскость, стена целиком, чтобы открыть на неё «Орто»; контур
     // не правится, линии и лазер не берутся
-    if (!this.arch) return list.filter(h => h.kind === 'face' || h.kind === 'node');
+    if (!this.arch) return [...list.filter(h => h.kind === 'node'), ...this.vectorHits(x, y), ...list.filter(h => h.kind === 'face')];
     return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
+  /** Векторы под курсором (образмерка): стрелка ближе касания к линии, ближние на экране — первыми. */
+  vectorHits(x: number, y: number): Hit[] {
+    const B = this.B(), f = this.frame(), r = this.hitPx(appCfg.pickLinePx), out: { id: string; d: number }[] = [];
+    for (const m of this.sc.meas) {
+      if (m.kind !== 'vector' || !this.sc.nodes.has(m.from) || !this.sc.nodes.has(m.to)) continue;
+      const a = project(this.cam, B, toView(f, this.sc.p(m.from))), b = project(this.cam, B, toView(f, this.sc.p(m.to))); if (a.z <= NEAR_MM || b.z <= NEAR_MM) continue;
+      const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy, t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2)) : 0;
+      const d = Math.hypot(x - a.x - t * vx, y - a.y - t * vy); if (d <= r) out.push({ id: m.id, d });
+    }
+    return out.sort((p, q) => p.d - q.d).map(v => ({ kind: 'vector', id: v.id }));
+  }
+  /** Векторы для рисования: откуда, куда (координаты вида), ось, задаёт ли, длина. */
+  vectorsDraw(): { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null }[] {
+    const f = this.frame(), set = new Set(solvePlan(this.sc).setters);
+    return this.sc.meas.flatMap(m => (m.kind === 'vector' && this.sc.nodes.has(m.from) && this.sc.nodes.has(m.to)
+      ? [{ id: m.id, a: toView(f, this.sc.p(m.from)), b: toView(f, this.sc.p(m.to)), axis: m.axis, setter: m.length !== null && set.has(m.id), length: m.length }] : []));
+  }
+
   /**
    * Точка на линии (решения 056, 064): двойное касание по линии без инструмента. Встаёт под касанием на линии; линия
    * вдоль оси мира — её координата по шагу сетки, как у любой точки. Грани с этим ребром получают точку, точка держится
@@ -582,7 +615,7 @@ export class App {
 
   /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — замеры выбранных точек (069). */
   deletable(): boolean {
-    if (!this.arch) return this.selIds('n').some(id => this.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)));
+    if (!this.arch) return [...this.sel].some(k => k.startsWith('v:') && this.exists(k)) || this.selIds('n').some(id => this.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)));
     return [...this.sel].some(k => this.exists(k) && k !== LASER_KEY);
   }
 
@@ -593,7 +626,11 @@ export class App {
    */
   deleteSelected(): void {
     if (!this.sel.size) return;
-    if (!this.arch) { this.unmeasurePoints(this.selIds('n')); return; }
+    if (!this.arch) {                                                // векторы — уходят они; точки — их замеры
+      const vs = [...this.sel].filter(k => k.startsWith('v:')).map(k => k.slice(2));
+      if (vs.length && !this.selIds('n').length) { this.sel.clear(); this.recount(() => { this.sc.meas = this.sc.meas.filter(m => !vs.includes(m.id)); }); return; }
+      this.unmeasurePoints(this.selIds('n')); return;
+    }
     if (this.sel.size === 1 && this.sel.has(LASER_KEY)) { this.note('Лазер не удаляется: от него меряется всё'); return; }
     const reasons: string[] = [], m0 = this.sc.meas.length;
     this.change(() => {
@@ -747,6 +784,7 @@ export class App {
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev, laser: this.laserDraw(),
       refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
       refLines: this.tool || (g?.kind === 'node' && g.started) ? this.refLines.flatMap(id => { const l = this.sc.lines.get(id); return l ? [[toView(f, this.sc.p(l.a)), toView(f, this.sc.p(l.b))] as [V3, V3]] : []; }) : [],
+      vectors: this.vectorsDraw(), rubberAxis: this.tool === 'vector' && this.chain?.node && snap ? (this.vecAxis ?? axisOf(sub(fromView(f, snap.q), this.sc.p(this.chain.node)))) : undefined,
       start: this.chainStart(), cut: this.cutDepth(B), box: this.input.box, grips: !this.arch || (this.tool && !this.chain) ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();
   }

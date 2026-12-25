@@ -1,7 +1,8 @@
 // Числа в меню (решения 027, 029, 042): поля, правка в поле, запись, Enter и Tab по полям, кнопки калькулятора.
 import type { App } from './app.ts';
 import { fmtNum } from './field.ts';
-import { TOOLS } from './tools/index.ts';
+import { toolsOf } from './tools/index.ts';
+import { vectorInto } from './tools/vector.ts';
 
 /** Сколько горит нажатая кнопка калькулятора, мс. */
 const FLASH_MS = 160;
@@ -11,9 +12,9 @@ const FLASH_MS = 160;
  * step — число шага (решение 055): набранное держит следующую точку, пока она не встанет; иначе — число величины:
  * настройка инструмента или выбранного, записывается сразу и остаётся. axis, state — число точки (066): ось лазера и
  * откуда число — замер, ждёт замера (запрос, 014) или поле. clear — что значит стёртое число (068: снять замер); нет —
- * стёртое возвращается.
+ * стёртое возвращается. end — Enter записывает и выходит из поля (одно число: длина вектора), а не идёт к следующему.
  */
-export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'wait' | 'field'; clear?: () => string | void }
+export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'wait' | 'field'; clear?: () => string | void; end?: boolean }
 
 export class Numbers {
   /** Нажатая кнопка калькулятора — подсвечена мгновение: меню перерисовывается, и без этого нажатия не видно. */
@@ -29,11 +30,12 @@ export class Numbers {
     const app = this.app, out: Field[] = [];
     if (app.chain) out.push({ key: 'len', label: 'Длина', value: app.held.get('len') ?? null, step: true, set: v => app.hold('len', v) });
     out.push(...(app.current()?.fields?.(app) ?? []));
-    if (app.arch) for (const t of TOOLS) out.push(...(t.selFields?.(app) ?? []));          // правка выбранного — только в архитектуре
+    for (const t of toolsOf(app.arch)) out.push(...(t.selFields?.(app) ?? []));            // правка выбранного — инструментами своего режима
     const pts = app.selIds('n');                                         // образмерка: числа выбранной точки (066)
     if (!app.arch && pts.length === 1 && app.sel.size === 1) {
       const id = pts[0]!;
       for (const [axis, label] of [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const) {
+        if (vectorInto(app.sc, id, axis)) continue;                      // ось даёт вектор — в меню точки «по вектору», не поле
         const m = app.measured(id, axis);
         out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m !== null ? 'meas' : app.sc.requested(id, axis) ? 'wait' : 'field', set: v => app.measure(id, axis, v),
           clear: m === null ? undefined : () => app.unmeasure(id, axis) });
@@ -89,9 +91,9 @@ export class Numbers {
       if (this.app.placeStep()) this.app.edit.close();
       this.app.render(); return;
     }
-    const keys = this.fields().map(f => f.key); const i = keys.indexOf(key);
+    const keys = this.fields().map(f => f.key); const i = keys.indexOf(key), end = !!this.field(key)?.end;
     if (!this.applyEdit()) { this.app.render(); return; }
-    this.app.edit.close();
+    this.app.edit.close(); if (end) { this.app.render(); return; }
     // у точки с запросами — к следующей ждущей оси этой точки (031: Enter — по запрошенному, на другие точки не прыгает);
     // ждущих нет или запросов нет — к следующему полю
     const now = this.fields(), wait = now.filter(f => f.state === 'wait'), after = (f: Field) => (keys.indexOf(f.key) - i + keys.length) % keys.length;

@@ -7,7 +7,8 @@ import type { App } from './app.ts';
 import { fmtNum } from './field.ts';
 import type { Field } from './numbers.ts';
 import { LASER_KEY } from './snap.ts';
-import { TOOLS } from './tools/index.ts';
+import { toolsOf } from './tools/index.ts';
+import { selVector, vectorInto, vectorState } from './tools/vector.ts';
 
 const mm = (v: number) => String(Math.round(v));
 const AXIS_LABEL = [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const;
@@ -22,7 +23,7 @@ export class Panel {
     const w = this.app.where();                                     // объект и зона (шаг Б): касание — их список, файл
     this.app.top.innerHTML = tb(`${esc(w.object.name)} · ${esc(w.zone.name)}`, this.app.files, 'files', 'title="Объекты и зоны, сохранить и открыть файл"') + '<span class="sep"></span>' +
       tb('Архитектура', this.app.arch, 'arch', 'title="Нажата — стены, линии и лазер; отжата — образмерка"') +
-      (this.app.arch ? TOOLS.map(t => tb(t.name, this.app.tool === t.id, 'tool', `data-tool="${t.id}"`)).join('') : '') + '<span class="sep"></span>' +
+      toolsOf(this.app.arch).map(t => tb(t.name, this.app.tool === t.id, 'tool', `data-tool="${t.id}"`)).join('') + '<span class="sep"></span>' +
       tb('Орто', !!this.app.views.shown(), 'ortho', 'title="Выбрано — прямо на выбранное, с той стороны, откуда выбрал; иначе — ближайший прямой вид"') + tb('3D', !this.app.views.shown(), 'view3d') +
       '<span class="sep"></span>' + tb('Выгрузить DXF', false, 'dxf');
   }
@@ -33,7 +34,7 @@ export class Panel {
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
     else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
     else if (tool) info.push(`<div>${tool.hint(this.app)}</div>`);
-    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, кружок у числа — запрос «эту ось мерю», Enter — пересчёт, стёр число — замер снят, «Удалить» — все замеры точки; по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. Чертёж и лазер правятся в «Архитектуре»</div>`);
+    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, кружок у числа — запрос «эту ось мерю», Enter — пересчёт, стёр число — замер снят, «Удалить» — все замеры точки; по стрелке — вектор; по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. «Вектор» — прострел от точки. Чертёж и лазер правятся в «Архитектуре»</div>`);
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.parts().nodes.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.app.views.lookName()}</div>`);
@@ -55,7 +56,13 @@ export class Panel {
       props.push('<button class="finish" data-act="laserdone">Закончить — лазер</button>');
     }
     if (one && nodes.length) hdr(this.app.arch ? 'Узел' : 'Точка');
-    for (const k of ['m0', 'm1', 'm2']) if (byKey.has(k)) props.push(fld(k));   // числа точки (066)
+    for (const [axis, label] of AXIS_LABEL) {                       // числа точки (066); ось, которую даёт вектор, — «по вектору»
+      if (byKey.has(`m${axis}`)) { props.push(fld(`m${axis}`)); continue; }
+      const v = !this.app.arch && one && nodes.length ? vectorInto(this.app.sc, nodes[0]!, axis) : undefined; if (!v) continue;
+      props.push(`<div class="prow"><span></span><button class="vrow fld" data-act="selvec" data-id="${v.id}" title="Ось даёт вектор — касание выбирает его"><span class="lbl">${label}</span><span class="pv"><small class="by">по вектору</small>${fmtNum(Math.abs(this.app.sc.p(nodes[0]!)[axis]!))}</span></button></div>`);
+    }
+    const vec = selVector(this.app);
+    if (vec) props.push(...this.vectorHtml(vec.id, byKey.has('vlen') ? fld('vlen') : ''));
     if (!this.app.arch && nodes.length > 1) {                        // запросы нескольких точек — одним жестом (014)
       hdr(`Точки: ${nodes.length}`);
       for (const [axis, label] of AXIS_LABEL) {
@@ -101,6 +108,24 @@ export class Panel {
       '<button class="finish" data-act="newobject">+ объект</button>' +
       '<div id="bottom"><button data-act="savefile">Сохранить файл</button><button data-act="openfile">Открыть файл</button><button data-act="files">Закрыть</button></div>' +
       '<input type="file" id="openFile" accept=".json,application/json" hidden>';
+  }
+
+  /**
+   * Меню вектора (docs/ui/tools/vector.md): ось — две кнопки, синяя и зелёная; «задаёт» — нет там, где замкнулось бы
+   * кольцо; длина; у проверки — что вышло и расхождение; «Убрать вектор» — уходит только вектор (002).
+   */
+  vectorHtml(id: string, len: string): string[] {
+    const sc = this.app.sc, m = sc.meas.find(x => x.id === id); if (!m || m.kind !== 'vector') return [];
+    const st = vectorState(sc, id), out: string[] = [];
+    out.push(`<div class="hdr"><span class="lbl">Вектор${m.length === null ? ' — ждёт длину' : st.setter ? '' : ' — проверка'}</span></div>`);
+    out.push(`<div class="vrow"><span class="lbl">ось цели</span><span class="seg">${([[0, 'синий'], [1, 'зелёный']] as const).map(([a, t]) =>
+      `<button class="ax${m.axis === a ? ' on' : ''}" data-act="vaxis" data-axis="${a}"><i class="dot meas a${a}"></i>${t}</button>`).join('')}</span></div>`);
+    if (st.canSet || st.setter) out.push(`<button class="vrow fld chk${st.setter ? ' yes' : ''}" data-act="vset" title="Задаёт ось цели; снята — вектор только проверяет"><span class="lbl">задаёт</span><span class="pv">${st.setter ? '✓ задаёт' : 'проверка'}</span></button>`);
+    else out.push('<div class="m">Задавать не может: замкнулось бы кольцо — только проверка</div>');
+    if (len) out.push(len);
+    if (m.length !== null && !st.setter) out.push(`<div class="m">вышло ${fmtNum(st.actual)} · расхождение ${st.diff! > 0 ? '+' : ''}${fmtNum(st.diff!)}</div>`);
+    out.push('<button class="finish" data-act="vdel">Убрать вектор</button>');
+    return out;
   }
 
   /** Поле: касание ставит в него курсор; набор виден сразу — выделенное число или подчёркнутый набор (027, 029). */

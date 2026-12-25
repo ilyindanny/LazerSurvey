@@ -63,6 +63,12 @@ button.fld { border: 0; background: transparent; padding: 0; width: 100%; text-a
 .prow .vrow { grid-template-columns: 64px minmax(0, 1fr); }
 button.rq { border: 0; background: transparent; padding: 0; height: 30px; cursor: pointer; touch-action: manipulation; }
 button.rq .dot { width: 12px; height: 12px; margin: 0; }
+/* меню вектора: ось цели — две кнопки (нажата — подсвечена), «задаёт» */
+.seg { display: flex; gap: 4px; }
+.seg .ax { flex: 1; border: 0; border-radius: 10px; min-height: 30px; font: 500 13px var(--font); background: var(--keyBg); color: var(--textPrimary); cursor: pointer; touch-action: manipulation; }
+.seg .ax.on { background: var(--focusBg); box-shadow: inset 0 0 0 2px var(--snapGuide); font-weight: 600; }
+.fld.chk .pv { text-align: left; color: var(--textMuted); }
+.fld.chk.yes .pv { color: var(--textPrimary); box-shadow: inset 0 0 0 2px var(--snapGuide); }
 /* поле в фокусе: записанное число выделено целиком; набор подчёркнут, пока не записан */
 .sel { background: var(--snapGuide); border-radius: 4px; padding: 0 3px; color: var(--textPrimary); font-weight: 600; }
 .typing { color: var(--textPrimary); font-weight: 600; border-bottom: 2px solid var(--snapGuide); }

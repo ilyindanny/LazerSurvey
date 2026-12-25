@@ -85,6 +85,11 @@ export class Input {
     else if (a === 'newzone') void this.app.newZoneHere();
     else if (a === 'newobject') void this.app.newObject();
     else if (a === 'laserdone') this.app.laserDone();
+    else if (a === 'selvec') { this.app.numbers.commitPending(); this.app.sel = new Set([`v:${b.dataset.id}`]); this.app.notice = ''; this.app.render(); }
+    else if (a === 'vaxis' || a === 'vset' || a === 'vdel') {           // меню выбранного вектора
+      this.app.numbers.commitPending(); const k = [...this.app.sel].find(x => x.startsWith('v:')); if (!k) return; const id = k.slice(2);
+      if (a === 'vaxis') this.app.setVector(id, { axis: Number(b.dataset.axis) as 0 | 1 }); else if (a === 'vset') this.app.toggleSetter(id); else this.app.removeVector(id);
+    }
     else if (a === 'savefile') void this.app.saveFile();
     else if (a === 'openfile') (this.app.menu.querySelector('#openFile') as HTMLInputElement | null)?.click();
     else if (a === 'fill') {

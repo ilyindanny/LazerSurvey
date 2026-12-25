@@ -1,0 +1,80 @@
+// «Вектор» (этап 5; решения 001, 003, 017, 019, 078; docs/ui/tools/vector.md) — инструмент образмерки: прострел от
+// известной точки до цели. Касание по точке — источник; второе касание — цель: стоящая точка или место на стене (там
+// встаёт новая точка). Ось, которую вектор даёт цели, — его цвет: догадка по направлению на плане (порог 45°), две
+// кнопки в меню вектора переключают; выбранный рукой цвет держится на следующие векторы, пока инструмент нажат. Сразу
+// после постановки вектор выбран, курсор калькулятора — в его длине: набрал, Enter — пересчёт. Набранная длина до цели
+// откладывает цель от источника в сторону, куда показываешь. Кто задаёт — по тому, чем начали мерить (019); галочка
+// «задаёт» перебивает, кольца нет (001).
+import { plan } from '../../engine/solve.ts';
+import type { Meas, Scene } from '../../engine/scene.ts';
+import { norm, sub, type V3 } from '../../engine/vec.ts';
+import type { App } from '../app.ts';
+import { fmtNum } from '../field.ts';
+import type { Field } from '../numbers.ts';
+import type { Snap } from '../snap.ts';
+import type { Tool } from './tool.ts';
+
+export type VecMeas = Extract<Meas, { kind: 'vector' }>;
+export const vecOf = (sc: Scene, id: string): VecMeas | undefined => sc.meas.find((m): m is VecMeas => m.kind === 'vector' && m.id === id);
+
+/** Ось по направлению прострела на плане (решение 003): ближе к синему лучу — синяя, к зелёному — зелёная; поровну — синяя. */
+export const axisOf = (d: V3): 0 | 1 => (Math.abs(d[1]) > Math.abs(d[0]) ? 1 : 0);
+
+/**
+ * Вектор в пересчёте: задаёт ли он ось цели; может ли задавать (замкнул бы кольцо — нет; у вектора без длины — каким
+ * будет с длиной); сколько сейчас от источника до цели и расхождение с длиной (у проверки — то, что не сошлось).
+ */
+export function vectorState(sc: Scene, id: string): { setter: boolean; canSet: boolean; actual: number; diff: number | null } {
+  const m = vecOf(sc, id)!, setter = m.length !== null && plan(sc).setters.has(id);
+  const t = sc.clone(), mt = vecOf(t, id)!; mt.setter = true; if (mt.length === null) mt.length = 1;
+  const actual = norm(sub(sc.p(m.to), sc.p(m.from)));
+  return { setter, canSet: plan(t).setters.has(id), actual, diff: m.length === null ? null : m.length - actual };
+}
+
+/** Вектор, который задаёт точке ось, если есть. */
+export function vectorInto(sc: Scene, node: string, axis: 0 | 1 | 2): VecMeas | undefined {
+  const set = plan(sc).setters;
+  return sc.meas.find((m): m is VecMeas => m.kind === 'vector' && m.to === node && m.axis === axis && set.has(m.id));
+}
+
+/** Один выбранный вектор. */
+export const selVector = (app: App): VecMeas | undefined => {
+  const ids = [...app.sel].filter(k => k.startsWith('v:')); return ids.length === 1 && app.sel.size === 1 ? vecOf(app.sc, ids[0]!.slice(2)) : undefined;
+};
+
+export const vectorTool: Tool = {
+  id: 'vector',
+  name: 'Вектор',
+  mode: 'meas',
+  hint: app => (app.chain ? 'Касание — цель: точка или место на стене, там встанет точка. Длина — отложить от источника' : 'Касание по точке — откуда прострел'),
+  click(app: App, x: number, y: number) { const s = app.stepAt(x, y); if (s) vectorTool.at(app, s); },
+  at(app: App, s: Snap) {
+    if (!app.chain?.node) {
+      if (!s.node) { app.note('Вектор начинается от точки: коснись точки'); return; }
+      app.startChain(s); return;
+    }
+    const from = app.chain.node; if (s.node === from) { app.endChain(); return; }
+    const len = s.kind === 'held' ? app.held.get('len') ?? null : null; let id = '';
+    // цель и вектор — один шаг отмены; с длиной — сразу пересчёт
+    const done = app.recount(() => {
+      const to = app.place(s); if (to === from) return false;
+      id = app.sc.vector(from, to, app.vecAxis ?? axisOf(sub(app.sc.p(to), app.sc.p(from))), len);
+    });
+    app.endChain(); if (!done || !vecOf(app.sc, id)) return;
+    app.sel = new Set([`v:${id}`]); app.edit.open('vlen', len === null ? '' : fmtNum(len)); app.render();
+  },
+  /** Длина выбранного вектора; стёр — вектор без длины («?»), ничего не задаёт. */
+  selFields(app: App): Field[] {
+    const v = selVector(app); if (!v) return [];
+    return [{ key: 'vlen', label: 'длина', value: v.length, end: true, set: x => app.setVector(v.id, { length: x }), clear: () => app.setVector(v.id, { length: null }) }];
+  },
+};
+
+/** Изменить вектор: длину, ось, «задаёт». Длина — больше нуля. */
+export function patchVector(sc: Scene, id: string, p: { length?: number | null; axis?: 0 | 1; setter?: boolean }): string | void {
+  const m = vecOf(sc, id); if (!m) return 'Вектора уже нет';
+  if (p.length !== undefined && p.length !== null && p.length <= 0) return 'Длина больше нуля';
+  if (p.length !== undefined) m.length = p.length;
+  if (p.axis !== undefined) m.axis = p.axis;
+  if (p.setter !== undefined) m.setter = p.setter;
+}
