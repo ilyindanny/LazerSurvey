@@ -41,7 +41,8 @@ export class Numbers {
           clear: m === null ? undefined : () => app.unmeasure(id, axis) });
       }
     }
-    if (!app.look && !app.anim) out.push({ key: 'fov', label: 'Перспектива', value: app.fov3d, set: v => app.setFov(v) });   // в 3D (057)
+    // меню вида (086): когда ничего не выбрано и ничего не рисуешь — перспектива в 3D (057); в меню точек и прочего её нет
+    if (!app.look && !app.anim && !app.sel.size && !app.tool && !app.chain) out.push({ key: 'fov', label: 'Перспектива', value: app.fov3d, set: v => app.setFov(v) });
     return out;
   }
   field(key: string | null): Field | undefined { return key ? this.fields().find(f => f.key === key) : undefined; }

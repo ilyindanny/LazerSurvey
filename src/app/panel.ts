@@ -34,7 +34,7 @@ export class Panel {
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
     else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
     else if (tool) info.push(`<div>${tool.hint(this.app)}</div>`);
-    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, кружок у числа — запрос «эту ось мерю», Enter — пересчёт, стёр число — замер снят, «Удалить» — замеры точки, а пустую точку от вектора — целиком; по стрелке — вектор; по стене — выбрать её для «Орто»${!this.app.views.shown() ? ', повести — повернуть' : ''}. «Вектор» — прострел от точки. Чертёж и лазер правятся в «Архитектуре»</div>`);
+    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, кружок у числа — запрос «эту ось мерю», Enter — пересчёт, стёр число — замер снят, «Удалить» — замеры точки, а пустую точку — целиком; у линии — точка на ней; по стрелке — вектор; по стене — выбрать её для «Орто»; по пустому — вид${!this.app.views.shown() ? ', повести — повернуть' : ''}. «Вектор» — прострел от точки. Чертёж и лазер правятся в «Архитектуре»</div>`);
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.parts().nodes.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.app.views.lookName()}</div>`);
@@ -45,7 +45,7 @@ export class Panel {
     const props: string[] = [];
     if (byKey.has('len')) props.push(fld('len'));
     if (byKey.has('wallh')) props.push(fld('wallh'));
-    if (byKey.has('fov')) props.push(fld('fov'));
+    if (byKey.has('fov')) { props.push('<div class="hdr"><span class="lbl">Вид</span></div>'); props.push(fld('fov')); }
     const faces = this.app.selIds('f'), nodes = this.app.selIds('n'), lines = this.app.selIds('l');
     const hdr = (t: string) => props.push(`<div class="hdr"><span class="lbl">${t}</span></div>`);
     const one = nodes.length + lines.length + faces.length === 1;

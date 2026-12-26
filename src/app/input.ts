@@ -269,6 +269,8 @@ export class Input {
     const last = this.lastTap, dbl = !!last && e.timeStamp - last.t <= appCfg.doubleTapMs && Math.hypot(e.offsetX - last.x, e.offsetY - last.y) <= app.hitPx(appCfg.pickLinePx);
     this.lastTap = dbl ? null : { x: e.offsetX, y: e.offsetY, t: e.timeStamp };
     if (dbl && app.arch && app.insertPoint(e.offsetX, e.offsetY)) return;
+    // образмерка (086): касание у линии — точка на ней (линия делится, в DXF — узел); по точке и вектору — они сами
+    if (!app.arch && !e.shiftKey && !e.metaKey) { const top = app.hits(e.offsetX, e.offsetY, false)[0]; if ((!top || top.kind === 'face') && app.insertPoint(e.offsetX, e.offsetY)) return; }
     const hit = app.clickPick(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) app.sel.clear();                 // Shift или ⌘ — добавить к выбору или убрать из него
     if (hit) { const k = hitKey(hit); if (app.sel.has(k)) app.sel.delete(k); else app.sel.add(k); }

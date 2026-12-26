@@ -721,6 +721,18 @@
       ],
       "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
       "notes": "Решения 083, 084, 085. Код и проверки сделал ведущий (npm test на Маке 224, стенд 61 из 61, браузер 526); не переделывать. T056 и T057 — одним push."
+    },
+    {
+      "id": "T058",
+      "owner": "builder",
+      "status": "todo",
+      "title": "Отправить на GitHub (086: точка на линии касанием в образмерке, меню вида)",
+      "do": "Как T057 (если T056–T057 ещё не отправлены — одним push со всем). git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
+      "read": [
+        "CLAUDE.md"
+      ],
+      "done_when": "main без «ahead»; Actions зелёные; строка в plan/progress.md.",
+      "notes": "Решение 086. Код и проверки сделал ведущий (npm test на Маке 224; браузер 539, новый e2e_obraz 13 из 13); не переделывать."
     }
   ]
 }

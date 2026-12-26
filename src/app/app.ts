@@ -577,7 +577,9 @@ export class App {
    * точка выбрана — её сразу можно тянуть. Ответ — точка встала.
    */
   insertPoint(x: number, y: number): boolean {
-    const hits = this.hits(x, y, false); if (hits[0]?.kind === 'node') return false;   // по точке — точка уже есть
+    // линии — и в образмерке (там они не выбираются, но точку на них поставить можно, 086)
+    const B0 = this.B(), hits = pickList(this.cam, B0, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), cut: this.cutDepth(B0) });
+    if (hits[0]?.kind === 'node') return false;                       // по точке — точка уже есть
     const lines = hits.filter(h => h.kind === 'line').map(h => h.id);
     const lid = lines.find(id => this.sel.has(`l:${id}`)) ?? lines[0]; if (!lid) return false;
     const f = this.frame(), B = this.B(), l = this.sc.lines.get(lid)!, A = toView(f, this.sc.p(l.a)), Z = toView(f, this.sc.p(l.b));
