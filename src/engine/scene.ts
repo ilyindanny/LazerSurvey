@@ -349,7 +349,8 @@ export class Scene {
       const m = this.meas.find(x => x.id === id); if (!m || m.kind !== 'vector') continue;
       if (g.head !== null && (m.length === null || m.head)) { m.length = g.head; m.head = true; } else if (g.head === null && m.head) { m.length = null; delete m.head; }
     }
-    for (const [k, m] of [...this.ties]) if (!this.nodes.has(k) || !this.nodes.has(m)) this.ties.delete(k);
+    // высота намертво — только пока есть её вектор во всю вертикаль (убрали вектор — связь уходит)
+    for (const [k, m] of [...this.ties]) if (!this.nodes.has(k) || !this.nodes.has(m) || !this.meas.some(x => x.kind === 'vector' && !!x.grp && x.from === m && x.to === k)) this.ties.delete(k);
     for (const [k, w] of want) {
       const [id, ax] = k.split('|') as [string, string], a = Number(ax) as Axis;
       const m = this.meas.find(x => x.kind === 'coord' && x.node === id && x.axis === a);

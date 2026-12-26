@@ -69,6 +69,15 @@ with sync_playwright() as p:
     check(abs(abs(S(f"window.__app.sc.p('{mid}')[1]")) - 320) < 0.01 and abs(abs(S(f"window.__app.sc.p('{top}')[1]")) - 300) < 0.01, 'ячейка 320 — только у неё, остальные 300')
     S(f"window.__app.render()"); pg.screenshot(path=f'{OUT}/vertical.png')
 
+    # вертикаль по краю стены (102): у края — от пола до верха, как посередине
+    S(f"window.__app.sel = new Set(['n:{top}'])"); pg.click('button[data-tool="pg"]') if S("window.__app.tool") != 'pg' else None
+    ce = S("(() => { const a = window.__app, f = a.sc.faces.get(a.z.walls[0].faces[1]); return f ? f.loop.map(id => window.__v(id)) : []; })()")
+    xmax = max(v[0] for v in ce) if ce else 1500
+    n_before = len(cols()); click([xmax - 1, -2000, 1200], -1, 0)
+    ce_col = [x for x in cols() if x['id'] not in [y['id'] for y in cs]]
+    zse = [round(V(n)[2]) for n in ce_col[-1]['pts']] if ce_col else []
+    check(len(cols()) == n_before + 1 and zse and zse[0] == 0 and zse[-1] == round(H), f'у края стены — вертикаль от пола до верха: {zse}')
+    pg.keyboard.press('Control+z')
     # отжал 1500 — следующая вертикаль без неё
     pg.keyboard.press('Escape'); pg.click('button[data-tool="pg"]') if S("window.__app.tool") != 'pg' else None
     pg.click('button[data-act="vhon"][data-i="1"]')
@@ -172,6 +181,14 @@ with sync_playwright() as p:
     check(not S(f"window.__app.sc.requested('{tg[0]}', 1)"), 'кружок у длины — ответная не ждёт')
     pg.click('button[data-act="gdel"]')
     check(not S("window.__app.sc.vcols.size") and not any(S(f"window.__app.sc.nodes.has('{n}')") for n in tg), '«Убрать вектор» — пары и ответные точки ушли')
+    # вектор во всю вертикаль в край стены (102): ответная вертикаль встаёт и на крае
+    S("window.__app.sel.clear(); window.__app.render()"); pg.click('button[data-tool="vector"][data-axis="1"]')
+    pa, pb = V(c['pts'][0]), V(c['pts'][1]); click([(pa[k] + pb[k]) / 2 for k in range(3)])
+    xmax = max(v[0] for fc in S("[...window.__app.sc.faces.values()].map(f => f.loop.map(id => window.__v(id)))") for v in fc if abs(v[1] + 2000) < 1)   # край стены сейчас
+    n0 = S("window.__app.sc.vcols.size"); click([xmax - 1, -2000, 600], -1, 0)
+    ge = S("[...window.__app.sc.vcols.values()].map(g => g.pairs)")
+    te = S(f"window.__app.sc.meas.filter(m => {json.dumps(ge[-1] if ge else [])}.includes(m.id)).map(m => window.__v(m.to))")
+    check(S("window.__app.sc.vcols.size") == n0 + 1 and te and all(abs(v[0] - xmax) < 1.5 for v in te), f'в край стены — ответные на крае: {[[round(x) for x in v] for v in te]}')
     check(not errors, f'без ошибок на странице: {errors[:2]}')
     b.close()
 print(f'{sum(ok)} из {len(ok)}')

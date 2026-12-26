@@ -26,13 +26,16 @@ export function loadVert(): VertSet {
 }
 export function saveVert(v: VertSet): void { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* не запомнится — не беда */ } }
 
-/** Грань под местом q (координаты вида): из тех, на которых q лежит, — самая лицом к тебе. */
+/** Грань под местом q (координаты вида): из тех, на которых q лежит (и на крае — край стены тоже стена), — самая лицом к тебе. */
 export function faceAt(app: App, q: V3): string | null {
   const sc = app.sc, f = app.frame(), p = fromView(f, q), B = app.B();
   let best: { id: string; c: number } | null = null;
   for (const fc of sc.faces.values()) {
-    if (fc.obj || !surfaceTest(sc, fc)(p)) continue;
-    const c = Math.abs(dot(faceFrame(fc.loop.map(id => toView(f, sc.p(id)))).n, B.f)); if (!best || c > best.c) best = { id: fc.id, c };
+    if (fc.obj) continue;
+    const P = fc.loop.map(id => toView(f, sc.p(id))), fr = faceFrame(P);
+    const onEdge = () => Math.abs(dot(sub(q, fr.o), fr.n)) <= 1 && P.some((a, i) => { const b = P[(i + 1) % P.length]!, w = sub(b, a), k = Math.max(0, Math.min(1, dot(sub(q, a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(a, scale(w, k)), q)) <= 1; });
+    if (!surfaceTest(sc, fc)(p) && !onEdge()) continue;
+    const c = Math.abs(dot(fr.n, B.f)); if (!best || c > best.c) best = { id: fc.id, c };
   }
   return best?.id ?? null;
 }

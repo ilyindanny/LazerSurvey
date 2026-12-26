@@ -23,22 +23,47 @@ function runOf(faces: Poly[], face: string, q: V3): { u: V3; on: (p: V3) => bool
   const u = scale(up, 1 / L), e = cross(n, u);
   const on = (p: V3) => Math.abs(dot(p, n) - d) <= TOL;
   const st = (p: V3): [number, number] => [dot(sub(p, q), e), dot(sub(p, q), u)];
-  // где прямая s = 0 внутри граней этой плоскости: отрезки по t, сросшиеся — одна поверхность
+  // где прямая s = 0 на гранях этой плоскости (и по их краю — край стены тоже стена): отрезки по t, сросшиеся — одна
+  // поверхность. Точки, где прямая встречает край грани (пересекает, проходит через угол, идёт вдоль), делят её на
+  // куски; кусок внутри грани или на её крае — на поверхности
   const iv: [number, number][] = [];
   for (const f of faces) {
     if (f.id !== face && !f.pts.every(on)) continue;
-    const ts: number[] = [];
-    f.pts.forEach((a, i) => {
-      const b = f.pts[(i + 1) % f.pts.length]!, [sa, ta] = st(a), [sb, tb] = st(b);
-      if ((sa >= 0) !== (sb >= 0)) ts.push(ta + (tb - ta) * (sa / (sa - sb)));
-    });
-    ts.sort((x, y) => x - y); for (let k = 0; k + 1 < ts.length; k += 2) iv.push([ts[k]!, ts[k + 1]!]);
+    const P = f.pts.map(st), ts = hits(P, true);
+    for (let k = 0; k + 1 < ts.length; k++) if (insideOrOn([0, (ts[k]! + ts[k + 1]!) / 2], P)) iv.push([ts[k]!, ts[k + 1]!]);
   }
   iv.sort((x, y) => x[0] - y[0]);
   const run: [number, number][] = [];
   for (const r of iv) { const last = run[run.length - 1]; if (last && r[0] <= last[1] + TOL) last[1] = Math.max(last[1], r[1]); else run.push([r[0], r[1]]); }
   const span = run.find(([a, b]) => a - TOL <= 0 && 0 <= b + TOL); if (!span) return null;
   return { u, on, st, t0: span[0], t1: span[1] };
+}
+/**
+ * Где прямая s = 0 встречает ломаную P (в координатах s, t; closed — замкнутая): пересекает ребро, проходит через
+ * вершину, идёт вдоль ребра (оба его конца). По возрастанию t, без повторов.
+ */
+function hits(P: [number, number][], closed: boolean): number[] {
+  const out: number[] = [], n = closed ? P.length : P.length - 1;
+  for (let i = 0; i < n; i++) {
+    const [sa, ta] = P[i]!, [sb, tb] = P[(i + 1) % P.length]!;
+    if (Math.abs(sa) <= TOL) out.push(ta); if (Math.abs(sb) <= TOL) out.push(tb);
+    if ((sa > TOL && sb < -TOL) || (sa < -TOL && sb > TOL)) out.push(ta + (tb - ta) * (sa / (sa - sb)));
+  }
+  out.sort((x, y) => x - y); return out.filter((t, i) => i === 0 || t - out[i - 1]! > 1e-6);
+}
+/** Точка внутри многоугольника или на его крае (с допуском). */
+function insideOrOn(p: [number, number], P: [number, number][]): boolean {
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i]!, b = P[(i + 1) % P.length]!, wx = b[0] - a[0], wy = b[1] - a[1], L2 = wx * wx + wy * wy;
+    const k = L2 > 1e-12 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * wx + (p[1] - a[1]) * wy) / L2)) : 0;
+    if (Math.hypot(a[0] + k * wx - p[0], a[1] + k * wy - p[1]) <= TOL) return true;
+  }
+  let inn = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, yi] = P[i]!, [xj, yj] = P[j]!;
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inn = !inn;
+  }
+  return inn;
 }
 /** Линии плоскости, на которых лежит p (линия делится в точке). */
 const linesAt = (segs: Seg[], p: V3): string[] => segs.filter(s => { const w = sub(s.b, s.a), k = Math.max(0, Math.min(1, dot(sub(p, s.a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(s.a, scale(w, k)), p)) <= 0.5; }).map(s => s.id);
@@ -53,11 +78,7 @@ export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, 
   // низ, верх, пересечения с линиями этой плоскости (вдоль самой вертикали — не пересечение), высоты от пола
   const ts: number[] = [t0, t1];
   const flat = segs.filter(s => on(s.a) && on(s.b));
-  for (const s of flat) {
-    const [sa, ta] = st(s.a), [sb, tb] = st(s.b);
-    if (Math.abs(sa) < TOL && Math.abs(sb) < TOL) continue;
-    if ((sa >= 0) !== (sb >= 0)) { const t = ta + (tb - ta) * (sa / (sa - sb)); if (inside(t)) ts.push(t); }
-  }
+  for (const s of flat) for (const t of hits([st(s.a), st(s.b)], false)) if (inside(t)) ts.push(t);   // насквозь, концом, вдоль
   for (const h of hs) { const t = (h - q[2]!) / u[2]!; if (inside(t)) ts.push(t); }
   ts.sort((x, y) => x - y);
   const out: { q: V3; lines: string[] }[] = [];

@@ -19,6 +19,14 @@ test('низ, верх, пересечения с контуром кубика 
   for (const p of v) assert.ok(Math.abs(p.q[0]! - 300) < 1e-9 && Math.abs(p.q[1]! + 2000) < 1e-9);
 });
 
+test('по краю нарисованного (вертикаль идёт вдоль ребра) и по краю стены — с обеих сторон одинаково (автор 2026-12-26)', () => {
+  // прямоугольник на стене 200…400 по x, 450…750 по высоте; вертикали по его левому и правому краю, по краям стены
+  const rect: Seg[] = [seg('rb', [200, -2000, 450], [400, -2000, 450]), seg('rr', [400, -2000, 450], [400, -2000, 750]),
+    seg('rt', [400, -2000, 750], [200, -2000, 750]), seg('rl', [200, -2000, 750], [200, -2000, 450])];
+  for (const x of [200, 400]) assert.deepEqual(verticalPoints([wall], rect, 'W', [x, -2000, 1000], []).map(p => Math.round(p.q[2]!)), [0, 450, 750, 2700], `по краю x=${x}`);
+  for (const x of [-1500, 1500]) assert.deepEqual(verticalPoints([wall], [], 'W', [x, -2000, 1000], []).map(p => Math.round(p.q[2]!)), [0, 2700], `край стены x=${x}`);
+});
+
 test('кончается, где кончается плоскость: выше — балка другой плоскостью, дальше не идёт', () => {
   const low: Poly = { id: 'L', pts: [[-1500, -2000, 0], [1500, -2000, 0], [1500, -2000, 2400], [-1500, -2000, 2400]] };
   const beam: Poly = { id: 'B', pts: [[-1500, -1700, 2400], [1500, -1700, 2400], [1500, -1700, 2700], [-1500, -1700, 2700]] };
@@ -72,7 +80,7 @@ import { niche } from './engine_util.ts';
 test('вектор во всю вертикаль: каждая пара — свой вектор; шапка — длина всем без своей; ответные точки на высотах источника', () => {
   const { s, L, R } = niche();
   const src = [500, 1500].map(z => s.pointOnFace(L, 300, z)), tgt = [500, 1500].map(z => s.pointOnFace(R, 400, z));   // напротив — та же глубина
-  const pairs = src.map((a, k) => { s.ties.set(tgt[k]!, a); return s.vector(a, tgt[k]!, 1, null); });
+  const pairs = src.map((a, k) => { s.ties.set(tgt[k]!, a); const id = s.vector(a, tgt[k]!, 1, null); (s.meas.find(m => m.id === id) as { grp?: string }).grp = 'g1'; return id; });
   s.vcols.set('g1', { id: 'g1', pairs, head: 2010, at: 1000, seen: [...src] }); s.syncCols();
   const g0 = s.p(src[0]!)[1];
   let r = solve(s).scene;
@@ -83,4 +91,5 @@ test('вектор во всю вертикаль: каждая пара — с�
   assert.ok(Math.abs(r.p(tgt[1]!)[2] - 1700) < 1e-6, `ответная — на высоте источника намертво: ${r.p(tgt[1]!)[2]}`);
   const j = Scene.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
   assert.deepEqual(j.vcols.get('g1')!.pairs, pairs); assert.equal(j.ties.get(tgt[0]!), src[0]);
+  s.meas = s.meas.filter(m => m.id !== pairs[0]); s.syncCols(); assert.ok(!s.ties.has(tgt[0]!) && s.ties.has(tgt[1]!), 'вектора нет — высота не связана');
 });

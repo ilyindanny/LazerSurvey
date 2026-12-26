@@ -3,7 +3,7 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import { carrierOf, mergeNodes, detachNode } from '../engine/edit.ts';
 import { offView, saveVert } from './column.ts';
 import { horizonAboveFoot, laserPose, placeLaser } from '../engine/laser.ts';
-import { faceFrame, inPolygon, SAME_MM, to2 } from '../engine/scene.ts';
+import { faceFrame, inPolygon, SAME_MM, to2, type Face } from '../engine/scene.ts';
 import { solve } from '../engine/solve.ts';
 import { add, dist, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
@@ -355,10 +355,25 @@ export class Input {
     const kids = [...sc.stalks].filter(([, m]) => m === id).map(([k]) => k);          // её точки на ножке едут с ней
     const { stop, to } = this.contact(cur, T, [id, ...kids, ...(sc.stalks.has(id) ? [sc.stalks.get(id)!] : [])]);
     app.stalkOffer = to ? { id, to } : null;
-    if (to) T = add(cur, scale(sub(T, cur), stop));                                 // встаёт вплотную
+    if (to) T = this.atContact(to, cur, T, stop, rel, face);                   // встаёт вплотную, без сдвига
     const dlt = sub(T, cur); sc.moveNode(id, T, true); if (rel) rel.d = dist(sc.p(rel.from), sc.p(id));
     for (const k of kids) sc.moveNode(k, add(sc.p(k), dlt), true);
     g.held = dist(sc.p(id), T) > SAME_MM; app.sel = new Set([`n:${id}`]); app.render();
+  }
+  /**
+   * Где встать вплотную к соседке to (093, 102): на прямой «соседка → куда показал», со своей стороны, на расстоянии
+   * касания на экране, — так держится выравнивание, по которому вёл (горизонт, вертикаль через соседку), и точку не
+   * сносит в последний миг. Не на своей линии или стене — как было: там, где путь вошёл в её круг.
+   */
+  atContact(to: string, cur: V3, T: V3, stop: number, rel: { from: string; to: string } | undefined, face: Face | undefined): V3 {
+    const app = this.app, sc = app.sc, f = app.frame(), B = app.B(), px = app.snapPx(appCfg.snapNodePx), Q = sc.p(to);
+    let dir = sub(T, Q); if (norm(dir) < 1e-6) dir = sub(cur, Q); if (dot(dir, sub(cur, Q)) < 0) dir = scale(dir, -1);   // своя сторона
+    const q0 = project(app.cam, B, toView(f, Q)), q1 = project(app.cam, B, toView(f, add(Q, dir))), dpx = Math.hypot(q1.x - q0.x, q1.y - q0.y);
+    const A = dpx > 1e-6 ? add(Q, scale(dir, px / dpx)) : null;
+    const ok = !!A && (rel ? (() => { const a = sc.p(rel.from), u = sub(sc.p(rel.to), a), k = dot(sub(A, a), u) / dot(u, u); return k > 0 && k < 1 && dist(A, add(a, scale(u, k))) <= 0.5; })()
+      : !!face && surfaceTest(sc, face)(A));
+    if (ok && app.snap) app.snap = { ...app.snap, q: toView(f, A!) };              // привязка видна там, где точка
+    return ok ? A! : add(cur, scale(sub(T, cur), stop));
   }
   /**
    * Точка в точку не входит (093): путь точки от cur к T на экране входит в круг другой точки (порог узла) — где; уже
@@ -373,7 +388,10 @@ export class Input {
       const q = project(app.cam, B, toView(f, sc.p(k))); if (q.z <= 0) continue;
       const wx = a.x - q.x, wy = a.y - q.y, d0 = Math.hypot(wx, wy);
       let t: number | null = null;
-      if (d0 < px) { if (Math.hypot(b.x - q.x, b.y - q.y) < d0) t = 0; }           // уже вплотную — только прочь
+      if (d0 < px) {                                                              // уже вплотную — только прочь или вокруг, не сквозь
+        const k = L2 > 1e-9 ? Math.max(0, Math.min(1, -(wx * ex + wy * ey) / L2)) : 0, close = Math.hypot(wx + k * ex, wy + k * ey);
+        if (Math.hypot(b.x - q.x, b.y - q.y) < d0 || close < d0 * 0.8) t = 0;
+      }
       else if (L2 > 1e-9) {                                                         // где путь входит в её круг
         const h = (wx * ex + wy * ey) / L2, disc = h * h - (d0 * d0 - px * px) / L2;
         if (disc >= 0) { const t1 = -h - Math.sqrt(disc); if (t1 >= 0 && t1 <= 1) t = t1; }

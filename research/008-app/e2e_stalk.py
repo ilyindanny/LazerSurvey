@@ -64,6 +64,17 @@ with sync_playwright() as p:
     check(not S(f"window.__app.sc.stalks.has('{A}')") and inner(A), 'отмена — снова обычная точка на стене')
     pg.screenshot(path=f'{OUT}/stalk.png')
 
+    # вплотную по привязке (102): вёл на высоте соседки — встал рядом точно на её высоте, сквозь не прошёл
+    pg.click('button[data-tool="pg"]'); click([-900, -2000, 500]); P1 = sel1(); pg.keyboard.press('Escape')
+    click([300, -2000, 900]); P2 = sel1(); pg.keyboard.press('Escape')
+    S(f"(() => {{ const a = window.__app, p = a.sc.p('{P2}'); a.sc.moveNode('{P2}', [p[0], p[1], p[2] + 37], true); a.render(); }})()")
+    S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
+    xa, ya = at(V(P1)); xb, yb = at(V(P2)); pg.mouse.move(xa, ya); pg.mouse.down()
+    pg.mouse.move(xb + 2, yb + 30, steps=6); pg.mouse.move(xb + 1, yb + 2, steps=3)
+    for k in range(1, 9): pg.mouse.move(xb + 1 - 120 * k / 8, yb + 2 + 3 * k / 8)
+    off = S("!!window.__app.stalkOffer"); pg.mouse.up()
+    check(abs(V(P1)[2] - V(P2)[2]) < 0.01 and V(P1)[0] > V(P2)[0], f'вплотную — на её высоте, со своей стороны: {V(P1)} у {V(P2)}')
+    check(off and offer(), 'и «На ножку» на этот момент')
     check(not errors, f'без ошибок на странице: {errors[:2]}')
     b.close()
 print(f'{sum(ok)} из {len(ok)}')
