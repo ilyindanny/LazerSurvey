@@ -168,25 +168,31 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       if (!rings.has(f.id)) rings.set(f.id, f.loop.flatMap((i, k) => onEdge(i, f.loop[(k + 1) % f.loop.length]!).slice(0, -1)));
       if (!lv.has(f.id)) lv.set(f.id, new Set());
       const ring = rings.get(f.id)!, rx = ring.map(i => at(i)[a]!), L = [...lv.get(f.id)!].map(k => levels[k]!);
-      const inFace = new Set([...ring, ...f.inner]);
+      const inFace = new Set([...ring, ...f.inner]), mine3: number[] = [];
       for (const i of f.inner) {
         if (pinned(i) !== undefined || Math.abs(x0(i)) < SAME_MM) continue;
         if (ownPiece.has(tf(i))) continue;                                 // кусок со своим числом по этой оси едет по нему
         const x = x0(i), lo = Math.max(Math.min(...rx), ...L.filter(v => v <= x + SAME_MM)), hi = Math.min(Math.max(...rx), ...L.filter(v => v > x + SAME_MM));
         let who = ring.filter((_, k) => rx[k]! >= lo - SAME_MM && rx[k]! <= hi + SAME_MM); if (who.length < 3) who = ring;
-        // поперёк оси (плита) — на плоскости грани: доли углов по месту точки в двух других осях. Вдоль (089) — по
-        // пропорции между краями полосы, как в среднем едет каждый край: место только по этой оси, поэтому вертикали и
-        // горизонтали нарисованного держатся, в трапецию оно не косится
-        let w: number[];
+        // доли углов полосы по месту точки (поперёк оси — в двух других осях: точка на плоскости грани)
         const two = (q: V3): [number, number] => (a === 0 ? [q[1]!, q[2]!] : a === 1 ? [q[0]!, q[2]!] : [q[0]!, q[1]!]);
-        if (perp.has(f.id)) w = mvc(who.map(v => two(at(v))), two(p0(i)));
-        else {
-          const xs = who.map(v => at(v)[a]!), mid = (Math.min(...xs) + Math.max(...xs)) / 2, hiSide = xs.map(v => v >= mid);
-          const nh = hiSide.filter(Boolean).length, nl = xs.length - nh, mean = (h: boolean) => xs.reduce((t, v, k) => t + (hiSide[k] === h ? v : 0), 0) / (h ? nh : nl);
-          const XL = nl ? mean(false) : 0, XH = nh ? mean(true) : 0, t = nl && nh && XH - XL > 1e-9 ? (x - XL) / (XH - XL) : null;
-          w = xs.map((_, k) => (t === null ? 1 / xs.length : hiSide[k] ? t / nh : (1 - t) / nl));
+        const w = perp.has(f.id) ? mvc(who.map(v => two(at(v))), two(p0(i))) : mvc(who.map(v => to2(f.fr, at(v))), to2(f.fr, p0(i)));
+        fol.set(i, who.map((v, k) => [v, w[k]!] as [number, number])); folFace.set(i, inFace); mine3.push(i);
+      }
+      // вдоль оси (089) нарисованное одним куском (контур, кубик) едет прямо: его точки берут прямую по своим долям — сдвиг
+      // и растяжение по этой оси, вертикали и горизонтали держатся, в трапецию оно не косится; одиночная точка — по своим
+      if (!perp.has(f.id)) {
+        const byPiece = new Map<number, number[]>(); for (const i of mine3) { const r = tf(i); if (!byPiece.has(r)) byPiece.set(r, []); byPiece.get(r)!.push(i); }
+        for (const ps of byPiece.values()) {
+          if (ps.length < 2) continue;
+          const xs = ps.map(x0), m = xs.reduce((t, v) => t + v, 0) / xs.length, sxx = xs.reduce((t, v) => t + (v - m) ** 2, 0);
+          const own = new Map(ps.map(i => [i, fol.get(i)!] as const));
+          for (const [k, i] of ps.entries()) {
+            const acc = new Map<number, number>();
+            ps.forEach((j, l) => { const c = 1 / ps.length + (sxx > 1e-9 ? ((xs[k]! - m) * (xs[l]! - m)) / sxx : 0); for (const [v, w] of own.get(j)!) acc.set(v, (acc.get(v) ?? 0) + c * w); });
+            fol.set(i, [...acc]);
+          }
         }
-        fol.set(i, who.map((v, k) => [v, w[k]!] as [number, number])); folFace.set(i, inFace);
       }
     }
     // ведомая точка стену не держит: её рёбра внутри своей грани — не пружины; скользящий конец вектора — ничего
@@ -388,7 +394,7 @@ function dense(A: number[], b: number[], n: number): number[] {
  * Рука двигает узлы moving (089): нарисованное на гранях едет за ними тем же расчётом, что и от чисел, — вдоль грани по
  * каждой оси сдвиг и растяжение по одной прямой (вертикали и горизонтали держатся), поперёк — на её плоскости;
  * отведённое от грани (перед кубика, купол) держит свой отступ. Стоит, что рука не двигает: углы граней, концы линий
- * вне граней, объекты — стоит, но, как и в пересчёте, не режет стену (режут числа: числа точек держат, 068). Ответ — «поставить за рукой»: звать после каждого сдвига руки.
+ * вне граней, объекты. И стоящее, и взятое рукой держат, но стену не режут — режут только числа (числа точек держат, 068). Ответ — «поставить за рукой»: звать после каждого сдвига руки.
  */
 export function followOf(sc: Scene, moving: Iterable<string>): () => void {
   const start = sc.clone(), M = new Set(moving), objN = new Set([...sc.objs.values()].flatMap(o => o.nodes));
@@ -401,12 +407,12 @@ export function followOf(sc: Scene, moving: Iterable<string>): () => void {
   const onFace = new Set<string>(), things = new Set<string>();
   for (const f of sc.faces.values()) if (!f.obj) for (const id of f.inner) { onFace.add(id); if (find(id) !== find(f.loop[0]!)) things.add(find(id)); }
   const moves = (id: string) => !M.has(id) && !objN.has(id) && (onFace.has(id) || things.has(find(id)));
-  const free = new Set([...sc.nodes.keys()].filter(moves)), stays = new Set([...sc.nodes.keys()].filter(id => !M.has(id) && !free.has(id)));
+  const free = new Set([...sc.nodes.keys()].filter(moves)), held = new Set([...sc.nodes.keys()].filter(id => !free.has(id)));   // рука не мерит — стену не режет
   return () => {
     if (!free.size) return;
     const t = start.clone(); t.meas = start.meas.filter(m => m.kind === 'coord' && free.has(m.node));
     for (const id of t.nodes.keys()) if (!free.has(id)) for (const a of [0, 1, 2] as Axis[]) t.coord(id, a, sc.p(id)[a]!);
-    const p = solveAxes(t, AXES, undefined, [], stays).p;
+    const p = solveAxes(t, AXES, undefined, [], held).p;
     for (const id of free) if (sc.nodes.has(id)) sc.moveNode(id, p.get(id)!, true);
   };
 }
