@@ -308,6 +308,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     return g.faces.every(f => f.obj || !f.inner.includes(i) || Math.abs(f.fr.n[b]!) < Math.SQRT1_2);
   };
   // оси по кругу: вектору нужны две другие оси готовыми
+  const ties = sc.tieMap();                                       // высоты ответных точек (100, 108)
   const P = g.verts.map(v => [...v.p0] as V3), stopsBy = [0, 1, 2].map(() => [] as number[]), bad = new Set<string>(), nat = new Map<string, number>();
   for (let round = 0; round < (vecs.length ? 8 : 1); round++) {   // (ножки — тоже связи, им хватает одного круга)
     bad.clear();
@@ -318,7 +319,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       for (const b of [0, 1, 2] as Axis[]) if (!coords[b]!.has(i)) links[b]!.set(i, { lead: j, c: p0(i)[b]! - p0(j)[b]!, pull: false });
     }
     // ответная точка вектора во всю вертикаль (100) — на высоте своей точки-источника, намертво (без своего числа высоты)
-    for (const [k, m] of sc.ties) {
+    for (const [k, m] of ties) {
       const i = g.nodeVert.get(k), j = g.nodeVert.get(m); if (i === undefined || j === undefined || coords[2]!.has(i)) continue;
       links[2]!.set(i, { lead: j, c: 0, pull: false });
     }

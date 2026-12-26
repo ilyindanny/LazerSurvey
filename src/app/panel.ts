@@ -73,10 +73,11 @@ export class Panel {
     if (gid) {
       const sc = this.app.sc, g = sc.vcols.get(gid)!, ax = vecOf(sc, g.pairs[0]!)?.axis ?? 0; hdr(`Вектор во всю вертикаль · длин ${g.pairs.length}`);
       props.push(`<div class="seg">${AXIS_LABEL.map(([a, t]) => `<button class="ax${a === ax ? ' on' : ''}" data-act="gaxis" data-axis="${a}" title="Ось: что задаёт длина">${t}</button>`).join('')}</div>`);
-      if (byKey.has('gh')) props.push(`<div class="trow"><span class="tog"><span class="lbl">шапка</span></span>${this.valHtml(byKey.get('gh')!)}</div>`);
+      // одно число всем (шапка, 100): строка над длинами, отделена; длины от него — серые, без подписи (как в вертикали)
+      if (byKey.has('gh')) props.push(`<div class="trow allrow"><span class="tog"><span class="lbl">всем</span></span>${this.valHtml(byKey.get('gh')!)}</div>`);
       for (const f of fields) if (f.key.startsWith('gl:')) {
         const vid = f.key.slice(3), dot = f.state === 'meas' || f.state === 'head' ? 'meas' : f.state === 'wait' ? 'wait' : 'field';
-        props.push(this.togRow(`data-act="greq" data-id="${vid}" title="Ждёт ли эту длину (касание — поставить или снять)"`, `<i class="dot a${ax} ${dot}"></i>`, f.label, this.valHtml(f)));
+        props.push(this.togRow(`data-act="greq" data-id="${vid}" title="Ждёт ли эту длину (касание — поставить или снять)"`, `<i class="dot a${ax} ${dot}"></i>`, f.label, this.valHtml(f, true)));
       }
       props.push('<button class="finish" data-act="gdel">Убрать вектор</button>');
     }
@@ -167,19 +168,19 @@ export class Panel {
   }
 
   /** Поле: касание ставит в него курсор; набор виден сразу — выделенное число или подчёркнутый набор (027, 029). */
-  fieldHtml(x: Field): string {
+  fieldHtml(x: Field, bare = false): string {
     const on = this.app.edit.key === x.key && !this.app.calc.on; let v = x.value === null ? '' : fmtNum(x.value);
     if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
     else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
     const held = !!x.step && this.app.held.has(x.key);              // число шага держит шаг (055)
-    const by = !on && (x.state === 'field' || x.state === 'head') ? `<small class="by">${x.state === 'head' ? 'шапка' : 'поле'}</small>` : '';
+    const by = !on && !bare && (x.state === 'field' || x.state === 'head') ? `<small class="by">${x.state === 'head' ? 'вертикаль' : 'поле'}</small>` : '';
     const cls = `fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}`;
     if (x.axis !== undefined && x.state) return this.togRow(`data-act="req" data-axis="${x.axis}" title="Запрос: эту ось мерю (касание — поставить или снять)"`, this.dotHtml(x.axis, x.state), x.label,
       `<button class="${cls}" data-act="focus" data-key="${x.key}"><span class="pv">${by}${v}</span></button>`);
     return `<button class="vrow ${cls}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
   }
-  /** Только число поля, без подписи (справа в строке с кружком). */
-  valHtml(x: Field): string { const h = this.fieldHtml({ ...x, axis: undefined }); return h.replace(/<span class="lbl">[\s\S]*?<\/span>(?=<span class="pv">)/, '').replace('class="vrow ', 'class="'); }
+  /** Только число поля, без подписи (справа в строке с кружком); bare — и без пометки «поле», «вертикаль» (серое и так видно). */
+  valHtml(x: Field, bare = false): string { const h = this.fieldHtml({ ...x, axis: undefined }, bare); return h.replace(/<span class="lbl">[\s\S]*?<\/span>(?=<span class="pv">)/, '').replace('class="vrow ', 'class="'); }
   /**
    * Строка с кружком (102): кружок и подпись — одна кнопка (касание по слову «зелёный» — то же, что по кружку: попадать
    * легче), справа — число или сведения.
@@ -198,7 +199,7 @@ export class Panel {
     const on = this.app.edit.key === x.key && !this.app.calc.on; let v = x.value === null ? '' : fmtNum(x.value);
     if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
     else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
-    else if (!on && x.value === null && x.key.startsWith('ch')) v = '<small class="by">шапка</small>';   // пустая шапка — подписана
+    else if (!on && x.value === null && x.key.startsWith('ch')) v = '<small class="by">всем</small>';   // пустое число всем — подписано
     return `<button class="fld cell${on ? ' on' : ''}${x.state ? ` ${x.state}` : ''}${x.key.startsWith('ch') ? ' head0' : ''}" data-act="focus" data-key="${x.key}"><span class="pv">${v}</span></button>`;
   }
   /** Ждут замера (014): сколько осей с запросом без своего числа; касание — к следующей такой точке. В образмерке. */

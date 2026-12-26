@@ -80,7 +80,7 @@ import { niche } from './engine_util.ts';
 test('вектор во всю вертикаль: каждая пара — свой вектор; шапка — длина всем без своей; ответные точки на высотах источника', () => {
   const { s, L, R } = niche();
   const src = [500, 1500].map(z => s.pointOnFace(L, 300, z)), tgt = [500, 1500].map(z => s.pointOnFace(R, 400, z));   // напротив — та же глубина
-  const pairs = src.map((a, k) => { s.ties.set(tgt[k]!, a); const id = s.vector(a, tgt[k]!, 1, null); (s.meas.find(m => m.id === id) as { grp?: string }).grp = 'g1'; return id; });
+  const pairs = src.map((a, k) => { const id = s.vector(a, tgt[k]!, 1, null); (s.meas.find(m => m.id === id) as { grp?: string }).grp = 'g1'; return id; });
   s.vcols.set('g1', { id: 'g1', pairs, head: 2010, at: 1000, seen: [...src] }); s.syncCols();
   const g0 = s.p(src[0]!)[1];
   let r = solve(s).scene;
@@ -90,6 +90,6 @@ test('вектор во всю вертикаль: каждая пара — с�
   s.coord(src[1]!, 2, 1700); r = solve(s).scene;
   assert.ok(Math.abs(r.p(tgt[1]!)[2] - 1700) < 1e-6, `ответная — на высоте источника намертво: ${r.p(tgt[1]!)[2]}`);
   const j = Scene.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
-  assert.deepEqual(j.vcols.get('g1')!.pairs, pairs); assert.equal(j.ties.get(tgt[0]!), src[0]);
-  s.meas = s.meas.filter(m => m.id !== pairs[0]); s.syncCols(); assert.ok(!s.ties.has(tgt[0]!) && s.ties.has(tgt[1]!), 'вектора нет — высота не связана');
+  assert.deepEqual(j.vcols.get('g1')!.pairs, pairs); assert.equal(j.tieOf(tgt[0]!), src[0]);
+  s.meas = s.meas.filter(m => m.id !== pairs[0]); s.syncCols(); assert.ok(!s.tieOf(tgt[0]!) && s.tieOf(tgt[1]!) === src[1], 'вектора нет — высота не связана');
 });

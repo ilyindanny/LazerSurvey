@@ -135,7 +135,7 @@ function stateOf(sc: Scene, id: string, a: 0 | 1 | 2): { m: number | null; head:
 export function colFields(app: App): Field[] {
   const cid = app.selCol(); if (!cid) return [];
   const sc = app.sc, c = sc.cols.get(cid)!, out: Field[] = [], rows = [...c.pts].reverse();
-  for (const a of [0, 1] as const) out.push({ key: `ch${a}`, label: 'шапка', value: c.head[a], set: v => app.setHead(cid, a, v), clear: c.head[a] === null ? undefined : () => app.setHead(cid, a, null) });
+  for (const a of [0, 1] as const) out.push({ key: `ch${a}`, label: `${['синий', 'зелёный'][a]} — всем точкам`, value: c.head[a], set: v => app.setHead(cid, a, v), clear: c.head[a] === null ? undefined : () => app.setHead(cid, a, null) });
   for (const a of [0, 1, 2] as const) for (const id of rows) {
     if (vectorInto(sc, id, a)) continue;
     const { m, head } = stateOf(sc, id, a);
@@ -184,7 +184,8 @@ export function selVCol(app: App): string | undefined {
 
 /**
  * От вертикали cid касанием s по стене: ответная вертикаль, пары, ось — нажатая стрелка, длин нет, ответные ждут этой
- * оси. Выбраны вектор и ответная вертикаль; курсор — в верхней ждущей длине. Ответ — встал.
+ * оси. Там уже стоит вертикаль — ответные в ней (одна на месте). Выбраны вектор и ответная вертикаль; курсор — в
+ * верхней ждущей длине. Ответ — встал.
  */
 export function makeVectorCol(app: App, cid: string, s: Snap, at: number): boolean {
   const fid = faceAt(app, s.q); if (!fid) { app.note('Вектор во всю вертикаль бьёт в стену: коснись стены'); return false; }
@@ -198,13 +199,16 @@ export function makeVectorCol(app: App, cid: string, s: Snap, at: number): boole
     src.forEach((a, k) => {
       const t = tg[k]; if (!t) return;
       const id = app.place({ q: t.q, lines: t.lines }); if (id === a || tpts.includes(id)) return;
-      tpts.push(id); sc.ties.set(id, a); if (app.measured(id, axis) === null) sc.request(id, axis, true);
+      tpts.push(id); if (app.measured(id, axis) === null) sc.request(id, axis, true);
       pairs.push(sc.vector(a, id, axis, null));
     });
     if (!pairs.length) return false;
     gid = sc.newId('g'); sc.vcols.set(gid, { id: gid, pairs, head: null, at, seen: [...c.pts] });
     for (const id of pairs) { const m = vecOf(sc, id); if (m) m.grp = gid; }
-    tcid = sc.newId('c'); sc.cols.set(tcid, { id: tcid, pts: tpts, head: [null, null] });
+    // на одном месте — одна вертикаль (108): там уже стоит (угол меряют с двух сторон) — ответные в неё, по высоте
+    const old = [...sc.cols.values()].find(x => x.id !== cid && x.pts.some(id => tpts.includes(id)));
+    if (old) { for (const id of tpts) if (!old.pts.includes(id)) old.pts.push(id); old.pts.sort((p, q) => toView(f, sc.p(p))[2]! - toView(f, sc.p(q))[2]!); tcid = old.id; }
+    else { tcid = sc.newId('c'); sc.cols.set(tcid, { id: tcid, pts: tpts, head: [null, null] }); }
   });
   if (!done || !app.sc.vcols.has(gid)) return false;
   app.sel = new Set([`g:${gid}`, `c:${tcid}`]); app.snap = null; app.notice = '';
@@ -217,7 +221,7 @@ export function makeVectorCol(app: App, cid: string, s: Snap, at: number): boole
 export function vcolFields(app: App): Field[] {
   const gid = selVCol(app); if (!gid) return [];
   const sc = app.sc, g = sc.vcols.get(gid)!, f = app.frame(), out: Field[] = [];
-  out.push({ key: 'gh', label: 'шапка', value: g.head, set: v => app.setVHead(gid, v), clear: g.head === null ? undefined : () => app.setVHead(gid, null) });
+  out.push({ key: 'gh', label: 'длина — всем парам', value: g.head, set: v => app.setVHead(gid, v), clear: g.head === null ? undefined : () => app.setVHead(gid, null) });
   for (const vid of [...g.pairs].reverse()) {
     const m = vecOf(sc, vid); if (!m || !sc.nodes.has(m.from) || !sc.nodes.has(m.to)) continue;
     out.push({ key: `gl:${vid}`, label: `${Math.round(toView(f, sc.p(m.from))[2]!)}`, value: m.length ?? norm(sub(sc.p(m.to), sc.p(m.from))),
@@ -272,7 +276,7 @@ export function syncVCols(app: App): void {
       const aq = toView(f, sc.p(near.to)), fid = faceAt(app, aq); if (!fid) continue;
       const [t] = columnAt(app.polys(), app.segs(), fid, aq, [z]); if (!t) continue;
       const to = app.place({ q: t.q, lines: t.lines }); if (to === id || ms().some(m => m.to === to)) continue;
-      sc.ties.set(to, id); if (sc.requested(near.to, near.axis)) sc.request(to, near.axis, true);
+      if (sc.requested(near.to, near.axis)) sc.request(to, near.axis, true);
       const vid = sc.vector(id, to, near.axis, null), m = vecOf(sc, vid); if (m) m.grp = g.id;
       g.pairs.push(vid); if (tgt && !tgt.pts.includes(to)) tgt.pts.push(to);
     }

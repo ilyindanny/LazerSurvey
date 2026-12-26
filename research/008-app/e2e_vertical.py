@@ -185,7 +185,7 @@ with sync_playwright() as p:
     S(f"window.__app.sel = new Set(['g:{g['id']}']); window.__app.render()"); pg.click('button[data-act="gdel"]')
     alive = [S(f"window.__app.sc.nodes.has('{n}')") for n in tg]
     check(not S("window.__app.sc.vcols.size") and alive == [False, True, True, False], f'«Убрать вектор» — пустые ответные ушли, со своим остались: {alive}')
-    check(S(f"window.__app.measured('{tg[1]}', 0)") is not None and not S(f"window.__app.sc.ties.has('{tg[1]}')") and not S(f"window.__app.sc.requested('{tg[1]}', 1)"),
+    check(S(f"window.__app.measured('{tg[1]}', 0)") is not None and not S(f"window.__app.sc.tieOf('{tg[1]}')") and not S(f"window.__app.sc.requested('{tg[1]}', 1)"),
           'со своим числом — осталась самостоятельной: число при ней, высота не связана, ожидания вектора нет')
     check(S(f"window.__app.sc.meas.some(m => m.kind === 'vector' && m.to === '{tg[2]}')"), 'в которую бьёт другой вектор — осталась его целью')
     # вектор во всю вертикаль в край стены (102): ответная вертикаль встаёт и на крае
@@ -226,6 +226,18 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
     click(cq, -2, 2)
     check(S("[...window.__app.sel]") == [f"c:{cc['id']}"], 'без кнопки касание по ней сверху — выбрана вертикаль')
+
+    # угол меряют с двух сторон (108): второй вектор во всю вертикаль в тот же край — в ту же ответную вертикаль
+    S("window.__app.show('front'); window.__app.finishAnim()"); center([0, -2000, 1200], 0.15)
+    pg.click('button[data-tool="vector"][data-axis="0"]')
+    pa, pb = V(cc['pts'][0]), V(cc['pts'][1]); click([(pa[k] + pb[k]) / 2 for k in range(3)])
+    nc = len(cols()); click([xmax - 1, -2000, 600], -1, 0)
+    edge = [c2 for c2 in cols() if all(abs(V(n)[0] - xmax) < 1.5 for n in c2['pts'])]
+    ps = [tuple(round(x) for x in V(n)) for c2 in edge for n in c2['pts']]
+    check(len(cols()) == nc and len(edge) == 1 and len(ps) == len(set(ps)), f'у края одна вертикаль, точки не двоятся: {len(edge)}, {ps}')
+    two = [n for n in edge[0]['pts'] if S(f"window.__app.sc.meas.filter(m => m.kind === 'vector' && m.to === '{n}').length") == 2] if edge else []
+    check(len(two) >= 2, f'общие точки — цели обоих векторов: {len(two)}')
+    pg.keyboard.press('Escape')
     check(not errors, f'без ошибок на странице: {errors[:2]}')
     b.close()
 print(f'{sum(ok)} из {len(ok)}')

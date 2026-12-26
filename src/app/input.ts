@@ -338,7 +338,7 @@ export class Input {
     }
     // что держит ось, рука не двигает (068): своё число и высота ответной точки — от её пары (100); по линии, где ось
     // меняется, точка не едет; по стене — едет, ось стоит (не за край)
-    const tie = sc.ties.has(id) && !sc.measuredAxes(id).includes(2), held = [...sc.measuredAxes(id), ...(tie ? [2 as const] : [])];
+    const tie = !!sc.tieOf(id) && !sc.measuredAxes(id).includes(2), held = [...sc.measuredAxes(id), ...(tie ? [2 as const] : [])];
     if (rel && held.some(a => Math.abs(T![a]! - cur[a]!) > SAME_MM)) { g.held = true; app.render(); return; }
     const pinned = tie && Math.abs(T[2]! - cur[2]!) > SAME_MM;
     if (pinned) { T = [T[0]!, T[1]!, cur[2]!]; if (!rel && !surfaceTest(sc, face!)(T)) { g.held = true; app.render(); return; } }

@@ -110,8 +110,11 @@ button.rq .dot.vt.on { background: var(--textPrimary); box-shadow: none; }
 .cgrid .pv .by { float: none; }
 .cgrid .fld.head .pv { color: var(--textMuted); font-weight: 500; }
 .cgrid .fld.wait .pv { box-shadow: inset 0 0 0 1.5px var(--textMuted); }
-.cgrid .fld.head0 .pv { background: transparent; box-shadow: inset 0 0 0 1px var(--cellBg); }
+/* число всем (шапка): видно всегда — ячейка как ячейка, снизу черта: от него столбец */
+.cgrid .fld.head0 .pv { box-shadow: inset 0 -2px 0 var(--textMuted); }
 .cgrid .fld.head0.on .pv { background: var(--focusBg); box-shadow: inset 0 0 0 2px var(--snapGuide); }
+.trow.allrow { padding-bottom: 4px; margin-bottom: 2px; border-bottom: 2px solid var(--cellBg); }
+.fld.head .pv { color: var(--textMuted); }
 .cgrid .cell.vec, .cgrid .cell.none { font-size: 11px; color: var(--textMuted); text-align: center; }
 /* меню карточками (100): инструмент — своя, выбранное — каждое своя, с полоской цвета выбора (как ореол на чертеже) */
 .card { border-radius: 12px; padding: 6px 8px 8px; margin: 6px 0; }

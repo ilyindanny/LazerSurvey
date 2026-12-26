@@ -225,10 +225,9 @@ export function deleteNode(sc: Scene, id: string): { ok: boolean; reason?: strin
   sc.nodes.delete(id); sc.req.delete(id); forgetTies(sc, id);
   return { ok: true };
 }
-/** Узел ушёл — ножки и высоты намертво с ним (093, 100): у кого он был соседкой или источником, те — обычные точки. */
+/** Узел ушёл — ножки с ним (093): у кого он был соседкой, те — обычные точки (высоту намертво даёт вектор — уходит с ним). */
 function forgetTies(sc: Scene, id: string): void {
   sc.stalks.delete(id); for (const [k, m] of [...sc.stalks]) if (m === id) sc.stalks.delete(k);
-  sc.ties.delete(id); for (const [k, m] of [...sc.ties]) if (m === id) sc.ties.delete(k);
 }
 
 /** Удалить грань: её линии остаются, приклеенные к ней объекты становятся свободными. */
@@ -274,7 +273,6 @@ export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
   const rq = (sc.req.get(keep) ?? 0) | (sc.req.get(drop) ?? 0); if (rq) sc.req.set(keep, rq); sc.req.delete(drop);   // запросы — вместе
   sc.stalks.delete(drop); for (const [k, m] of [...sc.stalks]) if (m === drop) { if (k === keep) sc.stalks.delete(k); else sc.stalks.set(k, keep); }
   for (const c of sc.cols.values()) c.pts = [...new Set(c.pts.map(re))];                 // вертикаль — с оставшимся (099)
-  sc.ties.delete(drop); for (const [k, m] of [...sc.ties]) if (m === drop) { if (k === keep) sc.ties.delete(k); else sc.ties.set(k, keep); }
   if (sc.stalks.get(keep) === keep) sc.stalks.delete(keep);
   sc.nodes.delete(drop);
   return true;
