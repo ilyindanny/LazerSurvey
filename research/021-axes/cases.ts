@@ -128,9 +128,9 @@ for (const ortho of [true, false]) {
   for (let i = 0; i < 4; i++) s.face([open[i]!, open[(i + 1) % 4]!, back[(i + 1) % 4]!, back[i]!]);
   s.face(back);
   s.coord(lo[3]!, 1, 1500); s.coord(lo[2]!, 1, 1800);                                     // задний угол — где был, у фронта ещё на 100
-  const Q = solveAxes(s).p, dg = back.map(id => Q.get(id)![1] - s.p(id)[1]);
+  const Q = solveAxes(s).p, dg = back.map(id => Q.get(id)![1] - s.p(id)[1]), dgo = open.map(id => Q.get(id)![1] - s.p(id)[1]);
   if (ortho) row('10. ниша по ортогоналям в развёрнутой стене: дно ровно', 'разброс сдвига дна по g, мм', 1e-6, Math.max(...dg) - Math.min(...dg));
-  else row('10. ниша по стене: поворачивается с ней (пока отчасти)', 'минус разброс сдвига дна по g, мм (≥ 1 — поворачивается)', -1, -(Math.max(...dg) - Math.min(...dg)));
+  else row('10. ниша по стене: поворачивается с ней — дно сдвигается, как его край на стене (111)', 'наибольшая разница сдвигов по g дна и проёма, мм', 1e-6, Math.max(...dg.map((v, k) => Math.abs(v - dgo[k]!))));
   row(`10. … ${ortho ? 'по ортогоналям' : 'по стене'}: высоты и b не тронуты`, 'наибольший сдвиг по b и h, мм', 0, Math.max(moved(s, Q, 0), moved(s, Q, 2)));
 }
 // 11. пары автора (2026-12-19, research/021-axes/pairs): стартовый чертёж и по одному числу. Справа стена f355
@@ -243,6 +243,20 @@ for (const kind of ['одна стена', 'с боковой', 'закрыта�
   const c = [0, 1, 2].map(k => det(A.map((r, i) => r.map((v, j) => (j === k ? B[i]! : v)))) / det(A));
   const off = Math.max(...['n1992', 'n2001', 'n1983'].map(id => { const p = P.get(id)!; return Math.abs(p[1] - (c[0]! + c[1]! * p[0] + c[2]! * p[2])); }));
   row('17. правая стена развёрнута: края балки и верх стены — на её плоскости', 'отход от плоскости через числа стены, мм', 0.01, off);
+}
+// 18. случай автора (2026-12-27, простой): фронт, правая стена поперёк и балка по фронту до неё. Стену отвернули (дальний
+//     угол по g на 1100), потом один раз уточнили его же по b — края балки остаются на плоскости стены
+{
+  const s0 = zoneFromText(JSON.parse(readFileSync(new URL('./author-2026-12-27-beam.json', import.meta.url), 'utf8')).object.zones[0].doc)!.sc;
+  for (const [id, p] of [['n2212', [-400, 900, -130]], ['n2214', [-400, 900, 870]], ['n2232', [20, 900, 870]], ['n2223', [20, 900, 670]]] as const) s0.nodes.get(id)!.p = [...p];
+  s0.meas = []; let s = s0; let worst = 0;
+  const step = (f: (t: Scene) => void) => { f(s); const P = solve(s), t = s.clone(); for (const [id, p] of P) t.nodes.get(id)!.p.splice(0, 3, ...p); s = t;
+    const A = s.p('n2203'), B = s.p('n2212'), wall = (x: number) => A[1] + (x - A[0]) / (B[0] - A[0]) * (B[1] - A[1]);
+    worst = Math.max(worst, ...['n2223', 'n2232', 'n2214'].map(id => Math.abs(s.p(id)[1] - wall(s.p(id)[0])))); };
+  step(t => { t.coord('n2203', 1, 900); t.coord('n2212', 1, 1100); });
+  step(t => t.coord('n2212', 0, -300));
+  step(t => t.coord('n2212', 0, -310));
+  row('18. стену отвернули, потом уточнили угол по b: края балки на стене', 'отход от плоскости стены, мм', 0.01, worst);
 }
 // 9. случайные комнаты: оси не мешают друг другу; повторный пересчёт ничего не меняет; за луч — никто
 {

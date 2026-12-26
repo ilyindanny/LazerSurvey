@@ -1,6 +1,6 @@
 // Точка на грани держится за неё (решения 066, 074): труба, нарисованная на стене, — точки стены; замер двигает стену —
 // труба едет с ней; рука двигает угол стены — нарисованное на ней едет за ней тем же расчётом, что от чисел (089); стена проходит через
-// свои точки и гнутая; сдвинул точку рукой поперёк стены или за край — отпустила, вдоль — нет.
+// свои точки — плоскость через свои числа (111), гнутая — где числа в плоскость не ложатся; сдвинул точку рукой поперёк стены или за край — отпустила, вдоль — нет.
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,24 +59,32 @@ test('тянешь саму точку стены — стена держит е
   assert.ok(!f.inner.includes(pipe[2]!), 'за край — уже не на ней');
 });
 
-test('гнутая стена (точку на ней намерили вне плоскости углов): стена проходит через свои точки, точка — на ней', () => {
-  const { sc, a, b, pipe, wall } = room(); holdOnFaces(sc);
-  sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950);   // углы на месте, точку трубы — на 50 ближе: стена гнётся
-  const { scene } = solve(sc); const f = scene.faces.get(wall)!, s = faceSurface(scene, f);
-  near(scene.p(pipe[0]!)[1], -950, 1e-6, 'точка — по числу');
-  assert.ok(!s.flat && s.ids.includes(pipe[0]!), 'стена гнутая — её поверхность через точки трубы');
-  holdOnFaces(scene); assert.equal(f.inner.length, 4, 'никого не отпустили');
+test('стена — плоскость через свои числа (111): точку намерили вне плоскости углов — стена наклоняется через неё; числа не в одну плоскость — гнётся через замеренную', () => {
+  { const { sc, w, a, b, pipe, wall } = room(); holdOnFaces(sc);
+    sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950);   // низ на месте, точку трубы на 1500 — на 50 ближе
+    const { scene } = solve(sc); const f = scene.faces.get(wall)!, s = faceSurface(scene, f);
+    near(scene.p(pipe[0]!)[1], -950, 1e-6, 'точка — по числу');
+    assert.ok(s.flat, 'стена ровная — наклонилась');
+    for (const id of [...w.top, ...pipe]) near(scene.p(id)[1], -1000 + 50 * scene.p(id)[2] / 1500, 1e-6, `${id} — на плоскости через числа`);
+    holdOnFaces(scene); assert.equal(f.inner.length, 4, 'никого не отпустили'); }
+  { const { sc, w, a, b, pipe, wall } = room(); holdOnFaces(sc);
+    for (const id of [a, b, ...w.top]) sc.coord(id, 1, -1000); sc.coord(pipe[0]!, 1, -950);   // все углы на месте, точка трубы — ближе
+    const { scene } = solve(sc); const f = scene.faces.get(wall)!, s = faceSurface(scene, f);
+    near(scene.p(pipe[0]!)[1], -950, 1e-6, 'точка — по числу');
+    assert.ok(!s.flat && s.ids.includes(pipe[0]!), 'стена гнутая — её поверхность через замеренную точку');
+    for (const id of pipe.slice(1)) assert.ok(scene.p(id)[1] > -1000 && scene.p(id)[1] < -980, `${id} — на плоскости через числа стены: ${scene.p(id)[1]}`);
+    holdOnFaces(scene); assert.equal(f.inner.length, 4, 'никого не отпустили'); }
 });
 
-test('гнутую стену потянули за угол — точки едут за ней, замеренная держит; предмет на стене едет целиком', () => {
+test('наклонённую числами стену потянули за угол — точки едут за ней, замеренная держит; предмет на стене едет целиком', () => {
   const { sc, w, a, b, pipe, wall } = room();
   // кубик 200 × 200 × 200 стоит на стене задней гранью (её углы — точки стены)
   const back = [[600, 1000], [800, 1000], [800, 1200], [600, 1200]].map(([x, z]) => sc.node([x!, -1000, z!]));
   const front = back.map(id => sc.node([sc.p(id)[0], -800, sc.p(id)[2]]));
   sc.face(back); sc.face(front); for (let k = 0; k < 4; k++) sc.face([back[k]!, back[(k + 1) % 4]!, front[(k + 1) % 4]!, front[k]!]);
   holdOnFaces(sc); assert.ok(back.every(id => sc.faces.get(wall)!.inner.includes(id)), 'кубик стоит на стене');
-  sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950); const bent = solve(sc).scene;   // стена гнутая
-  assert.ok(!faceSurface(bent, bent.faces.get(wall)!).flat, 'стена гнутая');
+  sc.coord(a, 1, -1000); sc.coord(b, 1, -1000); sc.coord(pipe[0]!, 1, -950); const bent = solve(sc).scene;   // стена наклонилась
+  near(bent.p(w.top[0]!)[1], -1000 + 50 * 2700 / 1500, 1e-6, 'стена наклонилась через числа');
   bent.meas = bent.meas.filter(m => m.kind !== 'coord' || m.node !== b);   // угол b — без числа: его потянут рукой
   const p1 = bent.p(pipe[1]!)[1]!, follow = followOf(bent, [b, w.top[1]!]), b0 = [...bent.p(back[1]!)];
   bent.moveNode(b, [3000, -1300, 0]); bent.moveNode(w.top[1]!, [3000, -1300, 2700]); follow();
