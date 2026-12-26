@@ -55,6 +55,16 @@ test('3D: над точкой — ось высоты по шагу; вдоль 
   assert.equal(snap3d(cam, B, nodes, [wall], pn.x, pn.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!.node, 'n', 'стоящий узел — первым');
 });
 
+test('3D: по оси от точки — упёрлась в стену у курсора: там, на стене (089)', () => {
+  const cam: Cam = { yaw: -0.5, pitch: 0.4, s: 0.2, cx: 500, cy: 400 }; const B = basis(cam);
+  const from: V3 = [1000, -500, 1000]; const sc = (q: V3) => project(cam, B, q);
+  const wall = { id: 'w', pts: [[0, -2000, 0], [3000, -2000, 0], [3000, -2000, 2500], [0, -2000, 2500]] as V3[] };
+  const hit = sc([1000, -2000, 1000]); const s = snap3d(cam, B, [], [wall], hit.x + 2, hit.y + 1, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
+  assert.equal(s.kind, 'face'); assert.equal(s.axis, 1); nearV(s.q, [1000, -2000, 1000], 1e-6, 'точка, где ось вглубь упёрлась в стену');
+  const mid = sc([1000, -1300, 1000]); const m = snap3d(cam, B, [], [wall], mid.x, mid.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
+  assert.equal(m.kind, 'axis'); nearV(m.q, [1000, -1300, 1000], 1e-6, 'не у стены — по оси, по шагу');
+});
+
 test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят', () => {
   const sc = new Scene(); const z = sc.node([0, 0, 0]);
   const a = sc.node([1000, 0, 0]), c = sc.node([1000, 1000, 0]); sc.line(z, a); sc.line(a, c);

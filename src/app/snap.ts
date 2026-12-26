@@ -2,7 +2,7 @@
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { clipPoly, clipSeg, newell, NEAR_MM, project, ray, unproject, type Basis, type Cam } from './camera.ts';
 import { triangulate } from '../engine/surface.ts';
-import { SAME_MM, faceFrame, flatness, to2 } from '../engine/scene.ts';
+import { SAME_MM, faceFrame, flatness, inPolygon, to2 } from '../engine/scene.ts';
 
 export interface Pt { id: string; q: V3 }
 export interface Seg { id: string; a: V3; b: V3 }
@@ -253,7 +253,7 @@ export const NEAR = -1e9;
 
 /**
  * 3D: стоящий узел; от предыдущей точки — по оси (вдоль, вглубь, высота), если курсор у её следа на экране: там, где
- * ось пересекла линию чертежа (у курсора), иначе длина — до уровня опорной точки, если курсор у него, иначе по шагу;
+ * ось пересекла линию чертежа или упёрлась в стену (у курсора), иначе длина — до уровня опорной точки, если курсор у него, иначе по шагу;
  * иначе — на грани под курсором; иначе — на уровне предыдущей точки (если смотришь почти горизонтально — на вертикали
  * лицом к тебе). На грани и на уровне — носители (onPlane) в пространстве: линии, лежащие в этой плоскости, опорные
  * по направлениям чертежа, шаг сетки по осям мира в плоскости. Из узлов у курсора — тот, к которому линия от предыдущей
@@ -282,7 +282,15 @@ export function snap3d(cam: Cam, B: Basis, nodes: Pt[], faces: Poly[], x: number
         if (s < -1e-9 || s > 1 + 1e-9 || Math.abs(t) < 0.5 || norm(sub(q, add(l.a, scale(u, s)))) > 0.5) continue;
         const p = scr(q), d = px(p, at); if (p.z > NEAR_MM && d <= linePx && (!hit || d < hit.d)) hit = { q, d };
       }
-      if (hit) { const on = through(hit.q, segs); return { q: hit.q, kind: 'line', axis: b.k, lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, kind: 'on' as const })), guides: [] }; }
+      let wall: { q: V3; d: number } | null = null;               // ось упёрлась в стену у курсора — там (089): луч как прострел
+      for (const F of faces) for (const pts of F.parts ?? pieces(F.pts)) {
+        const nn = unit(newell(pts)), den = dot(nn, e); if (Math.abs(den) < 1e-6) continue;
+        const t = dot(nn, sub(pts[0]!, from)) / den; if (Math.abs(t) < 0.5) continue;
+        const q = add(from, scale(e, t)), fr = faceFrame(pts); if (!inPolygon(to2(fr, q), pts.map(v => to2(fr, v)))) continue;
+        const p = scr(q), d = px(p, at); if (p.z > NEAR_MM && d <= linePx && (!wall || d < wall.d)) wall = { q, d };
+      }
+      if (hit && (!wall || hit.d <= wall.d + 0.5)) { const on = through(hit.q, segs); return { q: hit.q, kind: 'line', axis: b.k, lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, kind: 'on' as const })), guides: [] }; }
+      if (wall) { const on = through(wall.q, segs); return { q: wall.q, kind: 'face', axis: b.k, guides: [], ...(on.length ? { lines: on.map(l => l.id), hl: on.map(l => ({ a: l.a, b: l.b, kind: 'on' as const })) } : {}) }; }
       let ref: V3 | null = null, dr = Infinity;
       for (const R of opts.refs) {                                    // длина до уровня опорной точки по этой оси
         const tR = R[b.k] - from[b.k], pR = scr(add(from, scale(e, tR))), d = px(pR, at);
