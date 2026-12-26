@@ -750,7 +750,7 @@
       "id": "T060",
       "owner": "builder",
       "status": "todo",
-      "title": "Отправить на GitHub (088: вектор-отрезок, три стрелки)",
+      "title": "Отправить на GitHub (088: вектор-отрезок, три стрелки; серое число у ждущей)",
       "do": "Как T059 (если T059 ещё не отправлен — одним push со всем). git status (чисто; .git/stale-* можно удалить), git push --follow-tags origin main, дождаться Actions (Pages) — зелёные. Ветку agent-snap-013 не отправлять. Если сборка или проверка упала — не чинить, записать в plan/progress.md.",
       "read": [
         "CLAUDE.md"
