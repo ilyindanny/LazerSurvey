@@ -73,9 +73,9 @@ with sync_playwright() as p:
     check('поле' in lab, f'число снова от поля: {lab}')
     pg.keyboard.press('Control+z')
     check(S("window.__app.sc.meas.length") == 2, 'Ctrl+Z — замер вернулся')
-    # «Удалить» в образмерке — все замеры точки (числа удаляются там, где живут), чертёж цел
+    # «Удалить» в образмерке — с угла чертежа все замеры точки (числа удаляются там, где живут), чертёж цел (094)
     sel(f'n:{top}'); n0 = S("window.__app.sc.nodes.size"); pg.keyboard.press('Delete')
-    check(S("window.__app.sc.meas.length") == 1 and S("window.__app.sc.nodes.size") == n0 and 'Снято замеров: 1' in (S("window.__app.notice") or ''), f'«Удалить» в образмерке снял замер верха, чертёж цел: {S("window.__app.notice")}')
+    check(S("window.__app.sc.meas.length") == 1 and S("window.__app.sc.nodes.size") == n0 and 'замеров 1' in (S("window.__app.notice") or ''), f'«Удалить» в образмерке снял замер верха, чертёж цел: {S("window.__app.notice")}')
     sel(f'n:{c}'); enter(f'm{kd}', '')
     check(S("window.__app.sc.meas.length") == 0, 'замеров не осталось')
     # теперь рукой — и вглубь

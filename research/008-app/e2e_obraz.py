@@ -108,6 +108,18 @@ with sync_playwright() as p:
     check(not has_fov(), 'прямой вид — без перспективы, поля нет')
     pg.screenshot(path=f'{OUT}/obraz.png')
 
+    # «Удалить» в образмерке (094): точка с запросом на линии уходит сама, линия срастается; с угла снимается запрос
+    S("window.__app.show('front'); window.__app.finishAnim()"); center([0, -2000, 1000], 0.15); S("window.__app.sel.clear(); window.__app.render()")
+    pg.click('button[data-tool="pb"]'); click([-900, -2000, 0], 3, -2); r = sel1(); pg.keyboard.press('Escape'); S("window.__app.setTool(null); window.__app.render()")
+    L0 = count('lines'); S(f"window.__app.sel = new Set(['n:{r}']); window.__app.render()")
+    check(r and req(r, 0) and S("!document.querySelector('button[data-act=\"delete\"]').disabled"), 'точка с запросом на линии — «Удалить» есть')
+    pg.click('button[data-act="delete"]')
+    check(not S(f"window.__app.sc.nodes.has('{r}')") and count('lines') == L0 - 1, 'ушла, линия под ней срослась')
+    pg.keyboard.press('Control+z'); check(S(f"window.__app.sc.nodes.has('{r}')") and req(r, 0), 'Ctrl+Z — вернулась с запросом')
+    cn = S("window.__app.z.walls[0] ? window.__app.sc.faces.get(window.__app.z.walls[0].faces[0]).loop[0] : null")
+    S(f"window.__app.sc.req.set('{cn}', 4); window.__app.sel = new Set(['n:{cn}']); window.__app.render()"); pg.click('button[data-act="delete"]')
+    check(S(f"window.__app.sc.nodes.has('{cn}')") and not req(cn, 2), 'угол стены: запрос снят, угол стоит')
+
     check(not errors, f'без ошибок на странице: {errors[:2]}')
     b.close()
 print(f'{sum(ok)} из {len(ok)}')

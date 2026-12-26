@@ -720,28 +720,34 @@ export class App {
     return { cells: flatCells(this.sc, ls), bent: !!loop && flatness(loop.map(id => this.sc.p(id))) > SAME_MM };
   }
 
-  /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — замеры выбранных точек (069). */
+  /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — векторы и точки (их числа, запросы). */
   deletable(): boolean {
-    if (!this.arch) return [...this.sel].some(k => k.startsWith('v:') && this.exists(k)) || this.selIds('n').some(id => this.orphan(id) || !!healable(this.sc, id) || this.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)));
+    if (!this.arch) return [...this.sel].some(k => k.startsWith('v:') && this.exists(k)) || this.selIds('n').some(id => this.ownPoint(id) || this.sc.req.has(id) || this.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)));
     return [...this.sel].some(k => this.exists(k) && k !== LASER_KEY);
   }
+  /** Точка образмерки (094): без линий (на стене, от вектора, на ножке) или только делит прямую — «Удалить» уносит её саму. */
+  ownPoint(id: string): boolean { return this.orphan(id) || (this.sc.rels.some(r => r.kind === 'on' && r.a === id) && !!healable(this.sc, id, true)); }
 
   /**
    * Удалить (069). В архитектуре — выбранное и то, что на нём висело (концы ушедших линий без линий и граней), вместе с
-   * их замерами: в меню сказано, сколько замеров ушло, Ctrl+Z вернёт. В образмерке чертёж не трогается — снимаются
-   * замеры выбранных точек (числа удаляются там, где живут), и пересчёт.
+   * их замерами: в меню сказано, сколько замеров ушло, Ctrl+Z вернёт. В образмерке чертёж не трогается (094): точка
+   * образмерки уходит целиком — с числами, запросами и векторами (на прямой — прямая срастается); с узла чертежа (угол,
+   * конец линии) снимается всё замерное — числа, запросы, векторы; выбранный вектор уходит. Пересчёт — один шаг отмены.
    */
   deleteSelected(): void {
     if (!this.sel.size) return;
-    if (!this.arch) {                                                // чертёж цел: уходят векторы, точки образмерки, замеры точек
-      // точка без линий (от вектора) уходит с замерами; пустая на прямой — срастается; у остальных снимаются замеры
-      const vs = [...this.sel].filter(k => k.startsWith('v:') && this.exists(k)).map(k => k.slice(2)), ps = this.selIds('n');
-      const lone = ps.filter(id => this.orphan(id)), heal = ps.filter(id => !!healable(this.sc, id));
-      if (!vs.length && !lone.length && !heal.length) { this.unmeasurePoints(ps); return; }
-      const rest = ps.filter(id => !lone.includes(id)), has = (m: Meas) => vs.includes(m.id) || (m.kind === 'coord' ? rest.includes(m.node) : rest.includes(m.from) || rest.includes(m.to));
-      const nm = this.sc.meas.filter(has).length; this.sel.clear(); this.notice = '';
-      this.recount(() => { for (const id of lone) deleteNode(this.sc, id); for (const id of heal) healNode(this.sc, id); this.sc.meas = this.sc.meas.filter(m => !has(m)); });
-      const np = lone.length + heal.length, said = [np ? `точек ${np}` : '', vs.length ? `векторов ${vs.length}` : '', nm - vs.length > 0 ? `замеров ${nm - vs.length}` : ''].filter(Boolean).join(', ');
+    if (!this.arch) {
+      const sc = this.sc, vs = [...this.sel].filter(k => k.startsWith('v:') && this.exists(k)).map(k => k.slice(2)), ps = this.selIds('n');
+      const own = ps.filter(id => this.ownPoint(id)), rest = ps.filter(id => !own.includes(id));
+      const has = (m: Meas) => vs.includes(m.id) || (m.kind === 'coord' ? ps.includes(m.node) : ps.includes(m.from) || ps.includes(m.to));
+      const nm = sc.meas.filter(has).length, nr = rest.filter(id => sc.req.has(id)).length, nv = sc.meas.filter(m => m.kind === 'vector' && has(m)).length;
+      if (!own.length && !nm && !nr) { this.note(ps.length ? 'У выбранного ни чисел, ни запросов; чертёж удаляется в «Архитектуре»' : 'В образмерке «Удалить» — точки и векторы; чертёж удаляется в «Архитектуре»'); return; }
+      this.sel.clear(); this.notice = '';
+      this.recount(() => {
+        sc.meas = sc.meas.filter(m => !has(m)); for (const id of rest) sc.req.delete(id);
+        for (const id of own) { if (this.orphan(id)) deleteNode(sc, id); else healNode(sc, id, true); }
+      });
+      const said = [own.length ? `точек ${own.length}` : '', nv ? `векторов ${nv}` : '', nm - nv > 0 ? `замеров ${nm - nv}` : '', nr ? `запросов ${nr}` : ''].filter(Boolean).join(', ');
       if (!this.notice) this.note(`Удалено: ${said}. Ctrl+Z — вернуть`);
       return;
     }
@@ -762,13 +768,6 @@ export class App {
     if (lost > 0) say.push(`Вместе с удалённым ушли замеры: ${lost}. Ctrl+Z — вернуть`);
     if (say.length) this.note(say.join('; '));
     this.render();
-  }
-  /** Снять все замеры точек (069): координаты и векторы с ними; пересчёт — один шаг отмены. */
-  unmeasurePoints(ids: string[]): void {
-    const has = (m: Meas) => (m.kind === 'coord' ? ids.includes(m.node) : ids.includes(m.from) || ids.includes(m.to)), n = this.sc.meas.filter(has).length;
-    if (!n) { this.note(ids.length ? 'У выбранного замеров нет' : 'В образмерке «Удалить» снимает замеры точек — выбери точку; чертёж удаляется в «Архитектуре»'); return; }
-    this.notice = ''; this.recount(() => { this.sc.meas = this.sc.meas.filter(m => !has(m)); });
-    if (!this.notice) this.note(`Снято замеров: ${n}. Ctrl+Z — вернуть`);
   }
   /** Узел ничего не держит: ни линий, ни граней, ни объекта — висел на удалённом или поставлен вектором (точка образмерки). */
   orphan(id: string): boolean {

@@ -60,9 +60,13 @@ function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] 
  * точки, стоявшие на его половинах, — на сросшейся линии. Так после
  * слияния граней уходит угол, который делил плоскость. Ответ — сросли.
  */
-export function healNode(sc: Scene, id: string): boolean {
-  const ls = healable(sc, id); if (!ls) return false;
-  unsplit(sc, id, ls); sc.rels = sc.rels.filter(r => r.a !== id); sc.nodes.delete(id);
+export function healNode(sc: Scene, id: string, own = false): boolean {
+  const ls = healable(sc, id, own); if (!ls) return false;
+  unsplit(sc, id, ls); sc.rels = sc.rels.filter(r => r.a !== id);
+  for (const f of sc.faces.values()) f.inner = f.inner.filter(n => n !== id);
+  sc.meas = sc.meas.filter(m => (m.kind === 'coord' ? m.node !== id : m.from !== id && m.to !== id));
+  sc.req.delete(id); sc.stalks.delete(id); for (const [k, m] of [...sc.stalks]) if (m === id) sc.stalks.delete(k);
+  sc.nodes.delete(id);
   return true;
 }
 /**
@@ -90,14 +94,17 @@ function unsplit(sc: Scene, id: string, ls: [Line, Line]): void {
   sc.rels = sc.rels.map(r => (r.kind === 'on' && r.a !== id && (r.from === id || r.to === id) ? onAZ(r) : r));
 }
 
-/** Узел срастается (healNode): ничего не держит и только делит прямую — его две линии; иначе null. */
-export function healable(sc: Scene, id: string): [Line, Line] | null {
+/**
+ * Узел срастается (healNode): ничего не держит и только делит прямую — его две линии; иначе null. own — точку удаляют
+ * саму (образмерка, 094): её замеры, запросы и место на грани уходят с ней, смотрим только, делит ли она прямую.
+ */
+export function healable(sc: Scene, id: string, own = false): [Line, Line] | null {
   if (!sc.nodes.has(id)) return null;
   if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return null;
   // своя связь «на линии» не держит ничего сверх того, что точка на прямой; чужие «на линии» с концом в ней переходят на
   // сросшуюся линию (как при разрезе — на половину)
-  if (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)) || sc.req.has(id)) return null;   // замер или запрос — точка нужна
-  if ([...sc.faces.values()].some(f => f.inner.includes(id))) return null;
+  if (!own && (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)) || sc.req.has(id))) return null;   // замер или запрос — точка нужна
+  if (!own && [...sc.faces.values()].some(f => f.inner.includes(id))) return null;
   const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id); if (ls.length !== 2) return null;
   const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string];
   const pa = sc.p(A), pz = sc.p(Z), p = sc.p(id), u = sub(pz, pa), L2 = dot(u, u), t = L2 > 1e-12 ? dot(sub(p, pa), u) / L2 : -1;
