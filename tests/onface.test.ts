@@ -104,3 +104,16 @@ test('стену опустили ниже трубы — точки за кра
   const inner = sc.faces.get(wall)!.inner;
   assert.ok(inner.includes(pipe[0]!) && !inner.includes(pipe[3]!) && !inner.includes(line[0]!), 'что выше нового верха — уже не на стене');
 });
+
+test('угол стены рукой туда-сюда (автор 2026-12-26): квадрат на стене держит ширину и высоту, едет только по глубине и стоит на стене; угол вернули — квадрат на месте', () => {
+  const sc = newScene(); const C = [[-100, -130], [900, -130], [900, 870], [-100, 870]].map(([g, h]) => sc.node([100, g!, h!]));
+  C.forEach((c, i) => sc.line(c, C[(i + 1) % 4]!)); const f = sc.face(C);
+  const sq = [[200, 670], [200, 270], [600, 270], [600, 670]].map(([g, h]) => sc.pointOnFaceAt(f, [100, g!, h!]));
+  sq.forEach((p, i) => sc.line(p, sq[(i + 1) % 4]!));
+  const drag = (b: number) => { const go = followOf(sc, [C[2]!]); const p = [...sc.p(C[2]!)] as V3; p[0] = b; sc.moveNode(C[2]!, p); go(); };
+  for (const b of [300, 0, 250, 50, 200]) {
+    drag(b);
+    sq.forEach((id, k) => { near(sc.p(id)[1], [200, 200, 600, 600][k]!, 1e-9, 'ширина держится'); near(sc.p(id)[2], [670, 270, 270, 670][k]!, 1e-9, 'высота держится'); });
+  }
+  drag(100); sq.forEach(id => near(sc.p(id)[0], 100, 1e-9, 'стена снова ровная — квадрат на ней'));
+});

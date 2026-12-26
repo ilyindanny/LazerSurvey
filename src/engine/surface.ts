@@ -133,11 +133,11 @@ const onSeg = (q: [number, number], a: [number, number], b: [number, number]): b
 export function offsetFrom(sc: Scene, f: Face, p: V3): number { const fr = faceFrame(f.loop.map(id => sc.p(id))); return dot(sub(p, fr.o), fr.n); }
 
 /**
- * Рука двигает узлы moving: точки граней, у которых двигается угол, и предметы, стоящие на них своими точками, держат
- * своё место на грани и едут за ней поперёк неё — сдвиг узла по нормали грани (как она стояла до руки) — доли сдвигов
- * углов по ней (средние значения по месту узла в плоскости грани). Вдоль грани ничего не едет: рукой двигается только
- * то, что взял (065), а нарисованное на стене остаётся на стене. Ответ — «поставить по углам»: звать после каждого
- * сдвига руки. Замеренные оси узлов держат числа (moveNode); связи «на линии» остаются.
+ * Рука двигает узлы moving: точки граней, у которых двигается угол, и предметы, стоящие на них своими точками, едут за
+ * гранью по одной оси — той, поперёк которой грань стоит (к которой ближе её нормаль); две другие координаты держат
+ * (084). Место по этой оси — с грани: доли её углов по месту точки в двух других осях; точка, которую рука не отводила
+ * от грани, встаёт на неё, отведённая (купол, перед кубика) — держит свой отступ. Ответ — «поставить по углам»: звать
+ * после каждого сдвига руки. Замеренные оси узлов держат числа (moveNode); связи «на линии» остаются.
  */
 export function followOf(sc: Scene, moving: Iterable<string>): () => void {
   const M = new Set(moving), taken = new Set(M);
@@ -149,23 +149,29 @@ export function followOf(sc: Scene, moving: Iterable<string>): () => void {
   for (const r of sc.rels) if (r.kind === 'on') { join(r.a, r.from); join(r.a, r.to); }
   const piece = new Map<string, string[]>(); for (const id of sc.nodes.keys()) { const r = find(id); if (!piece.has(r)) piece.set(r, []); piece.get(r)!.push(id); }
   const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes));
-  const rules: { id: string; loop: string[]; w: number[]; n: V3 }[] = [];
+  // ось, поперёк которой стоит грань (к которой ближе её нормаль, 084): по ней точка и едет, две другие держит
+  const rules: { id: string; loop: string[]; a: number; ax: [number, number]; off: number }[] = [];
+  const two = (a: number) => [0, 1, 2].filter(k => k !== a) as [number, number], at2 = (p: V3, ax: [number, number]): [number, number] => [p[ax[0]]!, p[ax[1]]!];
+  const onWall = (loop: string[], a: number, ax: [number, number], p: V3) => { const w = mvc(loop.map(c => at2(sc.p(c), ax)), at2(p, ax)); return loop.reduce((t, c, k) => t + w[k]! * sc.p(c)[a]!, 0); };
   for (const f of sc.faces.values()) {
     if (f.obj || !f.loop.some(id => M.has(id))) continue;
-    const P = f.loop.map(id => sc.p(id)), fr = faceFrame(P), P2 = P.map(p => to2(fr, p)), own = find(f.loop[0]!);
-    const follow = (id: string) => { if (taken.has(id) || objN.has(id) || !sc.nodes.has(id)) return; taken.add(id); rules.push({ id, loop: f.loop, w: mvc(P2, to2(fr, sc.p(id))), n: fr.n }); };
+    const n = faceFrame(f.loop.map(id => sc.p(id))).n, a = [0, 1, 2].reduce((b, k) => (Math.abs(n[k]!) > Math.abs(n[b]!) ? k : b), 0), ax = two(a), own = find(f.loop[0]!);
+    // отступ от грани по этой оси: у точки, которую рука не отводила, — ноль (стоит на грани и встанет на неё снова)
+    const follow = (id: string) => {
+      if (taken.has(id) || objN.has(id) || !sc.nodes.has(id)) return; taken.add(id);
+      const p = sc.p(id); let off = p[a]! - onWall(f.loop, a, ax, p); if (Math.abs(off) <= SAME_MM) off = 0;
+      rules.push({ id, loop: f.loop, a, ax, off });
+    };
     for (const id of f.inner) follow(id);
     for (const id of f.inner) {                                     // предмет на грани — весь, если рука его не взяла
       const r = find(id); if (r === own) continue; const ns = piece.get(r) ?? [];
       if (!ns.some(n => M.has(n))) ns.forEach(follow);
     }
   }
-  const start = new Map<string, V3>();
-  for (const r of rules) for (const id of [r.id, ...r.loop]) if (!start.has(id)) start.set(id, [...sc.p(id)] as V3);   // копия: moveNode меняет на месте
   return () => {
     for (let pass = 0; pass < 2; pass++) for (const r of rules) {    // угол грани сам может ехать за другой гранью
-      let d = 0; r.loop.forEach((c, k) => { d += r.w[k]! * dot(sub(sc.p(c), start.get(c)!), r.n); });
-      const to = add(start.get(r.id)!, scale(r.n, d)); if (norm(sub(to, sc.p(r.id))) > 1e-9) sc.moveNode(r.id, to, true);
+      const p = sc.p(r.id), v = onWall(r.loop, r.a, r.ax, p) + r.off;
+      if (Math.abs(v - p[r.a]!) > 1e-9) { const to = [...p] as V3; to[r.a] = v; sc.moveNode(r.id, to, true); }
     }
   };
 }
