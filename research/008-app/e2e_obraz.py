@@ -1,6 +1,8 @@
-"""Образмерка: точка на линии касанием и меню вида (решение 086). Сервер на 5173, затем python3 e2e_obraz.py [папка].
-Автор 2026-12-26: касание рядом с линией — точка на ней (линия ломается, в DXF — узел), как в «Архитектуре», но одним
-касанием; касание по пустому месту, когда ничего не выбрано, — меню вида (перспектива); у точек «Перспективы» нет."""
+"""Образмерка: кнопки точек, точка скользит, вектор от линии, меню вида (решения 086, 087). Сервер на 5173, затем
+python3 e2e_obraz.py [папка]. Автор 2026-12-26: три кнопки без подписей — синяя, зелёная, сиреневая; нажатый цвет — ось;
+касание по точке, у линии, по стене — точка ждёт замера, курсор в её числе; другой цвет — вторая ось; без кнопки
+точка не ставится. Поставленную точку тянешь — едет по своей линии или стене, пока число не держит. Вектор — и от
+линии: на пятке встаёт точка. По пустому месту, когда ничего не выбрано, — меню вида; у точек «Перспективы» нет."""
 import sys, json
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -14,45 +16,78 @@ with sync_playwright() as p:
     S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
     at = lambda q: S(f"window.__scr({json.dumps(q)})")
     def center(q, s): S(f"(() => {{ const a = window.__app; a.cam.s = {s}; const B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = a.cam.px - a.cam.s*d(q, B.r); a.cam.cy = a.cam.py + a.cam.s*d(q, B.u); a.render(); }})()")
-    def click(q): x, y = at(q); pg.mouse.click(x, y)
-    node_at = lambda q: S(f"[...window.__app.sc.nodes.keys()].find(id => Math.hypot(...window.__v(id).map((v, k) => v - {json.dumps(q)}[k])) < 0.6) || null")
+    def click(q, dx=0, dy=0): x, y = at(q); pg.mouse.click(x + dx, y + dy)
+    def drag(q0, q1):
+        x0, y0 = at(q0); x1, y1 = at(q1); pg.mouse.move(x0, y0); pg.mouse.down()
+        for k in range(1, 9): pg.mouse.move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8)
+        pg.mouse.up()
     count = lambda what: S(f"window.__app.sc.{what}.size")
+    sel1 = lambda: S("(() => { const k = [...window.__app.sel][0] || ''; return k.startsWith('n:') ? k.slice(2) : null; })()")
+    V = lambda nid: S(f"window.__v('{nid}')")
+    req = lambda nid, a: S(f"window.__app.sc.requested('{nid}', {a})")
     has_fov = lambda: S("document.querySelectorAll('button.fld[data-key=\"fov\"]').length") == 1
+    inner = lambda nid: S(f"[...window.__app.sc.faces.values()].some(f => f.inner.includes('{nid}'))")
 
     # две стены на плане
     pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)
     for q in ([-1500, 0, 0], [-1500, -2000, 0], [1500, -2000, 0]): click(q)
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")
+
+    # образмерка: три круглые кнопки точек и «Вектор»; без кнопки касание у линии точки не ставит
+    pg.click('button[data-act="arch"]')
+    dots = S("[...document.querySelectorAll('#top button.dotb')].map(b => b.dataset.tool + ':' + b.textContent.trim())")
+    check(dots == ['pb:', 'pg:', 'ph:'], f'три круглые кнопки без подписей: {dots}')
+    S("window.__app.show('front'); window.__app.finishAnim()"); center([0, -2000, 1000], 0.15)
     n0, l0 = count('nodes'), count('lines')
+    click([300, -2000, 0], 3, -2)
+    check(count('nodes') == n0, 'без кнопки точки касание у линии точку не ставит')
 
-    # архитектура: одно касание у линии — выбирает линию, точки не ставит
-    click([0, -2000, 0])
-    check(count('nodes') == n0 and S("[...window.__app.sel][0] || ''").startswith('l:'), 'в «Архитектуре» касание у линии — выбор линии, не точка')
+    # синяя: касание у нижней линии — точка на ней, ждёт синего, курсор в её синем числе
+    pg.click('button[data-tool="pb"]'); click([300, -2000, 0], 3, -2)
+    a = sel1(); pa = V(a) if a else [0, 0, 99]
+    check(a and count('nodes') == n0 + 1 and abs(pa[1] + 2000) < 1e-6 and abs(pa[2]) < 1e-6, f'синей у линии — точка на линии: {pa}')
+    check(count('lines') == l0 + 1, 'линия поделилась (в DXF — узел)')
+    check(req(a, 0) and S("window.__app.edit.key") == 'm0', 'точка ждёт синего, курсор в синем числе')
+    check(S("window.__app.tool") == 'pb', 'кнопка остаётся нажатой')
+    # тронул в меню зелёное число — горит зелёная
+    pg.click('button.fld[data-key="m1"]'); check(S("window.__app.tool") == 'pg', 'тронул зелёное число — подсветка на зелёной кнопке')
+    pg.keyboard.press('Escape')
+    # по стене дальше от линий — точка на стене, без линий
+    pg.click('button[data-tool="pg"]') if S("window.__app.tool") != 'pg' else None
+    click([-600, -2000, 1200]); w = sel1(); pw = V(w) if w else [0, 0, 0]
+    check(w and inner(w) and abs(pw[1] + 2000) < 1e-6 and req(w, 1), f'зелёной по стене — точка на стене, ждёт зелёного: {pw}')
+    # та же точка синей — вторая ось, двухцветная
+    pg.click('button[data-tool="pb"]'); click(pw)
+    check(sel1() == w and req(w, 0) and req(w, 1), 'та же точка синей — ждёт и синего, и зелёного')
 
-    # образмерка на плане: касание у стены — как в «Архитектуре» двойным: новый угол змейки ребром (низ и верх)
-    pg.click('button[data-act="arch"]'); S("window.__app.sel.clear(); window.__app.render()")
-    click([-1500, -1000, 0])
-    check(count('nodes') == n0 + 2, f'на плане касание у стены — угол ребром: {count("nodes") - n0} точки')
-    n0, l0 = count('nodes'), count('lines')
-    # спереди: касание у нижней линии фронтальной стены — точка на ней, выбрана, с числами
-    S("window.__app.sel.clear(); window.__app.show('front'); window.__app.finishAnim()"); center([0, -2000, 1000], 0.15)
-    x, y = at([300, -2000, 0]); pg.mouse.click(x + 3, y - 2)                     # чуть мимо — к линии прилипает
-    nid = S("(() => { const k = [...window.__app.sel][0] || ''; return k.startsWith('n:') ? k.slice(2) : null; })()")
-    check(nid is not None and count('nodes') == n0 + 1, f'в образмерке касание у линии — новая точка, выбрана: {nid}')
-    p = S(f"window.__v('{nid}')") if nid else [0, 0, 99]
-    check(abs(p[1] + 2000) < 1e-6 and abs(p[2]) < 1e-6, f'точка на самой линии: {p}')
-    check(count('lines') == l0 + 1, 'линия поделилась точкой (в DXF — узел)')
-    check(S("document.querySelectorAll('button.fld[data-key^=\"m\"]').length") == 3, 'у новой точки — три числа')
-    check(not has_fov(), 'у точки поля «Перспектива» нет')
-    # касание по этой же точке — она, новой не встаёт
-    click(p); check(count('nodes') == n0 + 1 and S("[...window.__app.sel][0]") == f'n:{nid}', 'касание по точке — она сама, новой нет')
+    # скольжение: точку на стене тянешь — по стене; точку на линии — по линии
+    pg.keyboard.press('Escape'); S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
+    drag(pw, [-200, -2000, 900]); q = V(w)
+    check(inner(w) and abs(q[1] + 2000) < 1e-6 and abs(q[0] + 200) < 2 and abs(q[2] - 900) < 2, f'точку на стене потянул — едет по стене: {q}')
+    drag(pa, [700, -2000, 300]); q = V(a)
+    check(abs(q[1] + 2000) < 1e-6 and abs(q[2]) < 1e-6 and abs(q[0] - 700) < 2, f'точку на линии потянул — едет по линии, не вверх: {q}')
+    check(count('lines') == l0 + 1, 'линия та же, точка на ней')
+    # замерил вдоль линии — по линии не едет: число держит
+    g_abs = S(f"Math.abs(window.__app.sc.p('{a}')[1])")                       # вдоль линии — зелёная ось лазера
+    S(f"window.__app.sel = new Set(['n:{a}']); window.__app.render()"); pg.click('button.fld[data-key="m1"]'); pg.keyboard.type(str(round(g_abs) + 50)); pg.keyboard.press('Enter')
+    q1 = V(a); drag(q1, [q1[0] - 400, q1[1], q1[2]]); q2 = V(a)
+    check(abs(q2[0] - q1[0]) < 1e-6, f'замеренная вдоль линии — не едет: {q1[0]:.1f} → {q2[0]:.1f}')
 
-    # меню вида: в 3D касание по пустому месту — ничего не выбрано, в меню «Вид» и перспектива
-    S("window.__app.go3d(); window.__app.finishAnim()")
+    # вектор от линии: касание у верхней линии — начало там, цель — точка на стене; на пятке встала точка
+    S("window.__app.sel.clear(); window.__app.render()"); n1 = count('nodes')
+    H = S("window.__app.z.walls[0].height")
+    pg.click('button[data-tool="vector"]'); click([-1000, -2000, H], 2, 3)
+    check(S("!!window.__app.chain"), 'касание у линии — вектор начат')
+    click(V(w)); vs = S("window.__app.sc.meas.filter(m => m.kind === 'vector').map(m => [m.from, m.to])")
+    src = vs[0][0] if vs else None; ps = V(src) if src else [0, 0, 0]
+    check(len(vs) == 1 and vs[0][1] == w and count('nodes') == n1 + 1 and abs(ps[2] - H) < 1e-6, f'вектор от линии к точке стены, пятка на линии: {ps}')
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
+
+    # меню вида: в 3D касание по пустому месту — ничего не выбрано, «Вид» и перспектива
+    S("window.__app.setTool(null); window.__app.go3d(); window.__app.finishAnim()")
     pg.mouse.click(60, 860)
-    check(S("window.__app.sel.size") == 0 and count('nodes') == n0 + 1, 'касание по пустому — выбор снят, точка не встала')
-    check(has_fov() and 'Вид' in S("document.getElementById('menu') ? document.getElementById('menu').innerText : document.body.innerText"), 'ничего не выбрано — меню вида: «Перспектива»')
-    S(f"window.__app.sel = new Set(['n:{nid}']); window.__app.render()")
+    check(S("window.__app.sel.size") == 0 and has_fov() and 'Вид' in S("document.getElementById('menu').innerText"), 'ничего не выбрано — меню вида: «Перспектива»')
+    S(f"window.__app.sel = new Set(['n:{w}']); window.__app.render()")
     check(not has_fov(), 'выбрана точка — «Перспективы» нет')
     S("window.__app.sel.clear(); window.__app.show('top'); window.__app.finishAnim(); window.__app.render()")
     check(not has_fov(), 'прямой вид — без перспективы, поля нет')

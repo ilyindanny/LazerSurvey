@@ -3,6 +3,7 @@ import type { App } from './app.ts';
 import { fmtNum } from './field.ts';
 import { toolsOf } from './tools/index.ts';
 import { vectorInto } from './tools/vector.ts';
+import { isPointTool, pointToolOf } from './tools/point.ts';
 
 /** Сколько горит нажатая кнопка калькулятора, мс. */
 const FLASH_MS = 160;
@@ -48,6 +49,8 @@ export class Numbers {
   field(key: string | null): Field | undefined { return key ? this.fields().find(f => f.key === key) : undefined; }
   /** Курсор в поле: правка прежнего поля записывается (уход с поля записывает, решение 027). */
   focusField(key: string): void {
+    // число точки — та же ось, что нажатая кнопка точки: тронул другое — подсветка переходит (087)
+    const ax = /^m([012])$/.exec(key); if (ax && isPointTool(this.app.tool)) this.app.tool = pointToolOf(Number(ax[1]));
     if (this.app.edit.key === key) return;
     this.commitPending(); this.app.calc.on = false;
     const f = this.field(key); if (!f) return;

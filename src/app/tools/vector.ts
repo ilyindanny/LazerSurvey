@@ -47,18 +47,20 @@ export const vectorTool: Tool = {
   id: 'vector',
   name: 'Вектор',
   mode: 'meas',
-  hint: app => (app.chain ? 'Касание — цель: точка или место на стене, там встанет точка. Длина — отложить от источника' : 'Касание по точке — откуда прострел'),
-  click(app: App, x: number, y: number) { const s = app.stepAt(x, y); if (s) vectorTool.at(app, s); },
+  hint: app => (app.chain ? 'Касание — цель: точка, линия или место на стене, там встанет точка. Длина — отложить от источника' : 'Касание по точке, у линии или по стене — откуда прострел'),
+  click(app: App, x: number, y: number) { const s = app.chain ? app.stepAt(x, y) : app.placeOf(x, y); if (s) vectorTool.at(app, s); else if (!app.chain) app.note('Вектор начинается от точки, линии или стены'); },
   at(app: App, s0: Snap) {
     // касание по точке — эта точка, на какой бы глубине она ни была (на плане видна и точка на высоте)
     const s: Snap = s0.kind === 'proj' && s0.of && app.sc.nodes.has(s0.of) ? { q: app.viewOf(s0.of), node: s0.of, kind: 'node' } : s0;
-    if (!app.chain?.node) {
-      if (!s.node) { app.note('Вектор начинается от точки: коснись точки'); return; }
+    if (!app.chain) {
+      // начало — точка, линия или стена (087): на линии и на стене точка встанет вместе с вектором (один шаг)
+      if (!s.node && !s.lines?.length && !app.onFace(s.q)) { app.note('Вектор начинается от точки, линии или стены'); return; }
       app.startChain(s); return;
     }
-    const from = app.chain.node; if (s.node === from) { app.endChain(); return; }
+    const from0 = app.chain.node; if (s.node && s.node === from0) { app.endChain(); return; }
+    const src = { q: app.chain.q, lines: app.chain.on ?? [] };
     if (app.retarget) {                                                // повёл конец выбранного вектора — цель заново
-      const id = app.retarget, old = vecOf(app.sc, id)?.to;
+      const id = app.retarget, old = vecOf(app.sc, id)?.to, from = from0!;
       app.recount(() => {
         const m = vecOf(app.sc, id), to = app.place(s); if (!m || to === from) return false;
         m.to = to; m.axis = app.vecAxis ?? axisOf(sub(app.sc.p(to), app.sc.p(from)));
@@ -70,7 +72,7 @@ export const vectorTool: Tool = {
     const len = s.kind === 'held' ? app.held.get('len') ?? null : null; let id = '';
     // цель и вектор — один шаг отмены; с длиной — сразу пересчёт
     const done = app.recount(() => {
-      const to = app.place(s); if (to === from) return false;
+      const from = from0 ?? app.place(src), to = app.place(s); if (to === from) return false;
       id = app.sc.vector(from, to, app.vecAxis ?? axisOf(sub(app.sc.p(to), app.sc.p(from))), len);
     });
     app.endChain(); if (!done || !vecOf(app.sc, id)) return;

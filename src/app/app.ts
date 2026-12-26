@@ -10,7 +10,7 @@ import { plan as solvePlan, solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { SAME_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
-import { surfacePieces } from '../engine/surface.ts';
+import { surfacePieces, surfaceTest } from '../engine/surface.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
 import { IdbKv } from '../shell/idb.ts';
 import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
@@ -236,6 +236,25 @@ export class App {
    * Ручка под курсором (решение 053): ближайший узел выбранного в радиусе прилипания, из совпавших — ближний к тебе.
    * С инструментом ручки есть только у того, что рисуешь (у начатой цепочки); до первого касания — нет.
    */
+  /**
+   * Образмерка (087): поставленная точка под касанием — на линии (связь «на линии») или на стене без своих линий; не
+   * замеренная по всем трём осям. Её тянут по тому, на чём стоит.
+   */
+  slideAt(x: number, y: number): string | null {
+    if (this.arch || this.chain) return null;
+    const sc = this.sc, B = this.B(), f = this.frame(), r = this.snapPx(appCfg.snapNodePx), deg = new Map<string, number>();
+    for (const l of sc.lines.values()) for (const n of [l.a, l.b]) deg.set(n, (deg.get(n) ?? 0) + 1);
+    const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes));
+    let best: { id: string; d: number } | null = null;
+    for (const id of sc.nodes.keys()) {
+      if (objN.has(id) || sc.measuredAxes(id).length === 3) continue;
+      const onLine = sc.rels.some(rl => rl.a === id), onWall = !deg.get(id) && [...sc.faces.values()].some(F => !F.obj && F.inner.includes(id));
+      if (!onLine && !onWall) continue;
+      const p = project(this.cam, B, toView(f, sc.p(id))), d = Math.hypot(p.x - x, p.y - y);
+      if (p.z > NEAR_MM && d <= r && (!best || d < best.d)) best = { id, d };
+    }
+    return best?.id ?? null;
+  }
   grabAt(x: number, y: number): string | null {
     if (!this.arch || (this.tool && !this.chain)) return null;       // в образмерке архитектура не тянется
     const B = this.B(), f = this.frame(), r = this.snapPx(appCfg.snapNodePx); let best: { id: string; d: number; z: number } | null = null;
@@ -269,6 +288,8 @@ export class App {
   cutDepth(B: Basis): number | undefined { return this.look && (this.chain || this.look.cut) ? this.workDepth(B) : undefined; }
   /** Узел в координатах вида. */
   viewOf(id: string): V3 { return toView(this.frame(), this.sc.p(id)); }
+  /** Место q (координаты вида) лежит на какой-нибудь стене (грани). */
+  onFace(q: V3): boolean { const p = fromView(this.frame(), q); return [...this.sc.faces.values()].some(f => !f.obj && surfaceTest(this.sc, f)(p)); }
   pts(): Pt[] { const f = this.frame(); return [...this.sc.nodes.values()].map(n => ({ id: n.id, q: toView(f, n.p) })); }
   segs(): Seg[] { const f = this.frame(); return [...this.sc.lines.values()].map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) })); }
 
@@ -576,17 +597,34 @@ export class App {
    * видах — точка на кромке, стена тоже ровная (потянул точку с кромки — стена становится линиями и гранями, 052). Новая
    * точка выбрана — её сразу можно тянуть. Ответ — точка встала.
    */
-  insertPoint(x: number, y: number): boolean {
-    // линии — и в образмерке (там они не выбираются, но точку на них поставить можно, 086)
-    const B0 = this.B(), hits = pickList(this.cam, B0, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), cut: this.cutDepth(B0) });
-    if (hits[0]?.kind === 'node') return false;                       // по точке — точка уже есть
+  /**
+   * Линия под касанием и место на ней (координаты вида): ближайшее к лучу под касанием (и в перспективе), по шагу сетки
+   * вдоль осевой линии. По точке — null (точка уже есть). Линии берутся и в образмерке (там их не выбирают, 086).
+   */
+  lineUnder(x: number, y: number): { lid: string; q: V3 } | null {
+    const B = this.B(), hits = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), cut: this.cutDepth(B) });
+    if (hits[0]?.kind === 'node') return null;
     const lines = hits.filter(h => h.kind === 'line').map(h => h.id);
-    const lid = lines.find(id => this.sel.has(`l:${id}`)) ?? lines[0]; if (!lid) return false;
-    const f = this.frame(), B = this.B(), l = this.sc.lines.get(lid)!, A = toView(f, this.sc.p(l.a)), Z = toView(f, this.sc.p(l.b));
-    const t = alongRay(this.cam, B, x, y, A, sub(Z, A)); if (t === null) return false;   // линия вдоль взгляда — точки на ней не показать
-    let q = add(A, scale(sub(Z, A), Math.max(0, Math.min(1, t))));     // ближайшее к лучу под касанием (и в перспективе)
+    const lid = lines.find(id => this.sel.has(`l:${id}`)) ?? lines[0]; if (!lid) return null;
+    const f = this.frame(), l = this.sc.lines.get(lid)!, A = toView(f, this.sc.p(l.a)), Z = toView(f, this.sc.p(l.b));
+    const t = alongRay(this.cam, B, x, y, A, sub(Z, A)); if (t === null) return null;   // линия вдоль взгляда — точки на ней не показать
+    let q = add(A, scale(sub(Z, A), Math.max(0, Math.min(1, t))));
     const d = sub(Z, A), k = [0, 1, 2].find(i => Math.abs(d[i]!) > norm(d) * (1 - 1e-6));
     if (k !== undefined) { const st = this.step(), v = Math.round(q[k]! / st) * st; if ((v - A[k]!) * (v - Z[k]!) < 0) { q = [...q] as V3; q[k] = v; } }
+    return { lid, q };
+  }
+  /**
+   * Место точки образмерки под касанием (087, как у цели вектора, 017): прилипание — точка, линия, стена; линия с другой
+   * глубины (видна проекцией) — место на самой линии. null — ни на чём.
+   */
+  placeOf(x: number, y: number): Snap | null {
+    const s = this.snapAt(x, y);
+    if (s && (s.node || s.lines?.length || (s.kind === 'proj' && s.of) || this.onFace(s.q))) return s;
+    const u = this.lineUnder(x, y); return u ? { q: u.q, lines: [u.lid], kind: 'line' } : null;
+  }
+  insertPoint(x: number, y: number): boolean {
+    const u = this.lineUnder(x, y); if (!u) return false;
+    const lid = u.lid, q = u.q;
     let nid: string | null = null;
     const done = this.change(() => { nid = this.splitAt(lid, q); return !!nid; });
     if (!done || !nid || !this.sc.nodes.has(nid)) return false;

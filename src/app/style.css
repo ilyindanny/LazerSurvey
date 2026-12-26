@@ -13,6 +13,11 @@ canvas#plan { position: absolute; inset: 0; width: 100%; height: 100%; touch-act
 .tb:hover { background: var(--hover); }
 .tb.on { background: var(--rightMenuBg); }
 .tb.dim { opacity: .45; }
+/* точки образмерки (087): круглая кнопка в цвет оси, нажата — с кольцом */
+.tb.dotb { width: 40px; min-height: 40px; padding: 0; position: relative; }
+.tb.dotb::after { content: ''; position: absolute; left: 11px; top: 11px; width: 18px; height: 18px; border-radius: 50%; }
+.tb.dotb.a0::after { background: var(--blueAxis); } .tb.dotb.a1::after { background: var(--greenAxis); } .tb.dotb.a2::after { background: var(--heightTriangle); }
+.tb.dotb.on { box-shadow: inset 0 0 0 2px var(--snapGuide); }
 .sep { width: 1px; height: 22px; background: var(--textMuted); opacity: .3; margin: 0 4px; }
 
 #menu { z-index: 1; position: absolute; right: 10px; top: 10px; bottom: 10px; width: var(--menuW); border-radius: 22px;

@@ -1,0 +1,36 @@
+// Точки образмерки (решение 087): три кнопки без подписей — синяя, зелёная, сиреневая; нажатый цвет — ось, которую
+// меряешь. Касание по точке, у линии или по стене — точка (на линии она делит линию, на стене — точка стены), у неё
+// запрос этой оси («ждёт замера»), курсор — в её числе: набрал — Enter, пересчёт. Не набрал — ждёт; ткнул другим
+// цветом — второе число, точка двухцветная. Кнопка нажата, пока не отожмёшь (как «Вектор»).
+import { liesOn } from '../doc.ts';
+import type { App } from '../app.ts';
+import type { Snap } from '../snap.ts';
+import type { Tool } from './tool.ts';
+
+const AXES = [{ id: 'pb', axis: 0, name: 'синий' }, { id: 'pg', axis: 1, name: 'зелёный' }, { id: 'ph', axis: 2, name: 'высота' }] as const;
+
+/** Точка по касанию: на точке — она, у линии — на линии, на стене — на стене; в воздухе не ставится. */
+function placeAt(app: App, s0: Snap, axis: 0 | 1 | 2): void {
+  // касание по точке — эта точка, на какой бы глубине она ни была (на плане видна и точка на высоте)
+  const s: Snap = s0.kind === 'proj' && s0.of && app.sc.nodes.has(s0.of) ? { q: app.viewOf(s0.of), node: s0.of, kind: 'node' } : s0;
+  let id: string | null = null;
+  const done = app.change(() => {
+    id = app.place(s); if (!id) return false;
+    if (!s.node && !s.lines?.length && ![...app.sc.faces.keys()].some(f => liesOn(app.sc, f, id!))) return false;
+    if (app.measured(id, axis) === null) app.sc.request(id, axis, true);
+  });
+  if (!done || !id || !app.sc.nodes.has(id)) { app.note('Точка встаёт на точку, на линию или на стену'); return; }
+  app.sel = new Set([`n:${id}`]); app.snap = null; app.notice = '';
+  app.numbers.focusField(`m${axis}`);
+}
+
+export const pointTools: Tool[] = AXES.map(({ id, axis, name }) => ({
+  id, name: `Точка: ${name}`, mode: 'meas' as const, dot: axis,
+  hint: () => `Касание по точке, у линии или по стене — там точка, ждёт замера «${name}», курсор в её числе: набрал — Enter. Другой цвет — другая ось`,
+  click(app: App, x: number, y: number) { const s = app.placeOf(x, y); if (s) placeAt(app, s, axis); else app.note('Точка встаёт на точку, на линию или на стену'); },
+  at(app: App, s: Snap) { placeAt(app, s, axis); },
+}));
+
+/** Кнопка точки по оси (поле m0…m2 в меню выбранной точки переключает нажатый цвет). */
+export const pointToolOf = (axis: number): string => AXES[axis]!.id;
+export const isPointTool = (id: string | null): boolean => AXES.some(a => a.id === id);

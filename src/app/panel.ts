@@ -23,7 +23,8 @@ export class Panel {
     const w = this.app.where();                                     // объект и зона (шаг Б): касание — их список, файл
     this.app.top.innerHTML = tb(`${esc(w.object.name)} · ${esc(w.zone.name)}`, this.app.files, 'files', 'title="Объекты и зоны, сохранить и открыть файл"') + '<span class="sep"></span>' +
       tb('Архитектура', this.app.arch, 'arch', 'title="Нажата — стены, линии и лазер; отжата — образмерка"') +
-      toolsOf(this.app.arch).map(t => tb(t.name, this.app.tool === t.id, 'tool', `data-tool="${t.id}"`)).join('') + '<span class="sep"></span>' +
+      toolsOf(this.app.arch).map(t => (t.dot !== undefined ? `<button class="tb dotb a${t.dot}${this.app.tool === t.id ? ' on' : ''}" data-act="tool" data-tool="${t.id}" title="${t.name}" aria-label="${t.name}"></button>`
+        : tb(t.name, this.app.tool === t.id, 'tool', `data-tool="${t.id}"`))).join('') + '<span class="sep"></span>' +
       tb('Орто', !!this.app.views.shown(), 'ortho', 'title="Выбрано — прямо на выбранное, с той стороны, откуда выбрал; иначе — ближайший прямой вид"') + tb('3D', !this.app.views.shown(), 'view3d') +
       '<span class="sep"></span>' + tb('Выгрузить DXF', false, 'dxf');
   }
@@ -34,7 +35,7 @@ export class Panel {
     if (this.app.notice) info.push(`<div class="notice">${this.app.notice}</div>`);
     else if (tool && this.app.held.has('len')) info.push(`<div>Длина ${fmtNum(this.app.held.get('len')!)} держит отрезок — покажи, куда: касание или Enter</div>`);
     else if (tool) info.push(`<div>${tool.hint(this.app)}</div>`);
-    else if (!this.app.arch) info.push(`<div class="m">Образмерка: касание по точке — её числа от лучей лазера, кружок у числа — запрос «эту ось мерю», Enter — пересчёт, стёр число — замер снят, «Удалить» — замеры точки, а пустую точку — целиком; у линии — точка на ней; по стрелке — вектор; по стене — выбрать её для «Орто»; по пустому — вид${!this.app.views.shown() ? ', повести — повернуть' : ''}. «Вектор» — прострел от точки. Чертёж и лазер правятся в «Архитектуре»</div>`);
+    else if (!this.app.arch) info.push(`<div class="m">Образмерка: цветные кнопки — точка по оси (касание по точке, у линии, по стене); касание по точке — её числа от лучей лазера, тянешь поставленную — едет по своей линии или стене, кружок у числа — запрос «эту ось мерю», Enter — пересчёт, стёр число — замер снят, «Удалить» — замеры точки, а пустую точку — целиком; по стрелке — вектор; по стене — выбрать её для «Орто»; по пустому — вид${!this.app.views.shown() ? ', повести — повернуть' : ''}. «Вектор» — прострел от точки. Чертёж и лазер правятся в «Архитектуре»</div>`);
     else info.push(`<div class="m">${!this.app.views.shown() ? 'Повести — повернуть; касание — выделить' : 'Касание — выделить; повести — рамка'}${this.app.parts().nodes.size ? ', ручки выбранного тянутся' : ''}</div>`);
     if (this.app.snap) { const q = this.app.snap.q; info.push(`<div class="m">вдоль ${mm(q[0])} · вглубь ${mm(-q[1])} · высота ${mm(q[2])}</div>`); }
     info.push(`<div class="m">${this.app.views.lookName()}</div>`);

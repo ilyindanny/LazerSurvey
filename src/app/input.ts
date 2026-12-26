@@ -2,14 +2,15 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { mergeNodes, detachNode } from '../engine/edit.ts';
 import { horizonAboveFoot, laserPose, placeLaser } from '../engine/laser.ts';
-import { SAME_MM } from '../engine/scene.ts';
-import { add, dist, dot, type V3 } from '../engine/vec.ts';
+import { faceFrame, inPolygon, SAME_MM, to2 } from '../engine/scene.ts';
+import { solve } from '../engine/solve.ts';
+import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
 import { followOf } from '../engine/surface.ts';
 import { releaseIfLeft, releaseOutside, seat, seatsOnFaces, wallSeats, zoneToText, type Seat } from './doc.ts';
-import { hitKey, LASER_KEY, rayPlane } from './snap.ts';
+import { alongRay, hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
 
 export class Input {
@@ -18,7 +19,7 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'vend' | 'laser' | 'turn'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; loose?: Set<string>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'vend' | 'laser' | 'turn' | 'slide'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; loose?: Set<string>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
@@ -161,6 +162,9 @@ export class Input {
     if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false, from: st }; return; } }
     const ve = app.vectorEnd();                                     // конец выбранного вектора — прицел: повёл — цель заново
     if (ve) { const p = project(app.cam, app.B(), ve.at); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'vend', x, y, moved: false, id: ve.id }; return; } }
+    // образмерка (087): поставленную точку тянешь — едет по своей линии или стене; просто коснулся — касание
+    const sid = app.arch ? null : app.slideAt(x, y);
+    if (sid) { this.gesture = { kind: 'slide', x, y, id: sid, moved: false, before: zoneToText(app.z) }; return; }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
     // лазер правится (074): нажал на точку — это конец правки лазера, не начало другой; вид встанет ровно, потом бери
@@ -219,6 +223,7 @@ export class Input {
       app.snap = app.snapAt(x, y); app.render(); return;
     }
     if (g.kind === 'laser' || g.kind === 'turn') { if (g.moved) { if (g.kind === 'laser') this.dragLaser(g, x, y); else this.turnLaser(g, x, y); } return; }
+    if (g.kind === 'slide') { if (g.moved) this.slide(g, x, y); return; }
     if (g.kind === 'node') {
       if (!g.moved) return;
       if (!g.started) { g.started = true; this.startDrag(g); }
@@ -250,6 +255,7 @@ export class Input {
     this.gesture = null;
     if (!g) return;
     if (g.kind === 'node' && g.moved) { this.endDrag(g); return; }
+    if (g.kind === 'slide' && g.moved) { this.endSlide(g); return; }
     if ((g.kind === 'laser' || g.kind === 'turn') && g.moved) { this.endLaser(g); return; }
     if (g.kind === 'box') {                                        // рамка: слева направо — что целиком внутри, справа налево — что задела
       const b = this.box; this.box = null;
@@ -269,14 +275,40 @@ export class Input {
     const last = this.lastTap, dbl = !!last && e.timeStamp - last.t <= appCfg.doubleTapMs && Math.hypot(e.offsetX - last.x, e.offsetY - last.y) <= app.hitPx(appCfg.pickLinePx);
     this.lastTap = dbl ? null : { x: e.offsetX, y: e.offsetY, t: e.timeStamp };
     if (dbl && app.arch && app.insertPoint(e.offsetX, e.offsetY)) return;
-    // образмерка (086): касание у линии — точка на ней (линия делится, в DXF — узел); по точке и вектору — они сами
-    if (!app.arch && !e.shiftKey && !e.metaKey) { const top = app.hits(e.offsetX, e.offsetY, false)[0]; if ((!top || top.kind === 'face') && app.insertPoint(e.offsetX, e.offsetY)) return; }
     const hit = app.clickPick(e.offsetX, e.offsetY);
     if (!e.shiftKey && !e.metaKey) app.sel.clear();                 // Shift или ⌘ — добавить к выбору или убрать из него
     if (hit) { const k = hitKey(hit); if (app.sel.has(k)) app.sel.delete(k); else app.sel.add(k); }
     app.notice = ''; app.render();
   }
 
+  /**
+   * Точка образмерки едет по тому, на чём стоит (087): на линии — по своей прямой (между её концами), на стене — по
+   * стене, не за край. Замеренная ось держит (068): по линии, где она меняется, точка не едет.
+   */
+  slide(g: NonNullable<Input['gesture']>, x: number, y: number): void {
+    const app = this.app, sc = app.sc, id = g.id!, f = app.frame(), B = app.B(), cur = sc.p(id), rel = sc.rels.find(r => r.a === id);
+    let T: V3 | null = null;
+    if (rel && sc.nodes.has(rel.from) && sc.nodes.has(rel.to)) {
+      const A = toView(f, sc.p(rel.from)), e = sub(toView(f, sc.p(rel.to)), A), L = norm(e), t = alongRay(app.cam, B, x, y, A, e);
+      if (t === null || L < 4 * SAME_MM) return;
+      T = fromView(f, add(A, scale(e, Math.max(2 * SAME_MM / L, Math.min(1 - 2 * SAME_MM / L, t)))));
+      if (sc.measuredAxes(id).some(a => Math.abs(T![a]! - cur[a]!) > SAME_MM)) { g.held = true; app.render(); return; }
+    } else {
+      const face = [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id)); if (!face) return;
+      const P = face.loop.map(n => toView(f, sc.p(n))), fr = faceFrame(P), q = rayPlane(app.cam, B, x, y, fr.n, dot(fr.n, fr.o));
+      if (!q || !inPolygon(to2(fr, q), P.map(v => to2(fr, v)))) return;   // за край стены точку не уводим
+      T = fromView(f, q);
+    }
+    sc.moveNode(id, T, true); if (rel) rel.d = dist(sc.p(rel.from), sc.p(id));
+    g.held = dist(sc.p(id), T) > SAME_MM; app.sel = new Set([`n:${id}`]); app.render();
+  }
+  /** Отпустил точку: шаг отмены; у неё замеры или вектор — пересчёт тем же шагом. */
+  endSlide(g: NonNullable<Input['gesture']>): void {
+    const app = this.app, id = g.id!; app.tidy();
+    if (app.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) app.z.sc = solve(app.sc).scene;
+    if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
+    app.render();
+  }
   /**
    * Тянешь лазер (research/016-laser): корпус идёт за указателем, как взял, а липнет дно корпуса под перекрестием, как
    * точка (автор, 2026-12-18: лазер ставят дном — на пол, на кубик). В плоском виде — в плоскости вида на глубине

@@ -34,7 +34,7 @@ with sync_playwright() as p:
     # образмерка: инструменты — её («Вектор»), архитектуры не видно
     pg.click('button[data-act="arch"]')
     tools = S("[...document.querySelectorAll('#top button[data-tool]')].map(b => b.dataset.tool)")
-    check(tools == ['vector'], f'в образмерке инструмент — «Вектор»: {tools}')
+    check(tools == ['pb', 'pg', 'ph', 'vector'], f'в образмерке инструменты — три точки и «Вектор»: {tools}')
     pg.click('button[data-tool="vector"]')
     check('откуда прострел' in menu(), 'подсказка: касание по точке — откуда прострел')
     click([0, -1000, 0])                                                       # мимо точек — не начало
