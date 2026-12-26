@@ -61,8 +61,10 @@ test('3D: по оси от точки — упёрлась в стену у ку
   const wall = { id: 'w', pts: [[0, -2000, 0], [3000, -2000, 0], [3000, -2000, 2500], [0, -2000, 2500]] as V3[] };
   const hit = sc([1000, -2000, 1000]); const s = snap3d(cam, B, [], [wall], hit.x + 2, hit.y + 1, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s.kind, 'face'); assert.equal(s.axis, 1); nearV(s.q, [1000, -2000, 1000], 1e-6, 'точка, где ось вглубь упёрлась в стену');
+  assert.equal(s.hits?.length, 1); nearV(s.hits![0]!, [1000, -2000, 1000], 1e-6, 'место, где ось проходит стену, — точкой');
   const mid = sc([1000, -1300, 1000]); const m = snap3d(cam, B, [], [wall], mid.x, mid.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(m.kind, 'axis'); nearV(m.q, [1000, -1300, 1000], 1e-6, 'не у стены — по оси, по шагу');
+  assert.equal(m.hits?.length, 1, 'и курсор не у стены — место, где ось её пройдёт, видно заранее');
 });
 
 test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят', () => {

@@ -66,14 +66,14 @@ test('за спиной глаза: отрезок и многоугольник
   assert.ok(poly.length >= 3 && poly.every(q => dot(sub(q, P.E), B.f) >= NEAR_MM - 1e-9), 'многоугольник — только перед глазом');
 });
 
-test('прилипание в перспективе: ось вверх, уровень по шагу, направляющая опорной — там, куда показывает курсор', async () => {
+test('прилипание в перспективе: ось вверх, уровень по шагу, «напротив» опорной — там, куда показывает курсор', async () => {
   const { snap3d } = await import('../src/app/snap.ts');
   const c = persp({ s: 0.2, fd: 0 }), B = basis(c), sc = (q: V3) => project(c, B, q), from: V3 = [1000, -500, 0];
   const up = sc([1000, -500, 1234]); const s1 = snap3d(c, B, [], [], up.x, up.y, { from, refs: [from], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s1.kind, 'axis'); assert.equal(s1.axis, 2); nearV(s1.q, [1000, -500, 1200], 1e-6, 'ось высоты, по шагу');
   const fl = sc([2345, 678, 0]); const s2 = snap3d(c, B, [], [], fl.x, fl.y, { from, refs: [from], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   nearV(s2.q, [2300, 700, 0], 1e-6, 'уровень — по шагу');
-  const R: V3 = [2345, 900, 1500], tr = sc([2349, 310, 0]);
+  const R: V3 = [2345, 900, 1500], tr = sc([2349, 896, 0]);
   const s3 = snap3d(c, B, [], [], tr.x, tr.y, { from, refs: [from, R], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
-  assert.equal(s3.kind, 'track'); nearV(s3.q, [2345, 300, 0], 1e-6, 'x — у опорной');
+  assert.equal(s3.kind, 'track'); nearV(s3.q, [2345, 900, 0], 1e-6, 'опорная выше — «напротив» неё на уровне (089)');
 });

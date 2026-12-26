@@ -53,18 +53,21 @@ test('3D: ведёшь по оси вверх — ловится высота о
   nearV(n.q, [1000, -500, 700], 1e-9, 'без опорной — по шагу');
 });
 
-test('3D: на уровне и на стене — координаты опорных точек и шаг; на стене точка не уходит с её плоскости', () => {
+test('3D (089): опорная на этой плоскости ведёт по осям; с другой плоскости — только «напротив»; на стене точка не уходит с её плоскости', () => {
   const cam: Cam = { yaw: -0.5, pitch: 0.4, s: 0.2, cx: 500, cy: 400 }; const B = basis(cam), sc = (q: V3) => project(cam, B, q);
-  const from: V3 = [1000, -500, 0], R: V3 = [2345, 900, 1500];
+  const from: V3 = [1000, -500, 0], R: V3 = [2345, 900, 1500], R0: V3 = [2345, 900, 0];
   const fl = sc([2352, 310, 0]);
-  const s = snap3d(cam, B, [], [], fl.x, fl.y, { from, refs: [from, R], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
-  assert.equal(s.kind, 'track'); nearV(s.q, [2345, 300, 0], 1e-9, 'x — у опорной (она выше), y — по шагу');
-  assert.ok(s.guides!.some(([a]) => near3(a, [2345, 900, 0])), 'направляющая по уровню от основания опорной');
-  assert.ok(s.drops!.some(([a, b]) => near3(a, R) && near3(b, [2345, 900, 0])), 'и вниз от самой опорной');
+  const s = snap3d(cam, B, [], [], fl.x, fl.y, { from, refs: [from, R0], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
+  assert.equal(s.kind, 'track'); nearV(s.q, [2345, 300, 0], 1e-9, 'опорная на уровне: x — у неё, y — по шагу');
+  assert.ok(s.guides!.some(([a]) => near3(a, R0)), 'направляющая от неё самой');
+  const g = snap3d(cam, B, [], [], fl.x, fl.y, { from, refs: [from, R], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
+  assert.ok(g.kind !== 'track' && !g.guides?.some(([a]) => near3(a, R0)), 'опорная выше — направляющих по уровню нет');
+  const ft = sc([2350, 895, 0]), o = snap3d(cam, B, [], [], ft.x, ft.y, { from, refs: [from, R], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
+  nearV(o.q, R0, 1e-9, '«напротив» опорной — под ней на уровне'); assert.ok(o.drops!.some(([a, b]) => near3(a, R) && near3(b, R0)), 'от самой опорной — тонкой');
   const wall = { id: 'w', pts: [[0, -2000, 0], [3000, -2000, 0], [3000, -2000, 2500], [0, -2000, 2500]] as V3[] };
   const w = sc([1711, -2000, 1490]);
   const f = snap3d(cam, B, [], [wall], w.x, w.y, { from, refs: [from, R], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
-  assert.equal(f.kind, 'face'); nearV(f.q, [1700, -2000, 1500], 1e-9, 'на стене: высота опорной, вдоль — по шагу');
+  assert.equal(f.kind, 'face'); nearV(f.q, [1700, -2000, 1500], 1e-9, 'на стене — по шагу, на её плоскости');
 });
 
 function near3(a: V3, b: V3): boolean { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6; }
