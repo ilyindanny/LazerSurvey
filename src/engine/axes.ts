@@ -15,7 +15,9 @@
 //    луче (067), помнит сторону: числа отпустили — отходит туда, толкают дальше — снова упирается;
 //  - числа — точно; кусок без чисел и без связей с ними стоит, как нарисован (отдельная колонна);
 //  - грань держат её углы и её замеренные точки. Грань ближе к поперечной оси (нормаль ближе к оси, чем к плоскости;
-//    как цвет вектора — по тому, к чему ближе) — плита, одно целое с ними (замер точки на стене тянет стену); ближе к
+//    как цвет вектора — по тому, к чему ближе) — плита, одно целое с ними (замер точки на стене тянет стену); плита —
+//    одна плоскость (110): её точки без чисел (углы, края примыкающего — балки) встают на плоскость через её числа,
+//    стену развернули — всё на ней поворачивается с ней; ближе к
 //    продольной — срезы: замеренная точка грани, вдоль которой идёт ось (угол, точка на ребре, точка на стене), держит всю
 //    поперечину грани через себя — на стене по ширине вертикаль, по высоте горизонталь. Срез идёт дальше по граням с
 //    общим ребром — через всю комнату: что за ним и свободно, едет целиком, между ним и лучом (или другим числом) —
@@ -50,6 +52,30 @@ function graphOf(sc: Scene) {
   const objLines = new Set([...sc.objs.values()].flatMap(o => o.lines));
   const freeLines = [...sc.lines.values()].filter(l => !covered.has(key(l.a, l.b)) && !objLines.has(l.id)).map(l => ({ a: nodeVert.get(l.a)!, b: nodeVert.get(l.b)! }));
   return { verts, nodeVert, faces, freeLines };
+}
+
+/** Разнос опор по плите (доля её размаха), с которого плоскость через них поворачивается точно, и до которого — не поворачивается. */
+const R1 = 0.2, R0 = 0.1;
+/**
+ * Доли точки q на плоскости через опоры P (координаты плиты): сдвиг q — плоскость, проведённая через сдвиги опор
+ * (наименьшие квадраты; по направлению, где опоры не разнесены, — без наклона). Одна опора — её сдвиг целиком.
+ */
+function planeWeights(P: [number, number][], q: [number, number], all: [number, number][]): number[] {
+  const n = P.length, mx = P.reduce((s, p) => s + p[0], 0) / n, my = P.reduce((s, p) => s + p[1], 0) / n;
+  let sxx = 0, sxy = 0, syy = 0; for (const [x, y] of P) { sxx += (x - mx) ** 2; sxy += (x - mx) * (y - my); syy += (y - my) ** 2; }
+  const tr = sxx + syy, df = Math.sqrt((sxx - syy) ** 2 + 4 * sxy * sxy), eig: [number, number, number][] = [];
+  for (const l of [(tr + df) / 2, (tr - df) / 2]) {
+    if (l <= n * 1) continue;                                              // опоры по этому направлению не разнесены (меньше мм)
+    let ex = sxy, ey = l - sxx; if (Math.hypot(ex, ey) < 1e-9) { ex = l - syy; ey = sxy; } if (Math.hypot(ex, ey) < 1e-9) { ex = 1; ey = 0; }
+    const L = Math.hypot(ex, ey); ex /= L; ey /= L;
+    // поворот — по разносу опор через плиту: опоры разнесены (разброс от пятой доли плиты) — плоскость через них точно;
+    // кучка опор плиту не крутит (до десятой — без наклона, между — наклон слабее)
+    const t = all.map(([x, y]) => x * ex + y * ey), W = Math.max(...t) - Math.min(...t), r = Math.sqrt(l / n) / Math.max(W, 1e-9);
+    const k = Math.max(0, Math.min(1, (r - R0) / (R1 - R0))); if (k <= 0) continue;
+    eig.push([ex, ey, l / (k * k * (3 - 2 * k))]);
+  }
+  const qx = q[0] - mx, qy = q[1] - my;
+  return P.map(([x, y]) => 1 / n + eig.reduce((s, [ex, ey, l]) => s + ((qx * ex + qy * ey) * ((x - mx) * ex + (y - my) * ey)) / l, 0));
 }
 
 /** Вектор для растяжки: от узла к узлу, ось, длина. */
@@ -195,6 +221,20 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
         }
       }
     }
+    // точки плиты — на её плоскости (110): плита (грань поперёк оси) — одна плоскость; её точки без своего числа по
+    // этой оси — углы обхода, точки на ней, края того, что к ней примыкает (балка), — встают на плоскость через её точки с
+    // числами: одно число — плита едет целиком, разные — плоскость поворачивается, и всё, что на ней, — с ней, ровно
+    const driven = (i: number) => pinned(i) !== undefined || slide.has(i) || (Math.abs(x0(i)) < SAME_MM && side(i, a) === 0);
+    const pfol = new Map<number, [number, number][][]>();
+    for (const f of g.faces) {
+      if (f.obj || !perp.has(f.id)) continue;
+      const ns = [...new Set([...f.loop, ...f.inner.filter(i => !(thing(i) && tf(i) !== tf(f.loop[0]!)))])], dr = ns.filter(driven);
+      if (!dr.length || dr.length === ns.length) continue;
+      // место на плите — по двум другим осям, как они вышли в этом круге (стена повернулась и по ним — доли по новому месту)
+      const on2 = (i: number) => to2(f.fr, [0, 1, 2].map(b => (b === a ? p0(i)[b]! : P[i]![b]!)) as V3);
+      for (const i of ns) if (!driven(i)) { if (!pfol.has(i)) pfol.set(i, []); pfol.get(i)!.push(planeWeights(dr.map(on2), on2(i), ns.map(on2)).map((w, k) => [dr[k]!, w] as [number, number])); }
+    }
+    const ptarget = (i: number) => { const ws = pfol.get(i)!; return ws.reduce((s0, wl) => s0 + wl.reduce((t, [c, w]) => t + d[c]! * w, 0), 0) / ws.length; };
     // ведомая точка стену не держит: её рёбра внутри своей грани — не пружины; скользящий конец вектора — ничего
     const gone = new Map<number, number[]>();
     for (let k = E.length - 1; k >= 0; k--) {
@@ -226,7 +266,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     const rig = groups(e => e.rigid), ver = groups(e => e.rigid && e.vert);
     const varOf = new Array<number>(NN); let nv = 0; const key = new Map<string, number>();
     for (let i = 0; i < NN; i++) {
-      const k = rig.calm(i) ? `r${rig.f(i)}` : ver.calm(i) ? `v${ver.f(i)}` : `n${i}`;
+      const k = pfol.has(i) ? `n${i}` : rig.calm(i) ? `r${rig.f(i)}` : ver.calm(i) ? `v${ver.f(i)}` : `n${i}`;
       if (!key.has(k)) key.set(k, nv++); varOf[i] = key.get(k)!;
     }
     const nodesOf = new Map<number, number[]>(); for (let i = 0; i < NN; i++) { const u = varOf[i]!; if (!nodesOf.has(u)) nodesOf.set(u, []); nodesOf.get(u)!.push(i); }
@@ -263,6 +303,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
           for (const u of vs) {
             if (fx.has(u)) continue; const ns = nodesOf.get(u)!, sl = ns.find(i => slide.has(i));
             if (sl !== undefined) { const l = links.get(sl)!; fx.set(u, X[varOf[l.lead]!] + l.c - (at(sl)[a]! - at(l.lead)[a]!)); continue; }
+            const pf = ns.filter(i => pfol.has(i)); if (pf.length) { fx.set(u, pf.map(ptarget).reduce((x, y) => x + y, 0) / pf.length); continue; }   // на плоскости плиты
             if (own) continue; const ts = ns.filter(i => fol.has(i)).map(target); if (ts.length) fx.set(u, ts.reduce((x, y) => x + y, 0) / ts.length);
           }
           const free = vs.filter(u => !fx.has(u)), col = new Map(free.map((u, k) => [u, k])), n = free.length;
