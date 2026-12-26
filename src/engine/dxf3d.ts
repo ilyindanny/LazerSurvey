@@ -47,8 +47,7 @@ export function exportDxf3d(sc: Scene, frame: ViewFrame = viewFrame(sc)): Dxf3dR
     counts.faces++;
   }
   // точки замеров и запросов (014: точка без запросов и без чисел в DXF не идёт)
-  const measured = new Set<string>(sc.req.keys()); for (const m of sc.meas) { if (m.kind === 'coord') measured.add(m.node); else { measured.add(m.from); measured.add(m.to); } }
-  for (const id of measured) { if (!sc.nodes.has(id) || sc.stalks.has(id)) continue; ent.push(pair(0, 'POINT') + pair(8, 'POINTS') + xyz(0, V(id))); counts.points++; }
+  for (const id of sc.nodes.keys()) { if (!sc.own(id) || sc.stalks.has(id)) continue; ent.push(pair(0, 'POINT') + pair(8, 'POINTS') + xyz(0, V(id))); counts.points++; }
   // точки на ножке (093) — свой слой: точка и ножка от соседки; стену они не держат
   for (const [k, m] of sc.stalks) {
     if (!sc.nodes.has(k) || !sc.nodes.has(m)) continue;

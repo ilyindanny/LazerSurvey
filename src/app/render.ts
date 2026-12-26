@@ -62,6 +62,9 @@ export interface DrawState {
   touch?: boolean;
 }
 
+/** Ореол выбранного (097, 098) — один цвет и одна толщина у всего: линии, вектора, лазера; у точки — кольцо, у грани — контур. */
+const HALO = 6;
+
 export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   const { sc, frame, cam, B, c } = st;
   ctx.fillStyle = c.canvasBg!; ctx.fillRect(0, 0, st.w, st.h);
@@ -98,7 +101,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
       if (!path(t)) continue; ctx.fillStyle = sel ? c.archPlaneSelected! : c.archPlane!; ctx.fill();
       if (bent) { ctx.globalAlpha = 0.3; ctx.fillStyle = c.warnLine!; ctx.fill(); ctx.globalAlpha = 1; }   // грань не плоская — оранжевый тон
     }
-    if (sel && path(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 3; ctx.stroke(); }
+    if (sel && path(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO / 2 * st.mark; ctx.stroke(); }
     // отпечатки лучей на грани — вместе с ней: что ближе к тебе, закроет их, как закрывает саму грань
     const prints = cut ? undefined : st.laser.prints.get(f.id);
     if (prints) { ctx.lineWidth = 2; ctx.lineCap = 'round'; for (const p of prints) { ctx.strokeStyle = c[BEAM_COLOR[p.beam]!]!; line(p.a, p.b); } }
@@ -106,7 +109,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // линии: сначала подсветка выделенных, потом сами; перед разрезом — бледнее (выбрать их можно)
   for (const l of sc.lines.values()) {
     if (!st.sel.has(`l:${l.id}`)) continue;
-    ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 6; ctx.lineCap = 'round'; line(q.get(l.a)!, q.get(l.b)!);
+    ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * st.mark; ctx.lineCap = 'round'; line(q.get(l.a)!, q.get(l.b)!);
   }
   vectors(ctx, st, P, seen, line);
   // задвоенное: разные узлы в одной точке и линии с концами в одних и тех же точках — не соединены, видно оранжевым
@@ -143,7 +146,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.globalAlpha = front([p.d]) ? 0.3 : 1;
     if (st.sel.has(`n:${n.id}`)) {                                    // выбрана: мягкий круг и кольцо цвета выбора — видно сразу
       const al = ctx.globalAlpha; ctx.fillStyle = c.selectHalo!; ctx.globalAlpha = al * 0.35; ctx.beginPath(); ctx.arc(p.x, p.y, 13 * st.mark, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = al; ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 10 * st.mark, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = al; ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO / 2.4 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 10 * st.mark, 0, Math.PI * 2); ctx.stroke();
     }
     const mb = meas.get(n.id) ?? 0, rb = sc.req.get(n.id) ?? 0, axes = [0, 1, 2].filter(a => ((mb | rb) >> a) & 1);
     const span = (2 * Math.PI) / Math.max(1, axes.length), R = 6.5 * st.mark;
@@ -255,7 +258,7 @@ function head(ctx: CanvasRenderingContext2D, P: (v: V3) => { x: number; y: numbe
 function vectors(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, seen: (v: V3) => boolean, line: (a: V3, b: V3) => void): void {
   const { c } = st, m = st.mark;
   for (const v of st.vectors) {
-    if (st.sel.has(`v:${v.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 7 * m; ctx.lineCap = 'round'; line(v.a, v.b); }
+    if (st.sel.has(`v:${v.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * m; ctx.lineCap = 'round'; line(v.a, v.b); }
     const col = v.bad ? c.warnLine! : c[BEAM_COLOR[v.axis]]!;
     ctx.strokeStyle = col; ctx.lineWidth = 2 * m; ctx.lineCap = 'round';
     if (!v.setter) ctx.setLineDash([5 * m, 4 * m]); line(v.a, v.b); ctx.setLineDash([]); head(ctx, P, v.a, v.b, 11 * m);
@@ -282,7 +285,7 @@ function laser(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: 
     line(sub(L.at, t), add(L.at, t)); ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
   const quads = BOX_FACES.map(ix => ix.map(i => L.box[i]!)).map(V => ({ V, d: V.reduce((s, v) => s + P(v).d, 0) / 4 })).sort((a, b) => b.d - a.d);
-  if (L.sel) for (const { V } of quads) if (poly(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.stroke(); }
+  if (L.sel) for (const { V } of quads) if (poly(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * st.mark; ctx.lineJoin = 'round'; ctx.stroke(); }
   for (const { V } of quads) {
     if (!poly(V)) continue;
     ctx.fillStyle = c.laserBody!; ctx.globalAlpha = 0.88; ctx.fill(); ctx.globalAlpha = 1;

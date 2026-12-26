@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
 import { solve } from '../src/engine/solve.ts';
-import { deleteNode, leaveLine, weldNodes } from '../src/engine/edit.ts';
+import { carrierOf, deleteNode, leaveLine, removePoint, weldNodes } from '../src/engine/edit.ts';
 import { holdOnFaces } from '../src/app/doc.ts';
 import { nearV, wall } from './engine_util.ts';
 
@@ -46,4 +46,21 @@ test('сходит с линии: линия под ней срастается,
   assert.ok(leaveLine(s, n));
   const ls = [...s.lines.values()]; assert.equal(ls.length, 1); assert.deepEqual([ls[0]!.a, ls[0]!.b].sort(), [a, b].sort());
   assert.ok(s.nodes.has(n)); assert.ok(!s.rels.some(r => r.a === n)); assert.ok(s.meas.some(m => m.kind === 'coord' && m.node === n));
+});
+
+test('носитель (098): на стене, на линии, на ножке, в воздухе; угол — узел чертежа', () => {
+  const { s, W, P, S, BL } = glued(); const a = s.node([0, 0, 0]), b = s.node([0, 0, 2000]); s.line(a, b);
+  const L = s.splitEdge(a, b, 0.5), air = s.node([500, 500, 500]);
+  assert.equal(carrierOf(s, P)?.on, 'wall'); assert.equal(carrierOf(s, L)?.on, 'line'); assert.equal(carrierOf(s, S)?.on, 'stalk');
+  assert.equal(carrierOf(s, air)?.on, 'air'); assert.equal(carrierOf(s, BL), null); assert.equal(carrierOf(s, a), null);
+  assert.ok(removePoint(s, L) && s.lines.size === 4 + 1, 'с линии — линия срослась'); assert.ok(!removePoint(s, BL) && s.nodes.has(BL), 'угол стоит');
+  void W;
+});
+
+test('точки образмерки ни с чем не сводятся, даже совпав числами; углы чертежа сводятся (093, 098)', () => {
+  const { s, W } = wall(); const a = s.pointOnFace(W, 500, 1000), b = s.pointOnFace(W, 700, 1000);
+  s.moveNode(b, [...s.p(a)] as [number, number, number], true);
+  const c1 = s.node([0, 0, 0]), e = s.node([0, 1000, 0]), f = s.node([0, -1000, 0]), c2 = s.newId('n');
+  s.nodes.set(c2, { id: c2, p: [0, 0, 0.004] }); s.line(c1, e); s.line(c2, f);                       // угол, нарисованный дважды
+  assert.equal(weldNodes(s), 1); assert.ok(s.nodes.has(a) && s.nodes.has(b), 'обе точки на месте'); assert.ok(!(s.nodes.has(c1) && s.nodes.has(c2)), 'углы свелись');
 });

@@ -15,6 +15,7 @@
  */
 import { SAME_MM, sideOf, type Axis, type Meas, type Scene } from './scene.ts';
 import { AXES, solveAxes, type AxesCfg, type AxesVector } from './axes.ts';
+import { carrierOf } from './edit.ts';
 import type { V3 } from './vec.ts';
 
 export interface Report {
@@ -101,9 +102,10 @@ export function solve(input: Scene, axes: AxesCfg = AXES): { scene: Scene; repor
  */
 export function followOf(sc: Scene, moving: Iterable<string>): () => void {
   const start = sc.clone(), M = new Set(moving), objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), pl = plan(sc);
-  // концы векторов, которые могут скользить (точка на стене, точка на линии), едут, как в пересчёте: вектор держит
-  // нарисованное направление и длину (091)
-  const vecEnd = new Set(pl.vectors.flatMap(v => [v.from, v.to]).filter(id => sc.rels.some(r => r.a === id) || [...sc.faces.values()].some(f => f.inner.includes(id))));
+  // точки образмерки едут, как в пересчёте (098): концы векторов на линии и на стене — вектор держит нарисованное
+  // направление и длину (091), точка на ножке — за соседкой (093)
+  const vecEnd = new Set(pl.vectors.flatMap(v => [v.from, v.to]));
+  const rides = (id: string) => { const c = carrierOf(sc, id); return c?.on === 'stalk' || ((c?.on === 'line' || c?.on === 'wall') && vecEnd.has(id)); };
   // точки на гранях и предметы — куски, касающиеся чужой грани своими точками (контур, кубик), — едут; остальное стоит
   const up = new Map<string, string>(), find = (x: string): string => { const r = up.get(x); if (r === undefined || r === x) return x; const t = find(r); up.set(x, t); return t; };
   const join = (a: string, b: string) => { const x = find(a), y = find(b); if (x !== y) up.set(x, y); };
@@ -112,7 +114,7 @@ export function followOf(sc: Scene, moving: Iterable<string>): () => void {
   for (const r of sc.rels) if (r.kind === 'on') { join(r.a, r.from); join(r.a, r.to); }
   const onFace = new Set<string>(), things = new Set<string>();
   for (const f of sc.faces.values()) if (!f.obj) for (const id of f.inner) { onFace.add(id); if (find(id) !== find(f.loop[0]!)) things.add(find(id)); }
-  const moves = (id: string) => !M.has(id) && !objN.has(id) && (onFace.has(id) || things.has(find(id)) || vecEnd.has(id) || sc.stalks.has(id));
+  const moves = (id: string) => !M.has(id) && !objN.has(id) && (onFace.has(id) || things.has(find(id)) || rides(id));
   const free = new Set([...sc.nodes.keys()].filter(moves)), held = new Set([...sc.nodes.keys()].filter(id => !free.has(id)));   // рука не мерит — стену не режет
   return () => {
     if (!free.size) return;

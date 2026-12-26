@@ -80,7 +80,8 @@ test('3D (091): горизонт предыдущей точки на стене
 test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят', () => {
   const sc = new Scene(); const z = sc.node([0, 0, 0]);
   const a = sc.node([1000, 0, 0]), c = sc.node([1000, 1000, 0]); sc.line(z, a); sc.line(a, c);
-  const twin = sc.newId('n'); sc.nodes.set(twin, { id: twin, p: [1000, 0, 0.005] });                  // ближе сотой — то же место (083) sc.lines.set('lt', { id: 'lt', a: twin, b: c } as never);
+  const twin = sc.newId('n'); sc.nodes.set(twin, { id: twin, p: [1000, 0, 0.005] });                  // ближе сотой — то же место (083)
+  sc.lines.set('lt', { id: 'lt', a: twin, b: c } as never);                                             // двойник линии a–c
   const zt = sc.newId('n'); sc.nodes.set(zt, { id: zt, p: [0, 0, 0] }); sc.lines.set('lz', { id: 'lz', a: zt, b: c } as never);
   assert.equal(weldNodes(sc), 2);
   assert.ok(!sc.nodes.has(twin) && !sc.nodes.has(zt) && sc.nodes.has(z));

@@ -289,6 +289,11 @@ export class Scene {
   /** Оси, по которым у узла есть координата-замер (068): их держит число, не рука. */
   /** Ось точки запрошена (галочка ожидания, 014). */
   requested(id: string, axis: Axis): boolean { return ((this.req.get(id) ?? 0) & (1 << axis)) !== 0; }
+  /**
+   * У точки есть своё (014, 069, 091, 098): число, запрос или вектор. Такая точка не пустая: уход вектора её не уносит,
+   * линия под ней сама не срастается, в DXF она идёт.
+   */
+  own(id: string): boolean { return this.req.has(id) || this.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)); }
   /** Поставить или снять запрос оси. */
   request(id: string, axis: Axis, on: boolean): void {
     const m = ((this.req.get(id) ?? 0) & ~(1 << axis)) | (on ? 1 << axis : 0);

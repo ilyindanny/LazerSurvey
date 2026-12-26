@@ -5,7 +5,7 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { deleteFace, deleteLine, deleteNode, healable, healNode, leaveLine, mergeNodes, rayTri, splitLine, weldNodes } from '../engine/edit.ts';
+import { carrierOf, deleteFace, deleteLine, deleteNode, healNode, leaveLine, mergeNodes, rayTri, removePoint, splitLine, weldNodes } from '../engine/edit.ts';
 import { plan as solvePlan, solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { SAME_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
@@ -245,14 +245,11 @@ export class App {
    */
   slideAt(x: number, y: number): string | null {
     if (this.arch || this.chain) return null;
-    const sc = this.sc, B = this.B(), f = this.frame(), r = this.snapPx(appCfg.snapNodePx), deg = new Map<string, number>();
-    for (const l of sc.lines.values()) for (const n of [l.a, l.b]) deg.set(n, (deg.get(n) ?? 0) + 1);
-    const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes));
+    const sc = this.sc, B = this.B(), f = this.frame(), r = this.snapPx(appCfg.snapNodePx);
     let best: { id: string; d: number } | null = null;
     for (const id of sc.nodes.keys()) {
-      if (objN.has(id) || sc.measuredAxes(id).length === 3) continue;
-      const onLine = sc.rels.some(rl => rl.a === id), onWall = !deg.get(id) && [...sc.faces.values()].some(F => !F.obj && F.inner.includes(id));
-      if (!onLine && !onWall) continue;
+      if (sc.measuredAxes(id).length === 3) continue;
+      const c = carrierOf(sc, id); if (c?.on !== 'line' && c?.on !== 'wall') continue;     // тянут по линии и по стене (098)
       const p = project(this.cam, B, toView(f, sc.p(id))), d = Math.hypot(p.x - x, p.y - y);
       if (p.z > NEAR_MM && d <= r && (!best || d < best.d)) best = { id, d };
     }
@@ -315,7 +312,10 @@ export class App {
    * едущие с ней — угол ровной стены на плане): к ним и к их линиям не прилипают, опорными они не становятся — иначе
    * точка цеплялась бы за себя.
    */
-  snapAt(x: number, y: number, exclude: string[] = [], from?: V3, depth?: number, solid = this.tool === 'vector' && !!this.chain, slide = false): Snap | null {
+  snapAt(x: number, y: number, o: { exclude?: string[]; from?: V3; depth?: number; slide?: boolean } = {}): Snap | null {
+    // от чего вести (from), что не брать (exclude), глубина плоского вида (depth); slide — тянут поставленную точку: она
+    // на своём носителе, её грань с ней не гнётся, по оси в воздух не ведёт (092); цепочка вектора — тоже не в воздух (091)
+    const { exclude = [], from, depth, slide = false } = o, solid = slide || (this.tool === 'vector' && !!this.chain);
     const faces = this.polys(slide ? [] : exclude);                    // точка скользит по своей грани — грань с ней не гнётся
     const B = this.B(), f = this.frame(), prev = from ?? (this.chain ? this.chainFrom() : undefined);
     const nodes = this.pts().filter(p => !exclude.includes(p.id)), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
@@ -546,15 +546,8 @@ export class App {
     const v = vecOf(this.sc, id); if (!v) return;
     this.chain = { node: v.from, q: toView(this.frame(), this.sc.p(v.from)), on: [], first: v.from, count: 1, lines: [] }; this.retarget = id; this.held.clear();
   }
-  /**
-   * Пустая точка (от вектора: убрали его или увели конец) уходит, чертёж цел: без линий и замеров — удаляется, только
-   * делит прямую — линия срастается (061). Ответ — ушла.
-   */
-  dropEmpty(id: string): boolean {
-    const sc = this.sc; if (!sc.nodes.has(id) || sc.req.has(id) || sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) return false;
-    if (!this.ownPoint(id)) return false;                                // узел чертежа стоит
-    return this.orphan(id) ? deleteNode(sc, id).ok : healNode(sc, id, true);
-  }
+  /** Пустая точка образмерки (ничего своего, `own`) уходит — от вектора: убрали его или увели конец (091, 095). Ответ — ушла. */
+  dropEmpty(id: string): boolean { return this.sc.nodes.has(id) && !this.sc.own(id) && removePoint(this.sc, id); }
 
   /** Начало цепочки: выбор сбрасывается — дальше выбрано то, что рисуешь. */
   startChain(s: Snap): void {
@@ -714,13 +707,11 @@ export class App {
     return { cells: flatCells(this.sc, ls), bent: !!loop && flatness(loop.map(id => this.sc.p(id))) > SAME_MM };
   }
 
-  /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — векторы и точки (их числа, запросы). */
+  /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — векторы, точки образмерки, своё у узлов. */
   deletable(): boolean {
-    if (!this.arch) return [...this.sel].some(k => k.startsWith('v:') && this.exists(k)) || this.selIds('n').some(id => this.ownPoint(id) || this.sc.req.has(id) || this.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)));
+    if (!this.arch) return [...this.sel].some(k => k.startsWith('v:') && this.exists(k)) || this.selIds('n').some(id => !!carrierOf(this.sc, id) || this.sc.own(id));
     return [...this.sel].some(k => this.exists(k) && k !== LASER_KEY);
   }
-  /** Точка образмерки (094): без линий (на стене, от вектора, на ножке) или только делит прямую — «Удалить» уносит её саму. */
-  ownPoint(id: string): boolean { return this.orphan(id) || (this.sc.rels.some(r => r.kind === 'on' && r.a === id) && !!healable(this.sc, id, true)); }
 
   /**
    * Удалить (069). В архитектуре — выбранное и то, что на нём висело (концы ушедших линий без линий и граней), вместе с
@@ -732,7 +723,7 @@ export class App {
     if (!this.sel.size) return;
     if (!this.arch) {
       const sc = this.sc, vs = [...this.sel].filter(k => k.startsWith('v:') && this.exists(k)).map(k => k.slice(2)), ps = this.selIds('n');
-      const own = ps.filter(id => this.ownPoint(id)), rest = ps.filter(id => !own.includes(id));
+      const own = ps.filter(id => !!carrierOf(sc, id)), rest = ps.filter(id => !own.includes(id));          // точки образмерки и узлы чертежа (098)
       const has = (m: Meas) => vs.includes(m.id) || (m.kind === 'coord' ? ps.includes(m.node) : ps.includes(m.from) || ps.includes(m.to));
       const nm = sc.meas.filter(has).length, nr = rest.filter(id => sc.req.has(id)).length, nv = sc.meas.filter(m => m.kind === 'vector' && has(m)).length;
       // концы уходящих векторов, в которых ничего своего (ни чисел, ни запроса, ни другого вектора), уходят с ними (091, 095)
@@ -742,7 +733,7 @@ export class App {
       this.sel.clear(); this.notice = '';
       this.recount(() => {
         sc.meas = sc.meas.filter(m => !has(m)); for (const id of rest) sc.req.delete(id);
-        for (const id of own) { if (this.orphan(id)) deleteNode(sc, id); else healNode(sc, id, true); }
+        for (const id of own) removePoint(sc, id);
         for (const id of ends) if (this.dropEmpty(id)) dropped++;
       });
       const np = own.length + dropped, said = [np ? `точек ${np}` : '', nv ? `векторов ${nv}` : '', nm - nv > 0 ? `замеров ${nm - nv}` : '', nr ? `запросов ${nr}` : ''].filter(Boolean).join(', ');
@@ -768,13 +759,7 @@ export class App {
     this.render();
   }
   /** Узел ничего не держит: ни линий, ни граней, ни объекта — висел на удалённом или поставлен вектором (точка образмерки). */
-  orphan(id: string): boolean {
-    const sc = this.sc; if (!sc.nodes.has(id)) return false;
-    for (const l of sc.lines.values()) if (l.a === id || l.b === id) return false;
-    for (const f of sc.faces.values()) if (f.loop.includes(id)) return false;          // точка на грани ничего не держит — её держит грань
-    for (const o of sc.objs.values()) if (o.nodes.includes(id)) return false;
-    return true;
-  }
+  orphan(id: string): boolean { const c = carrierOf(this.sc, id); return !!c && c.on !== 'line'; }   // носитель — не линия (098)
 
   note(t: string): void { this.notice = t; this.panel.renderMenu(); }
 

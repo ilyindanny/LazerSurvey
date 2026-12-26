@@ -1,6 +1,6 @@
 // Ввод: мышь, касание, колесо, клавиши, кнопки меню. Жесты — одна схема для мыши и пальца (см. down).
 import appCfg from '../config/app.json' with { type: 'json' };
-import { mergeNodes, detachNode } from '../engine/edit.ts';
+import { carrierOf, mergeNodes, detachNode } from '../engine/edit.ts';
 import { horizonAboveFoot, laserPose, placeLaser } from '../engine/laser.ts';
 import { faceFrame, inPolygon, SAME_MM, to2 } from '../engine/scene.ts';
 import { solve } from '../engine/solve.ts';
@@ -222,7 +222,7 @@ export class Input {
       g.x = x; g.y = y; app.render(); return;
     }
     if (g.kind === 'start') {                                       // кольцо начала едет с тем же прилипанием
-      const s = g.moved && app.chain ? app.snapAt(x, y, [], g.from) : null;   // ведёт от того места, где кольцо взял, а не от себя
+      const s = g.moved && app.chain ? app.snapAt(x, y, { from: g.from }) : null;   // ведёт от того места, где кольцо взял, а не от себя
       if (s && app.chain) { app.chain.q = s.q; app.chain.node = s.node ?? null; app.chain.on = s.lines; app.chain.first = s.node ?? null; app.snap = s; app.render(); }
       return;
     }
@@ -237,7 +237,7 @@ export class Input {
       if (!g.moved) return;
       if (!g.started) { g.started = true; this.startDrag(g); }
       // плоский вид — в плоскости вида на глубине точки; 3D — по осям от прежнего места, по граням, на его уровне
-      const f = app.frame(), B = app.B(), s = app.snapAt(x, y, [g.id!, ...(g.pairs ?? [])], g.from, dot(g.from!, B.f));
+      const f = app.frame(), B = app.B(), s = app.snapAt(x, y, { exclude: [g.id!, ...(g.pairs ?? [])], from: g.from, depth: dot(g.from!, B.f) });
       if (s) {
         // угол ровной стены на плане — ребром: замеренное у любого конца ребра (068) держит всё ребро по этой оси
         const T = fromView(f, s.q), was = app.sc.p(g.id!);
@@ -296,9 +296,9 @@ export class Input {
    * едет по окружности вокруг источника (088): ось вектора у неё — по длине, где носитель идёт вдоль этой оси.
    */
   slide(g: NonNullable<Input['gesture']>, x: number, y: number): void {
-    const app = this.app, sc = app.sc, id = g.id!, f = app.frame(), B = app.B(), cur = sc.p(id), rel = sc.rels.find(r => r.a === id);
+    const app = this.app, sc = app.sc, id = g.id!, f = app.frame(), B = app.B(), cur = sc.p(id), c = carrierOf(sc, id);
+    const rel = c?.on === 'line' ? c.rel : undefined, face = c?.on === 'wall' ? sc.faces.get(c.face) : undefined;   // носитель (098)
     let T: V3 | null = null;
-    const face = rel ? undefined : [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id));
     if (rel && sc.nodes.has(rel.from) && sc.nodes.has(rel.to)) {
       const A = toView(f, sc.p(rel.from)), e = sub(toView(f, sc.p(rel.to)), A), L = norm(e), t = alongRay(app.cam, B, x, y, A, e);
       if (t === null || L < 4 * SAME_MM) return;
@@ -311,7 +311,7 @@ export class Input {
     }
     // привязки, как при постановке (091): то, к чему липнет, если оно на её линии или стене (горизонт и точки осей от
     // другого конца вектора, линии на стене, шаг); не на носителе — едет как есть
-    const s = app.snapAt(x, y, [id], g.from, undefined, true, true); app.snap = null;          // по оси в воздух не ведёт: точка на носителе
+    const s = app.snapAt(x, y, { exclude: [id], from: g.from, slide: true }); app.snap = null;   // точка на носителе (092)
     if (s && !s.node) {
       const p = fromView(f, s.q);
       const onIt = rel ? (() => { const A = sc.p(rel.from), u = sub(sc.p(rel.to), A), k = dot(sub(p, A), u) / dot(u, u); return k > 0 && k < 1 && dist(p, add(A, scale(u, k))) <= 0.5; })()
@@ -324,7 +324,7 @@ export class Input {
       let dir: V3;
       if (rel) { const u = sub(sc.p(rel.to), sc.p(rel.from)), L = norm(u); if (Math.abs(u[a]!) < Math.SQRT1_2 * L) continue; dir = scale(u, 1 / L); }
       else {
-        const face = [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id))!, n = faceFrame(face.loop.map(k => sc.p(k))).n;
+        const n = faceFrame(face!.loop.map(k => sc.p(k))).n;
         if (Math.abs(n[a]!) >= Math.SQRT1_2) continue;                       // стена поперёк оси — её подвинет пересчёт
         const e: V3 = [0, 0, 0]; e[a] = 1; const pr = sub(e, scale(n, n[a]!)); dir = scale(pr, 1 / norm(pr));
       }
@@ -332,18 +332,28 @@ export class Input {
       if (disc < 0) continue;                                                // не дотянется — решит пересчёт
       const t = [-h - Math.sqrt(disc), -h + Math.sqrt(disc)].sort((p, q) => Math.abs(p) - Math.abs(q))[0]!, Q = add(T, scale(dir, t));
       if (rel) { const A = sc.p(rel.from), u = sub(sc.p(rel.to), A), k = dot(sub(Q, A), u) / dot(u, u); if (k <= 0 || k >= 1) continue; }
-      else { const face = [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id))!, fr = faceFrame(face.loop.map(k => sc.p(k)));
-        if (!inPolygon(to2(fr, Q), face.loop.map(k => to2(fr, sc.p(k))))) continue; }
+      else { const fr = faceFrame(face!.loop.map(k => sc.p(k)));
+        if (!inPolygon(to2(fr, Q), face!.loop.map(k => to2(fr, sc.p(k))))) continue; }
       T = Q;
     }
-    // точка в точку не входит (093): подвёл вплотную к другой (на экране — ближе порога узла, и по пути тоже) — стоит у
-    // неё; в меню на этот момент — «На ножку»
-    const px = app.snapPx(appCfg.snapNodePx), a = project(app.cam, B, toView(f, cur)), b = project(app.cam, B, toView(f, T));
     const kids = [...sc.stalks].filter(([, m]) => m === id).map(([k]) => k);          // её точки на ножке едут с ней
-    const ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
+    const { stop, to } = this.contact(cur, T, [id, ...kids, ...(sc.stalks.has(id) ? [sc.stalks.get(id)!] : [])]);
+    app.stalkOffer = to ? { id, to } : null;
+    if (to) T = add(cur, scale(sub(T, cur), stop));                                 // встаёт вплотную
+    const dlt = sub(T, cur); sc.moveNode(id, T, true); if (rel) rel.d = dist(sc.p(rel.from), sc.p(id));
+    for (const k of kids) sc.moveNode(k, add(sc.p(k), dlt), true);
+    g.held = dist(sc.p(id), T) > SAME_MM; app.sel = new Set([`n:${id}`]); app.render();
+  }
+  /**
+   * Точка в точку не входит (093): путь точки от cur к T на экране входит в круг другой точки (порог узла) — где; уже
+   * вплотную — пускает только прочь. Ответ — доля пути до касания и та, кого коснулась (stop 1, to null — свободно).
+   */
+  contact(cur: V3, T: V3, skip: string[]): { stop: number; to: string | null } {
+    const app = this.app, sc = app.sc, f = app.frame(), B = app.B(), px = app.snapPx(appCfg.snapNodePx);
+    const a = project(app.cam, B, toView(f, cur)), b = project(app.cam, B, toView(f, T)), ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
     let stop = 1, to: string | null = null;
     for (const k of sc.nodes.keys()) {
-      if (k === id || kids.includes(k) || sc.stalks.get(id) === k) continue;
+      if (skip.includes(k)) continue;
       const q = project(app.cam, B, toView(f, sc.p(k))); if (q.z <= 0) continue;
       const wx = a.x - q.x, wy = a.y - q.y, d0 = Math.hypot(wx, wy);
       let t: number | null = null;
@@ -354,11 +364,7 @@ export class Input {
       }
       if (t !== null && t < stop) { stop = t; to = k; }
     }
-    app.stalkOffer = to ? { id, to } : null;
-    if (to) T = add(cur, scale(sub(T, cur), stop));                                 // встаёт вплотную
-    const dlt = sub(T, cur); sc.moveNode(id, T, true); if (rel) rel.d = dist(sc.p(rel.from), sc.p(id));
-    for (const k of kids) sc.moveNode(k, add(sc.p(k), dlt), true);
-    g.held = dist(sc.p(id), T) > SAME_MM; app.sel = new Set([`n:${id}`]); app.render();
+    return { stop, to };
   }
   /** Отпустил точку: шаг отмены; у неё замеры или вектор — пересчёт тем же шагом. */
   endSlide(g: NonNullable<Input['gesture']>): void {
@@ -374,7 +380,7 @@ export class Input {
    */
   dragLaser(g: NonNullable<Input['gesture']>, x: number, y: number): void {
     const app = this.app, up = horizonAboveFoot(), foot = add(g.from!, [0, 0, -up]);
-    const s = app.snapAt(x + g.ox!, y + g.oy!, [], foot, dot(foot, app.B().f)); if (!s) return;
+    const s = app.snapAt(x + g.ox!, y + g.oy!, { from: foot, depth: dot(foot, app.B().f) }); if (!s) return;
     placeLaser(app.sc, add(s.q, [0, 0, up]), g.psi!); app.snap = s; app.sel = new Set([LASER_KEY]); app.render();
   }
   /**

@@ -2,7 +2,7 @@
  * Правки чертежа, которые не замеры: линия между узлами, удаление линии и точки, сведение и срастание точек.
  * Работают по текущему положению чертежа (после последнего пересчёта).
  */
-import { SAME_MM, flatness, type Line, type Scene } from './scene.ts';
+import { SAME_MM, flatness, type Line, type Relation, type Scene } from './scene.ts';
 import { add, cross, dist, dot, norm, scale, sub, type V3 } from './vec.ts';
 
 export type Tri = { face: string; a: V3; b: V3; c: V3 };
@@ -60,8 +60,8 @@ function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] 
  * точки, стоявшие на его половинах, — на сросшейся линии. Так после
  * слияния граней уходит угол, который делил плоскость. Ответ — сросли.
  */
-export function healNode(sc: Scene, id: string, own = false): boolean {
-  const ls = healable(sc, id, own); if (!ls) return false;
+export function healNode(sc: Scene, id: string, removing = false): boolean {
+  const ls = healable(sc, id, removing); if (!ls) return false;
   unsplit(sc, id, ls); sc.rels = sc.rels.filter(r => r.a !== id);
   for (const f of sc.faces.values()) f.inner = f.inner.filter(n => n !== id);
   sc.meas = sc.meas.filter(m => (m.kind === 'coord' ? m.node !== id : m.from !== id && m.to !== id));
@@ -69,6 +69,32 @@ export function healNode(sc: Scene, id: string, own = false): boolean {
   sc.nodes.delete(id);
   return true;
 }
+/**
+ * Носитель точки (098) — на чём она стоит. Точка образмерки стоит на линии (делит её: связь «на линии», две половины
+ * одной прямой), на стене (своих линий нет, точка грани), у соседки (на ножке, 093) или в воздухе (ни линий, ни граней:
+ * конец вектора, оставшееся от удалённого). null — узел чертежа: угол, конец линии, узел объекта.
+ * Отсюда всё остальное: тянут точку по линии и по стене (087); «Удалить» и уход вектора уносят точку образмерки, узел
+ * чертежа стоит (094, 095); точки образмерки ни с чем не сводятся — точка в точку не входит (093), сводятся только узлы.
+ */
+export type Carrier = { on: 'line'; rel: Relation } | { on: 'wall'; face: string } | { on: 'stalk'; to: string } | { on: 'air' };
+export function carrierOf(sc: Scene, id: string): Carrier | null {
+  if (!sc.nodes.has(id) || [...sc.objs.values()].some(o => o.nodes.includes(id))) return null;
+  let deg = 0; for (const l of sc.lines.values()) if (l.a === id || l.b === id) deg++;
+  if (!deg) {
+    if ([...sc.faces.values()].some(f => f.loop.includes(id))) return null;
+    const to = sc.stalks.get(id); if (to && sc.nodes.has(to)) return { on: 'stalk', to };
+    const f = [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id));
+    return f ? { on: 'wall', face: f.id } : { on: 'air' };
+  }
+  const rel = sc.rels.find(r => r.kind === 'on' && r.a === id);
+  return rel && healable(sc, id, true) ? { on: 'line', rel } : null;
+}
+/** Снять точку образмерки (094, 095): на линии — линия под ней срастается, иначе узел уходит; узел чертежа стоит. */
+export function removePoint(sc: Scene, id: string): boolean {
+  const c = carrierOf(sc, id); if (!c) return false;
+  return c.on === 'line' ? healNode(sc, id, true) : deleteNode(sc, id).ok;
+}
+
 /**
  * Точка сходит с линии (093, на ножку): линия, которую она делила, срастается под ней (как healNode), сама точка остаётся
  * со своими замерами. Не на линии — ничего. Ответ — сошла.
@@ -95,16 +121,15 @@ function unsplit(sc: Scene, id: string, ls: [Line, Line]): void {
 }
 
 /**
- * Узел срастается (healNode): ничего не держит и только делит прямую — его две линии; иначе null. own — точку удаляют
- * саму (образмерка, 094): её замеры, запросы и место на грани уходят с ней, смотрим только, делит ли она прямую.
+ * Узел срастается (healNode): ничего не держит и только делит прямую — его две линии; иначе null. removing — точку
+ * снимают саму (образмерка, 094): её своё и место на грани уходят с ней, смотрим только, делит ли она прямую.
  */
-export function healable(sc: Scene, id: string, own = false): [Line, Line] | null {
+export function healable(sc: Scene, id: string, removing = false): [Line, Line] | null {
   if (!sc.nodes.has(id)) return null;
   if ([...sc.objs.values()].some(o => o.nodes.includes(id))) return null;
   // своя связь «на линии» не держит ничего сверх того, что точка на прямой; чужие «на линии» с концом в ней переходят на
   // сросшуюся линию (как при разрезе — на половину)
-  if (!own && (sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)) || sc.req.has(id))) return null;   // замер или запрос — точка нужна
-  if (!own && [...sc.faces.values()].some(f => f.inner.includes(id))) return null;
+  if (!removing && (sc.own(id) || [...sc.faces.values()].some(f => f.inner.includes(id)))) return null;   // своё или держит грань — нужна
   const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id); if (ls.length !== 2) return null;
   const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string];
   const pa = sc.p(A), pz = sc.p(Z), p = sc.p(id), u = sub(pz, pa), L2 = dot(u, u), t = L2 > 1e-12 ? dot(sub(p, pa), u) / L2 : -1;
@@ -211,14 +236,15 @@ export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
 }
 
 /**
- * Одна точка на одно место: узлы ближе SAME_MM (как при постановке, `node()`) сводятся в один — старший остаётся
- * (ноль и узел объекта — всегда). Так не бывает двух несоединённых точек в одном месте и линий-двойников.
+ * Одна точка на одно место: узлы чертежа ближе SAME_MM (как при постановке, `node()`) сводятся в один — старший остаётся
+ * (ноль и узел объекта — всегда). Так не бывает двух несоединённых углов в одном месте и линий-двойников. Точки
+ * образмерки (есть носитель, `carrierOf`) не сводятся ни с чем: точка в точку не входит (093, 098).
  */
 export function weldNodes(sc: Scene): number {
   const tol = SAME_MM, cell = (v: number) => Math.floor(v / tol), key = (c: number[]) => c.join(',');
   const grid = new Map<string, string[]>(); let merged = 0;
   for (const id of [...sc.nodes.keys()]) {                    // по порядку появления: старший остаётся
-    const n = sc.nodes.get(id); if (!n || sc.stalks.has(id)) continue;          // точка на ножке ни с кем не сводится (093)
+    const n = sc.nodes.get(id); if (!n || carrierOf(sc, id)) continue;        // точка образмерки ни с чем не сводится (093, 098)
     const c = n.p.map(cell); let target: string | null = null;
     search: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
       for (const o of grid.get(key([c[0]! + dx, c[1]! + dy, c[2]! + dz])) ?? []) {
