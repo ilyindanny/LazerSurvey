@@ -77,6 +77,12 @@ export class Input {
     else if (a === 'ortho') this.app.views.ortho();
     else if (a === 'focus') this.app.numbers.focusField(b.dataset.key!);
     else if (a === 'req') { this.app.numbers.commitPending(); const c = this.app.selCol(); this.app.toggleRequest(c ? this.app.sc.cols.get(c)!.pts : this.app.selIds('n'), Number(b.dataset.axis) as 0 | 1 | 2); }   // у вертикали — всей (099)
+    else if (a === 'gaxis' || a === 'greq' || a === 'gdel') {          // вектор во всю вертикаль (100)
+      this.app.numbers.commitPending(); const gid = [...this.app.sel].find(x => x.startsWith('g:'))?.slice(2); if (!gid) return;
+      if (a === 'gaxis') this.app.setVColAxis(gid, Number(b.dataset.axis) as 0 | 1 | 2);
+      else if (a === 'gdel') { this.app.sel = new Set([`g:${gid}`]); this.app.deleteSelected(); }
+      else { const m = this.app.sc.meas.find(x => x.id === b.dataset.id); if (m && m.kind === 'vector') this.app.toggleRequest([m.to], m.axis); }
+    }
     else if (a === 'vert') { this.app.vert.on = !this.app.vert.on; saveVert(this.app.vert); this.app.render(); }
     else if (a === 'vhon') { const h = this.app.vert.hs[Number(b.dataset.i)]; if (h) { h.on = !h.on; saveVert(this.app.vert); this.app.render(); } }
     else if (a === 'nextreq') this.app.nextWaiting();

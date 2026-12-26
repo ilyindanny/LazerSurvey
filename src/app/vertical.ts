@@ -15,14 +15,11 @@ function normal(P: V3[]): V3 {
   const L = norm(n); return L > 1e-9 ? scale(n, 1 / L) : [0, 0, 0];
 }
 
-/**
- * Точки вертикали через q на грани face, снизу вверх: где (q) и на каких линиях (lines — линия делится в точке).
- * Пусто — грань лежит (пол, потолок): вертикали по ней нет.
- */
-export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, hs: number[]): { q: V3; lines: string[] }[] {
-  const F = faces.find(f => f.id === face); if (!F || F.pts.length < 3) return [];
+/** Прямая вверх через q по плоскости грани face и где она на поверхности этой плоскости: t от низа до верха. */
+function runOf(faces: Poly[], face: string, q: V3): { u: V3; on: (p: V3) => boolean; st: (p: V3) => [number, number]; t0: number; t1: number } | null {
+  const F = faces.find(f => f.id === face); if (!F || F.pts.length < 3) return null;
   const n = normal(F.pts), d = dot(n, F.pts[0]!);
-  const up = sub([0, 0, 1], scale(n, n[2]!)), L = norm(up); if (L < 0.5) return [];
+  const up = sub([0, 0, 1], scale(n, n[2]!)), L = norm(up); if (L < 0.5) return null;
   const u = scale(up, 1 / L), e = cross(n, u);
   const on = (p: V3) => Math.abs(dot(p, n) - d) <= TOL;
   const st = (p: V3): [number, number] => [dot(sub(p, q), e), dot(sub(p, q), u)];
@@ -40,8 +37,19 @@ export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, 
   iv.sort((x, y) => x[0] - y[0]);
   const run: [number, number][] = [];
   for (const r of iv) { const last = run[run.length - 1]; if (last && r[0] <= last[1] + TOL) last[1] = Math.max(last[1], r[1]); else run.push([r[0], r[1]]); }
-  const span = run.find(([a, b]) => a - TOL <= 0 && 0 <= b + TOL); if (!span) return [];
-  const [t0, t1] = span, inside = (t: number) => t > t0 + TOL && t < t1 - TOL;
+  const span = run.find(([a, b]) => a - TOL <= 0 && 0 <= b + TOL); if (!span) return null;
+  return { u, on, st, t0: span[0], t1: span[1] };
+}
+/** Линии плоскости, на которых лежит p (линия делится в точке). */
+const linesAt = (segs: Seg[], p: V3): string[] => segs.filter(s => { const w = sub(s.b, s.a), k = Math.max(0, Math.min(1, dot(sub(p, s.a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(s.a, scale(w, k)), p)) <= 0.5; }).map(s => s.id);
+
+/**
+ * Точки вертикали через q на грани face, снизу вверх: где (q) и на каких линиях (lines — линия делится в точке).
+ * Пусто — грань лежит (пол, потолок): вертикали по ней нет.
+ */
+export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, hs: number[]): { q: V3; lines: string[] }[] {
+  const r = runOf(faces, face, q); if (!r) return [];
+  const { u, on, st, t0, t1 } = r, inside = (t: number) => t > t0 + TOL && t < t1 - TOL;
   // низ, верх, пересечения с линиями этой плоскости (вдоль самой вертикали — не пересечение), высоты от пола
   const ts: number[] = [t0, t1];
   const flat = segs.filter(s => on(s.a) && on(s.b));
@@ -55,8 +63,17 @@ export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, 
   const out: { q: V3; lines: string[] }[] = [];
   for (const t of ts) {
     const p = add(q, scale(u, t)); if (out.length && norm(sub(out[out.length - 1]!.q, p)) <= TOL) continue;
-    const lines = flat.filter(s => { const w = sub(s.b, s.a), k = Math.max(0, Math.min(1, dot(sub(p, s.a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(s.a, scale(w, k)), p)) <= 0.5; }).map(s => s.id);
-    out.push({ q: p, lines });
+    out.push({ q: p, lines: linesAt(flat, p) });
   }
   return out;
+}
+
+/**
+ * Ответная вертикаль вектора (100): через q на грани face — точки на высотах zs (высота вида); где поверхности на этой
+ * высоте нет — null (той пары нет).
+ */
+export function columnAt(faces: Poly[], segs: Seg[], face: string, q: V3, zs: number[]): ({ q: V3; lines: string[] } | null)[] {
+  const r = runOf(faces, face, q); if (!r) return zs.map(() => null);
+  const flat = segs.filter(s => r.on(s.a) && r.on(s.b));
+  return zs.map(z => { const t = (z - q[2]!) / r.u[2]!; if (t < r.t0 - TOL || t > r.t1 + TOL) return null; const p = add(q, scale(r.u, t)); return { q: p, lines: linesAt(flat, p) }; });
 }

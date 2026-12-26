@@ -8,6 +8,7 @@ import { plan } from '../../engine/solve.ts';
 import type { Meas, Scene } from '../../engine/scene.ts';
 import { norm, sub } from '../../engine/vec.ts';
 import type { App } from '../app.ts';
+import { colAt, makeVectorCol } from '../column.ts';
 import { fmtNum } from '../field.ts';
 import type { Field } from '../numbers.ts';
 import type { Snap } from '../snap.ts';
@@ -57,7 +58,11 @@ export const vectorTool: Tool = {
   name: 'Вектор',
   mode: 'meas',
   hint: app => (app.chain ? 'Касание — цель: точка, линия или место на стене, там встанет точка. Длина — отложить от источника' : 'Касание по точке, у линии или по стене — откуда прострел'),
-  click(app: App, x: number, y: number) { const s = app.chain ? app.stepAt(x, y) : app.placeOf(x, y); if (s) vectorTool.at(app, s); else if (!app.chain) app.note('Вектор начинается от точки, линии или стены'); },
+  click(app: App, x: number, y: number) {
+    if (!app.chain) {                                                   // по линии вертикали — вектор во всю вертикаль (100)
+      const h = colAt(app, x, y); if (h) { app.startChain({ q: h.q, kind: 'face', guides: [] }); app.chain!.col = h.col; app.chain!.at = h.q[2]; app.render(); return; }
+    }
+    const s = app.chain ? app.stepAt(x, y) : app.placeOf(x, y); if (s) vectorTool.at(app, s); else if (!app.chain) app.note('Вектор начинается от точки, линии или стены'); },
   at(app: App, s0: Snap) {
     // касание по точке — эта точка, на какой бы глубине она ни была (на плане видна и точка на высоте)
     const s: Snap = s0.kind === 'proj' && s0.of && app.sc.nodes.has(s0.of) ? { q: app.viewOf(s0.of), node: s0.of, kind: 'node' } : s0;
@@ -66,6 +71,7 @@ export const vectorTool: Tool = {
       if (!s.node && !s.lines?.length && !app.onFace(s.q)) { app.note('Вектор начинается от точки, линии или стены'); return; }
       app.startChain(s); return;
     }
+    if (app.chain.col) { const c = app.chain.col, at = app.chain.at ?? 0; if (makeVectorCol(app, c, s, at)) { app.chain = null; app.held.clear(); app.render(); } return; }
     const from0 = app.chain.node; if (s.node && s.node === from0) { app.endChain(); return; }
     // цель — во что упёрся: точка, линия, стена; в воздух вектор не ставится (091), кроме набранной длины
     if (s.kind !== 'held' && !app.touches(s)) { app.note('Цель — точка, линия или стена: в воздух вектор не ставится'); return; }
@@ -101,7 +107,7 @@ export const vectorTool: Tool = {
 export function patchVector(sc: Scene, id: string, p: { length?: number | null; axis?: 0 | 1 | 2; setter?: boolean }): string | void {
   const m = vecOf(sc, id); if (!m) return 'Вектора уже нет';
   if (p.length !== undefined && p.length !== null && p.length <= 0) return 'Длина больше нуля';
-  if (p.length !== undefined) m.length = p.length;
+  if (p.length !== undefined) { m.length = p.length; delete m.head; }           // своя длина — не от шапки (100)
   if (p.axis !== undefined) m.axis = p.axis;
   if (p.setter !== undefined) m.setter = p.setter;
 }

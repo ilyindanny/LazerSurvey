@@ -9,8 +9,8 @@ import type { Field } from './numbers.ts';
 import { LASER_KEY } from './snap.ts';
 import { toolsOf } from './tools/index.ts';
 import { isPointTool } from './tools/point.ts';
-import { colReq } from './column.ts';
-import { selVector, vectorAxes, vectorInto, vectorState } from './tools/vector.ts';
+import { colReq, selVCol } from './column.ts';
+import { selVector, vecOf, vectorAxes, vectorInto, vectorState } from './tools/vector.ts';
 
 const mm = (v: number) => String(Math.round(v));
 const AXIS_LABEL = [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const;
@@ -48,12 +48,13 @@ export class Panel {
     if (cy) info.push(`<div class="m">Здесь ${cy.n} одно под другим: взято ${cy.i + 1}-е, коснись ещё раз — следующее</div>`);
     const fields = this.app.numbers.fields(); const byKey = new Map(fields.map(x => [x.key, x]));
     const fld = (key: string) => this.fieldHtml(byKey.get(key)!);
-    const props: string[] = [];
-    if (byKey.has('len')) props.push(fld('len'));
-    if (byKey.has('wallh')) props.push(fld('wallh'));
-    if (byKey.has('fov')) { props.push('<div class="hdr"><span class="lbl">Вид</span></div>'); props.push(fld('fov')); }
+    // меню — карточками (100): инструмент — своя карточка (его числа, его настройки, «Закончить»), каждое выбранное — своя
+    const toolItems: string[] = [], props: string[] = [], CARD = '\u0001';
+    if (byKey.has('len')) toolItems.push(fld('len'));
+    if (byKey.has('wallh')) toolItems.push(fld('wallh'));
+    const hdr = (t: string) => props.push(`${CARD}<div class="hdr"><span class="lbl">${t}</span></div>`);
+    if (byKey.has('fov')) { hdr('Вид'); props.push(fld('fov')); }
     const faces = this.app.selIds('f'), nodes = this.app.selIds('n'), lines = this.app.selIds('l');
-    const hdr = (t: string) => props.push(`<div class="hdr"><span class="lbl">${t}</span></div>`);
     const one = nodes.length + lines.length + faces.length === 1;
     if (this.app.sel.has(LASER_KEY)) {                              // лазер (research/016-laser): как стоит — только сведения; как двигать
       const L = this.app.laserInfo(); hdr('Лазер');
@@ -68,6 +69,17 @@ export class Panel {
       const v = !this.app.arch && one && nodes.length ? vectorInto(this.app.sc, nodes[0]!, axis) : undefined; if (!v) continue;
       props.push(`<div class="prow"><span></span><button class="vrow fld" data-act="selvec" data-id="${v.id}" title="Ось даёт вектор — касание выбирает его"><span class="lbl">${label}</span><span class="pv"><small class="by">по вектору</small>${fmtNum(Math.abs(this.app.sc.p(nodes[0]!)[axis]!))}</span></button></div>`);
     }
+    const gid = selVCol(this.app);                                 // вектор во всю вертикаль (100): ось, шапка, длины сверху вниз
+    if (gid) {
+      const sc = this.app.sc, g = sc.vcols.get(gid)!, ax = vecOf(sc, g.pairs[0]!)?.axis ?? 0; hdr(`Вектор во всю вертикаль · длин ${g.pairs.length}`);
+      props.push(`<div class="seg">${AXIS_LABEL.map(([a, t]) => `<button class="ax${a === ax ? ' on' : ''}" data-act="gaxis" data-axis="${a}" title="Ось: что задаёт длина">${t}</button>`).join('')}</div>`);
+      if (byKey.has('gh')) props.push(`<div class="prow"><span></span>${fld('gh')}</div>`);
+      for (const f of fields) if (f.key.startsWith('gl:')) {
+        const vid = f.key.slice(3), dot = f.state === 'meas' || f.state === 'head' ? 'meas' : f.state === 'wait' ? 'wait' : 'field';
+        props.push(`<div class="prow"><button class="rq" data-act="greq" data-id="${vid}" title="Ждёт ли эту длину (касание — поставить или снять)"><i class="dot a${ax} ${dot}"></i></button>${this.fieldHtml(f)}</div>`);
+      }
+      props.push('<button class="finish" data-act="gdel">Убрать вектор</button>');
+    }
     const cid = this.app.selCol();                                 // вертикаль (099): ось, шапка, столбик сверху вниз
     if (cid) {
       // как у одной точки, только столбцами: кружки осей (ждёт вся вертикаль), шапка, точки сверху вниз
@@ -80,8 +92,8 @@ export class Panel {
     }
     if (isPointTool(this.app.tool) && !this.app.chain) {           // у кнопок точек: «Вертикаль» и три высоты (099)
       const v = this.app.vert;
-      props.push(`<div class="seg vert"><button class="ax${v.on ? ' on' : ''}" data-act="vert" title="Нажата — касание по стене ставит точки от пола до верха: низ, верх, пересечения и высоты">Вертикаль</button></div>`);
-      v.hs.forEach((h, i) => props.push(`<div class="prow${v.on ? '' : ' off'}"><button class="rq" data-act="vhon" data-i="${i}" title="Нажата — высота работает"><i class="dot vt${h.on ? ' on' : ''}"></i></button>${fld(`vh${i}`)}</div>`));
+      toolItems.push(`<div class="seg vert"><button class="ax${v.on ? ' on' : ''}" data-act="vert" title="Нажата — касание по стене ставит точки от пола до верха: низ, верх, пересечения и высоты">Вертикаль</button></div>`);
+      v.hs.forEach((h, i) => toolItems.push(`<div class="prow${v.on ? '' : ' off'}"><button class="rq" data-act="vhon" data-i="${i}" title="Нажата — высота работает"><i class="dot vt${h.on ? ' on' : ''}"></i></button>${fld(`vh${i}`)}</div>`));
     }
     const vec = selVector(this.app);
     if (vec) props.push(...this.vectorHtml(vec.id, byKey.has('vlen') ? fld('vlen') : ''));
@@ -102,10 +114,13 @@ export class Panel {
     const fill = this.app.selCells();
     if (fill.cells.length) props.push(`<button class="finish" data-act="fill">${fill.cells.length > 1 ? `Затянуть в грани: ${fill.cells.length}` : 'Затянуть в грань'}</button>`);
     else if (fill.bent) props.push('<div class="m">Контур не в одной плоскости. Проведи линию по сгибу — затянется по частям.</div>');
+    let cards = '', open = false;
+    for (const it of props) { if (it.startsWith(CARD)) { cards += `${open ? '</div>' : ''}<div class="card sel">${it.slice(1)}`; open = true; } else cards += it; }
+    if (open) cards += '</div>';
+    const toolCard = tool ? `<div class="card tool"><div class="ttl">${tool.name}</div>${toolItems.join('')}<button class="finish" data-act="finish">Закончить</button></div>` : toolItems.join('');
     this.app.menu.innerHTML =
-      `<div id="info">${info.join('')}</div>` +
-      (tool ? `<button class="finish" data-act="finish">Закончить — ${tool.name}</button>` : '') + this.waitHtml() +
-      `<div id="props">${props.join('')}</div>` + this.calcHtml() +
+      `<div id="info">${info.join('')}</div>` + toolCard + this.waitHtml() +
+      `<div id="props">${cards}</div>` + this.calcHtml() +
       `<div id="bottom"><button data-act="delete" ${this.app.deletable() ? '' : 'disabled'}>Удалить</button>` +
       `<button data-act="undo" ${this.app.hist.canUndo ? '' : 'disabled'}>Отменить</button><button data-act="redo" ${this.app.hist.canRedo ? '' : 'disabled'}>Вернуть</button></div>`;
   }
@@ -178,7 +193,7 @@ export class Panel {
   }
   /** Ждут замера (014): сколько осей с запросом без своего числа; касание — к следующей такой точке. В образмерке. */
   waitHtml(): string {
-    if (this.app.arch || this.app.files) return '';
+    if (this.app.arch || this.app.files || this.app.sel.size || this.app.tool) return '';   // только когда ничего не взято (100)
     const w = this.app.waiting(); if (!w.length) return '';
     const pts = new Set(w.map(x => x.id)).size;
     return `<button class="finish" data-act="nextreq">Ждут замера: ${w.length} ${w.length % 10 === 1 && w.length % 100 !== 11 ? 'ось' : [2, 3, 4].includes(w.length % 10) && ![12, 13, 14].includes(w.length % 100) ? 'оси' : 'осей'}${pts > 1 ? ` у ${pts} точек` : ''} — к следующей</button>`;

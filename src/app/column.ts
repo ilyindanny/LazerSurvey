@@ -7,14 +7,14 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { surfaceTest } from '../engine/surface.ts';
 import { faceFrame, type Scene } from '../engine/scene.ts';
-import { add, dot, scale, sub, type V3 } from '../engine/vec.ts';
+import { add, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { NEAR_MM, project } from './camera.ts';
 import type { Field } from './numbers.ts';
 import type { Hit, Snap } from './snap.ts';
-import { vectorInto } from './tools/vector.ts';
-import { verticalPoints } from './vertical.ts';
+import { vecOf, vectorInto } from './tools/vector.ts';
+import { columnAt, verticalPoints } from './vertical.ts';
 
 const KEY = 'ls.vertical';
 /** «Вертикаль» и три высоты у кнопок точек: значение и нажата ли. */
@@ -26,7 +26,7 @@ export function loadVert(): VertSet {
 export function saveVert(v: VertSet): void { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* не запомнится — не беда */ } }
 
 /** Грань под местом q (координаты вида): из тех, на которых q лежит, — самая лицом к тебе. */
-function faceAt(app: App, q: V3): string | null {
+export function faceAt(app: App, q: V3): string | null {
   const sc = app.sc, f = app.frame(), p = fromView(f, q), B = app.B();
   let best: { id: string; c: number } | null = null;
   for (const fc of sc.faces.values()) {
@@ -130,4 +130,84 @@ export function vertFields(app: App): Field[] {
   return app.vert.hs.map((h, i) => ({ key: `vh${i}`, label: 'высота', value: h.v,
     set: (v: number) => { app.vert.hs[i]!.v = v; app.vert.hs[i]!.on = true; saveVert(app.vert); app.render(); },
     clear: () => { app.vert.hs[i]!.v = null; saveVert(app.vert); app.render(); } }));
+}
+
+// ——— Вектор во всю вертикаль (решение 100) ———
+// Вектор, начатый по линии вертикали (пунктир между точками), — во всю вертикаль: касание по стене — там ответная
+// вертикаль на высотах её точек (точки на ножке не в счёт), высоты намертво; на экране один вектор, в меню — столбик
+// длин сверху вниз и шапка (одна длина всем без своей). Кружок у длины — ждёт ли её ответная точка (как запрос).
+
+/** Один выбранный вектор во всю вертикаль (рядом может быть выбрана и его ответная вертикаль). */
+export function selVCol(app: App): string | undefined {
+  const k = [...app.sel].filter(x => x.startsWith('g:')); return k.length === 1 && app.sc.vcols.has(k[0]!.slice(2)) ? k[0]!.slice(2) : undefined;
+}
+
+/**
+ * От вертикали cid касанием s по стене: ответная вертикаль, пары, ось — нажатая стрелка, длин нет, ответные ждут этой
+ * оси. Выбраны вектор и ответная вертикаль; курсор — в верхней ждущей длине. Ответ — встал.
+ */
+export function makeVectorCol(app: App, cid: string, s: Snap, at: number): boolean {
+  const fid = faceAt(app, s.q); if (!fid) { app.note('Вектор во всю вертикаль бьёт в стену: коснись стены'); return false; }
+  const c = app.sc.cols.get(cid); if (!c) return false;
+  const f = app.frame(), src = c.pts.filter(id => !app.sc.stalks.has(id)), zs = src.map(id => toView(f, app.sc.p(id))[2]!);
+  const tg = columnAt(app.polys(), app.segs(), fid, s.q, zs);
+  if (!tg.some(Boolean)) { app.note('На этих высотах там стены нет'); return false; }
+  const axis = app.vecAxis; let gid = '', tcid = '';
+  const done = app.recount(() => {
+    const sc = app.sc, pairs: string[] = [], tpts: string[] = [];
+    src.forEach((a, k) => {
+      const t = tg[k]; if (!t) return;
+      const id = app.place({ q: t.q, lines: t.lines }); if (id === a || tpts.includes(id)) return;
+      tpts.push(id); sc.ties.set(id, a); if (app.measured(id, axis) === null) sc.request(id, axis, true);
+      pairs.push(sc.vector(a, id, axis, null));
+    });
+    if (!pairs.length) return false;
+    gid = sc.newId('g'); sc.vcols.set(gid, { id: gid, pairs, head: null, at });
+    for (const id of pairs) { const m = vecOf(sc, id); if (m) m.grp = gid; }
+    tcid = sc.newId('c'); sc.cols.set(tcid, { id: tcid, pts: tpts, head: [null, null] });
+  });
+  if (!done || !app.sc.vcols.has(gid)) return false;
+  app.sel = new Set([`g:${gid}`, `c:${tcid}`]); app.snap = null; app.notice = '';
+  const f0 = vcolFields(app).find(x => x.state === 'wait');
+  if (f0) app.numbers.focusField(f0.key); else app.render();
+  return true;
+}
+
+/** Поля вектора во всю вертикаль: шапка длины и длины пар сверху вниз (подпись — высота пары от пола). */
+export function vcolFields(app: App): Field[] {
+  const gid = selVCol(app); if (!gid) return [];
+  const sc = app.sc, g = sc.vcols.get(gid)!, f = app.frame(), out: Field[] = [];
+  out.push({ key: 'gh', label: 'шапка', value: g.head, set: v => app.setVHead(gid, v), clear: g.head === null ? undefined : () => app.setVHead(gid, null) });
+  for (const vid of [...g.pairs].reverse()) {
+    const m = vecOf(sc, vid); if (!m || !sc.nodes.has(m.from) || !sc.nodes.has(m.to)) continue;
+    out.push({ key: `gl:${vid}`, label: `${Math.round(toView(f, sc.p(m.from))[2]!)}`, value: m.length ?? norm(sub(sc.p(m.to), sc.p(m.from))),
+      state: m.length !== null ? (m.head ? 'head' : 'meas') : sc.requested(m.to, m.axis) ? 'wait' : 'field',
+      set: x => app.setVector(vid, { length: x }), clear: m.length !== null && !m.head ? () => app.setVector(vid, { length: null }) : undefined });
+  }
+  return out;
+}
+
+/** Где на экране вектор во всю вертикаль: на высоте at — от линии источника до линии ответной. */
+export function vcolDraw(app: App): { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key: string; label: string }[] {
+  const sc = app.sc, f = app.frame(), out: ReturnType<typeof vcolDraw> = [];
+  const along = (V: V3[], z: number): V3 => {                         // точка ломаной на высоте z (за краем — край)
+    if (z <= V[0]![2]!) return V[0]!; for (let k = 0; k + 1 < V.length; k++) { const a = V[k]!, b = V[k + 1]!; if (z <= b[2]!) { const t = (z - a[2]!) / Math.max(b[2]! - a[2]!, 1e-9); return add(a, scale(sub(b, a), t)); } }
+    return V[V.length - 1]!;
+  };
+  for (const g of sc.vcols.values()) {
+    const ms = g.pairs.map(id => vecOf(sc, id)).filter(m => !!m && sc.nodes.has(m.from) && sc.nodes.has(m.to)) as NonNullable<ReturnType<typeof vecOf>>[]; if (!ms.length) continue;
+    const A = along(ms.map(m => toView(f, sc.p(m.from))), g.at), B = along(ms.map(m => toView(f, sc.p(m.to))), g.at);
+    out.push({ id: g.id, key: `g:${g.id}`, a: A, b: B, axis: ms[0]!.axis, setter: ms.some(m => m.length !== null), length: g.head, actual: norm(sub(B, A)), bad: false,
+      label: g.head !== null ? '' : `×${ms.length}` });
+  }
+  return out;
+}
+export function vcolHits(app: App, x: number, y: number): Hit[] {
+  const B = app.B(), r = app.hitPx(appCfg.pickLinePx), out: { id: string; d: number }[] = [];
+  for (const v of vcolDraw(app)) {
+    const a = project(app.cam, B, v.a), b = project(app.cam, B, v.b); if (a.z <= NEAR_MM || b.z <= NEAR_MM) continue;
+    const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy, t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2)) : 0;
+    const d = Math.hypot(x - a.x - t * vx, y - a.y - t * vy); if (d <= r) out.push({ id: v.id, d });
+  }
+  return out.sort((p, q) => p.d - q.d).map(v => ({ kind: 'group', id: v.id }));
 }

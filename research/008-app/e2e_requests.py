@@ -18,7 +18,8 @@ with sync_playwright() as p:
     def click(q): x, y = at(q); pg.mouse.click(x, y)
     node_at = lambda q: S(f"[...window.__app.sc.nodes.keys()].find(id => Math.hypot(...window.__v(id).map((v, k) => v - {json.dumps(q)}[k])) < 0.6) || null")
     dot = lambda a: S(f"document.querySelector('button.rq[data-axis=\"{a}\"] .dot')?.className || ''")
-    waitbtn = lambda: S("document.querySelector('button[data-act=\"nextreq\"]')?.textContent || ''")
+    # «Ждут замера» — только когда ничего не взято (100): смотрим, сняв выбор на миг
+    waitbtn = lambda: S("(() => { const a = window.__app, s = new Set(a.sel); a.sel.clear(); a.render(); const x = document.querySelector('button[data-act=\"nextreq\"]')?.textContent || ''; a.sel = s; a.render(); return x; })()")
 
     pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)
     for q in ([-1500, 0, 0], [-1500, -2000, 0], [1500, -2000, 0], [1500, 0, 0]): click(q)
@@ -63,6 +64,7 @@ with sync_playwright() as p:
     check(key2 in (f'm{k}', 'm2') and key2 != key, f'Enter — к другой ждущей оси той же точки: {key} → {key2}')
     check('meas' in dot(int(key[1])), f'замерено — кружок залит: {dot(int(key[1]))}')
     check('Ждут замера: 3 оси у 2 точек' in waitbtn(), f'ждут: {waitbtn()}')
+    pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")   # кнопка — когда ничего не взято; помнит, откуда (100)
     pg.click('button[data-act="nextreq"]')
     check(S("[...window.__app.sel]") == [f'n:{c2}'], 'следующая ждущая — вторая точка (после выбранной)')
     pg.screenshot(path=f'{OUT}/req_next.png')

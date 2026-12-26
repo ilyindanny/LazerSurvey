@@ -65,3 +65,22 @@ test('вертикаль сохраняется; ушедшая точка ух�
   deleteNode(s, pts[1]!); s.syncCols(); assert.deepEqual(s.cols.get(id)!.pts, [pts[0], pts[2]]);
   for (const p of [pts[0]!, pts[2]!]) deleteNode(s, p); s.syncCols(); assert.equal(s.cols.size, 0);
 });
+
+// вектор во всю вертикаль (100): пары, шапка длины, высоты намертво
+import { niche } from './engine_util.ts';
+
+test('вектор во всю вертикаль: каждая пара — свой вектор; шапка — длина всем без своей; ответные точки на высотах источника', () => {
+  const { s, L, R } = niche();
+  const src = [500, 1500].map(z => s.pointOnFace(L, 300, z)), tgt = [500, 1500].map(z => s.pointOnFace(R, 400, z));   // напротив — та же глубина
+  const pairs = src.map((a, k) => { s.ties.set(tgt[k]!, a); return s.vector(a, tgt[k]!, 1, null); });
+  s.vcols.set('g1', { id: 'g1', pairs, head: 2010, at: 1000 }); s.syncCols();
+  const g0 = s.p(src[0]!)[1];
+  let r = solve(s).scene;
+  for (const t of tgt) assert.ok(Math.abs(r.p(t)[1] - g0 - 2010) < 1e-6, 'шапка 2010 — у обеих');
+  s.setLength(pairs[1]!, 2020); const m = s.meas.find(x => x.id === pairs[1]) as { head?: boolean }; delete m.head; s.syncCols();
+  r = solve(s).scene; assert.ok(Math.abs(r.p(tgt[1]!)[1] - g0 - 2020) < 1e-6 && Math.abs(r.p(tgt[0]!)[1] - g0 - 2010) < 1e-6, 'своя длина главнее шапки');
+  s.coord(src[1]!, 2, 1700); r = solve(s).scene;
+  assert.ok(Math.abs(r.p(tgt[1]!)[2] - 1700) < 1e-6, `ответная — на высоте источника намертво: ${r.p(tgt[1]!)[2]}`);
+  const j = Scene.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.deepEqual(j.vcols.get('g1')!.pairs, pairs); assert.equal(j.ties.get(tgt[0]!), src[0]);
+});

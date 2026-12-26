@@ -34,8 +34,8 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width': 844, 'height': 250}); pg.wait_for_timeout(200)
     sc = pg.evaluate("(() => { const m = document.getElementById('menu'); m.scrollTop = 1e6; const b = document.getElementById('bottom').getBoundingClientRect(), r = m.getBoundingClientRect(); return { over: m.scrollHeight > m.clientHeight, seen: b.bottom <= r.bottom + 1 }; })()")
     check(sc['over'] and sc['seen'], f'меню не влезло по высоте — листается, «Удалить / Отменить» достижимы: {sc}')
-    pr = pg.evaluate("(() => { const a = window.__app; a.sel = new Set([...a.sc.lines.keys()].map(id => 'l:' + id)); a.render(); const p = document.getElementById('props').getBoundingClientRect(); return { h: p.height, kids: document.getElementById('props').children.length }; })()")
-    check(pr['kids'] == 0 or pr['h'] > 20, f'поля и кнопки выбранного не сжимаются в ноль — их видно при прокрутке: {pr}')
+    pr = pg.evaluate("(() => { const a = window.__app; a.sel = new Set([...a.sc.lines.keys()].map(id => 'l:' + id)); a.render(); const els = [document.getElementById('props'), ...document.querySelectorAll('#menu .card, #menu .vrow')]; return { all: els.length, squeezed: els.filter(e => e.getBoundingClientRect().height + 1 < e.scrollHeight).length }; })()")
+    check(pr['squeezed'] == 0, f'поля и кнопки выбранного не сжимаются в ноль — их видно при прокрутке: {pr}')
     # область чертежа поменялась без события окна (так бывает на экране «Домой» после поворота) — холст подстроился
     pg.evaluate("document.getElementById('app').style.bottom = '120px'"); pg.wait_for_timeout(200)
     fitc = pg.evaluate("(() => { const a = window.__app, r = a.root.getBoundingClientRect(); return { h: a.h, rh: r.height, ch: a.canvas.height, dpr: devicePixelRatio }; })()")

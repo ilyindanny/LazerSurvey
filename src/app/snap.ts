@@ -363,8 +363,8 @@ export function gridStep(s: number, minPx: number, steps: number[]): number {
 }
 
 /** Что под курсором. */
-export type Hit = { kind: 'node' | 'line' | 'face' | 'laser' | 'vector' | 'column'; id: string };
-/** Ключ выбора: «n:», «l:», «f:», «v:» (вектор), «c:» (вертикаль, 099) и id; лазер один — «L:laser». */
+export type Hit = { kind: 'node' | 'line' | 'face' | 'laser' | 'vector' | 'column' | 'group'; id: string };
+/** Ключ выбора: «n:», «l:», «f:», «v:» (вектор), «c:» (вертикаль, 099), «g:» (вектор во всю вертикаль, 100) и id; лазер — «L:laser». */
 export const LASER_KEY = 'L:laser';
 export const hitKey = (h: Hit): string => (h.kind === 'laser' ? LASER_KEY : `${h.kind[0]}:${h.id}`);
 

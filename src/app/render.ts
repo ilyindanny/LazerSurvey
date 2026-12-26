@@ -55,7 +55,7 @@ export interface DrawState {
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
   laser: LaserDraw;
   /** Векторы (этап 5): откуда, куда, ось (цвет), задаёт ли (проверка — пунктиром), длина (нет — «?»). */
-  vectors: { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[];
+  vectors: { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key?: string; label?: string }[];
   /** Ставишь вектор: резинка — стрелкой в цвете оси, которую он даст (догадка или выбранная рукой). */
   rubberAxis?: 0 | 1 | 2;
   /** Конец прицела вектора на чём-то (точка, линия, стена) — заполненная точка; в воздухе — только кольцо (089). */
@@ -264,13 +264,13 @@ function head(ctx: CanvasRenderingContext2D, P: (v: V3) => { x: number; y: numbe
 function vectors(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, seen: (v: V3) => boolean, line: (a: V3, b: V3) => void): void {
   const { c } = st, m = st.mark;
   for (const v of st.vectors) {
-    if (st.sel.has(`v:${v.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * m; ctx.lineCap = 'round'; line(v.a, v.b); }
+    if (st.sel.has(v.key ?? `v:${v.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * m; ctx.lineCap = 'round'; line(v.a, v.b); }
     const col = v.bad ? c.warnLine! : c[BEAM_COLOR[v.axis]]!;
     ctx.strokeStyle = col; ctx.lineWidth = 2 * m; ctx.lineCap = 'round';
     if (!v.setter) ctx.setLineDash([5 * m, 4 * m]); line(v.a, v.b); ctx.setLineDash([]); head(ctx, P, v.a, v.b, 11 * m);
     if (!seen(v.a) || !seen(v.b)) continue;
     const p = P(v.a), q = P(v.b), dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy); if (d < 12) continue;
-    const t = fmtNum(v.length ?? v.actual), nx = -dy / d, ny = dx / d, o = 10 * m;          // без длины — расстояние по чертежу, серым (088)
+    const t = v.label || fmtNum(v.length ?? v.actual), nx = -dy / d, ny = dx / d, o = 10 * m;   // без длины — расстояние по чертежу, серым (088); во всю вертикаль — сколько длин (100)
     ctx.font = `600 ${Math.round(12 * m)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const x = (p.x + q.x) / 2 + nx * o, y = (p.y + q.y) / 2 + ny * o;
     ctx.lineWidth = 3; ctx.strokeStyle = c.canvasBg!; ctx.strokeText(t, x, y); ctx.fillStyle = v.length === null ? c.textMuted! : col; ctx.fillText(t, x, y);

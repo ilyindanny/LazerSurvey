@@ -94,6 +94,53 @@ with sync_playwright() as p:
     S("window.__app.sel.clear(); window.__app.render()"); pa, pb = V(c['pts'][0]), V(c['pts'][1]); click([(pa[k] + pb[k]) / 2 for k in range(3)])
     check(S("[...window.__app.sel]") == [f"c:{c['id']}"], f'касание по линии — выбрана вертикаль: {S("[...window.__app.sel]")}')
 
+    # меню карточками (100): инструмент — своя карточка, вертикаль — своя; «Ждут замера» — только когда ничего не взято
+    S(f"window.__app.setTool('pg'); window.__app.sel = new Set(['c:{c['id']}']); window.__app.render()")
+    check(S("document.querySelectorAll('#menu .card.tool').length") == 1 and S("document.querySelectorAll('#menu .card.sel').length") == 1, 'карточка кнопки и карточка вертикали — отдельно')
+    check(not S("!!document.querySelector('button[data-act=\"nextreq\"]')"), 'что-то взято — «Ждут замера» нет')
+    S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
+    check(S("!!document.querySelector('button[data-act=\"nextreq\"]')") == (len(S("window.__app.waiting()")) > 0), 'ничего не взято — «Ждут замера» есть, если ждут')
+    # взял «Вектор» при выбранной вертикали — сначала только его меню
+    S(f"window.__app.sel = new Set(['c:{c['id']}']); window.__app.render()"); pg.click('button[data-tool="vector"][data-axis="1"]')
+    check(S("window.__app.sel.size") == 0 and S("document.querySelectorAll('#menu .card.sel').length") == 0, 'взял вектор — только его меню')
+
+    # вектор во всю вертикаль (100): по линии вертикали — начало; касание по левой стене — ответная вертикаль на тех же высотах
+    S("window.__app.show('top'); window.__app.finishAnim()"); center([0, -1000, 0], 0.15)
+    S("window.__app.go3d(); window.__app.finishAnim()")
+    S("(() => { const a = window.__app; a.cam.yaw = 0.6; a.cam.pitch = 0.35; a.render(); })()") if False else None
+    S("window.__app.show('front'); window.__app.finishAnim()"); center([0, -2000, 1200], 0.15)
+    srcz = sorted(round(V(n)[2]) for n in c['pts'])
+    pa, pb = V(c['pts'][1]), V(c['pts'][2]); mid = [(pa[k] + pb[k]) / 2 for k in range(3)]
+    click(mid); check(S("!!window.__app.chain && !!window.__app.chain.col"), 'касание по линии вертикали — вектор от неё')
+    # цель — та же стена правее (на виде спереди стена за ней не видна): ответная вертикаль на x = 900
+    click([900, -2000, mid[2]])
+    gs = S("[...window.__app.sc.vcols.values()].map(g => ({ id: g.id, pairs: g.pairs }))")
+    g = gs[0] if gs else {'id': '', 'pairs': []}
+    tg = S(f"window.__app.sc.meas.filter(m => {json.dumps(g['pairs'])}.includes(m.id)).map(m => m.to)")
+    tz = sorted(round(V(n)[2]) for n in tg)
+    check(len(gs) == 1 and tz == srcz, f'ответная вертикаль на тех же высотах: {tz} = {srcz}')
+    check(all(abs(V(n)[0] - 900) < 1 for n in tg) and all(S(f"window.__app.sc.requested('{n}', 1)") for n in tg), 'на месте касания, ждут зелёного')
+    sel = S("[...window.__app.sel]")
+    check(f"g:{g['id']}" in sel and any(k.startswith('c:') and k != f"c:{c['id']}" for k in sel), f'выбраны вектор и ответная вертикаль: {sel}')
+    check(S("document.querySelectorAll('#menu .card.sel').length") == 2 and 'Вектор во всю вертикаль' in menu(), 'две карточки: вектор и вертикаль')
+    check((S("window.__app.edit.key") or '').startswith('gl:'), f'курсор — в длине: {S("window.__app.edit.key")}')
+    # шапка длины — всем; одну перебил
+    pg.click('button.fld[data-key="gh"]'); typ('1000')
+    gl = lambda: [S(f"window.__app.sc.meas.find(m => m.id === '{v}').length") for v in g['pairs']]
+    check(all(abs(x - 1000) < 1e-6 for x in gl()), f'шапка 1000 — у всех длин: {gl()}')
+    v1 = g['pairs'][1]; pg.click(f'button.fld[data-key="gl:{v1}"]'); typ('1010')
+    check(abs(gl()[1] - 1010) < 1e-6 and abs(gl()[0] - 1000) < 1e-6, 'одну перебил — только она')
+    # высота источника — ответная за ней
+    sp = S(f"window.__app.sc.meas.find(m => m.id === '{v1}').from"); tp = S(f"window.__app.sc.meas.find(m => m.id === '{v1}').to")
+    S(f"window.__app.measure('{sp}', 2, 1100)")
+    check(abs(S(f"window.__app.sc.p('{tp}')[2]") - S(f"window.__app.sc.p('{sp}')[2]")) < 1e-6, 'высота источника — ответная за ней намертво')
+    pg.screenshot(path=f'{OUT}/vcol.png')
+    # кружок у длины — не ждёт; «Убрать вектор» — уходят пары и ответные точки
+    S(f"window.__app.sel = new Set(['g:{g['id']}']); window.__app.render()")
+    pg.click(f'button[data-act="greq"][data-id="{g["pairs"][0]}"]')
+    check(not S(f"window.__app.sc.requested('{tg[0]}', 1)"), 'кружок у длины — ответная не ждёт')
+    pg.click('button[data-act="gdel"]')
+    check(not S("window.__app.sc.vcols.size") and not any(S(f"window.__app.sc.nodes.has('{n}')") for n in tg), '«Убрать вектор» — пары и ответные точки ушли')
     check(not errors, f'без ошибок на странице: {errors[:2]}')
     b.close()
 print(f'{sum(ok)} из {len(ok)}')

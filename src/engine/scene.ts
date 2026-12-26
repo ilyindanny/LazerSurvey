@@ -51,7 +51,7 @@ export type Relation = { kind: 'on'; a: string; from: string; to: string; d: num
 /** Замеры автора. */
 export type Meas =
   | { kind: 'coord'; id: string; node: string; axis: Axis; value: number; col?: string }   // col — число от шапки вертикали (099)
-  | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean };
+  | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean; grp?: string; head?: boolean };   // grp, head — вектор во всю вертикаль (100)
 
 /**
  * Ноль автора (решение 069) — только знак вида, не точка чертежа: at — где он в системе лазера, angle — поворот вида
@@ -75,6 +75,11 @@ export interface Laser { turn: number }
  * в ломаную, она так и рисуется.
  */
 export interface Col { id: string; pts: string[]; head: [number | null, number | null] }
+/**
+ * Вектор во всю вертикаль (100): один вектор на экране — пары «точка вертикали → её ответная точка» снизу вверх, у
+ * каждой своя длина; шапка — одна длина всем парам без своей; at — высота вида, на которой он нарисован.
+ */
+export interface VCol { id: string; pairs: string[]; head: number | null; at: number }
 
 export interface SceneData {
   format: 'laser-survey-scene'; version: 1; seq: number;
@@ -85,6 +90,9 @@ export interface SceneData {
   stalks?: [string, string][];
   /** Вертикали (099). */
   cols?: Col[];
+  /** Векторы во всю вертикаль (100) и высоты ответных точек: точка → её точка вертикали-источника. */
+  vcols?: VCol[];
+  ties?: [string, string][];
 }
 
 export class Scene {
@@ -106,6 +114,10 @@ export class Scene {
   stalks = new Map<string, string>();
   /** Вертикали (099): id → точки снизу вверх и шапка. */
   cols = new Map<string, Col>();
+  /** Векторы во всю вертикаль (100). */
+  vcols = new Map<string, VCol>();
+  /** Высота намертво (100): ответная точка → точка вертикали-источника; без своего числа высоты стоит на её высоте. */
+  ties = new Map<string, string>();
   zero?: Zero;
   laser: Laser = { turn: 0 };
   private seq = 0;
@@ -122,6 +134,8 @@ export class Scene {
     for (const [k, m] of this.req) if (this.nodes.has(k)) s.req.set(k, m);
     for (const [k, m] of this.stalks) if (this.nodes.has(k) && this.nodes.has(m)) s.stalks.set(k, m);
     for (const c of this.cols.values()) s.cols.set(c.id, { id: c.id, pts: [...c.pts], head: [...c.head] as Col['head'] });
+    for (const g of this.vcols.values()) s.vcols.set(g.id, { ...g, pairs: [...g.pairs] });
+    for (const [k, m] of this.ties) if (this.nodes.has(k) && this.nodes.has(m)) s.ties.set(k, m);
     if (this.zero) s.zero = { at: [...this.zero.at] as V3, angle: this.zero.angle };
     s.laser = { ...this.laser }; s.seq = this.seq;
     return s;
@@ -130,7 +144,8 @@ export class Scene {
   toJSON(): SceneData {
     const c = this.clone();
     return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => (n.side ? [n.id, n.p, n.side] : [n.id, n.p])), lines: [...c.lines.values()],
-      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser, ...(c.req.size ? { req: [...c.req] } : {}), ...(c.stalks.size ? { stalks: [...c.stalks] } : {}), ...(c.cols.size ? { cols: [...c.cols.values()] } : {}) };
+      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser, ...(c.req.size ? { req: [...c.req] } : {}), ...(c.stalks.size ? { stalks: [...c.stalks] } : {}), ...(c.cols.size ? { cols: [...c.cols.values()] } : {}),
+      ...(c.vcols.size ? { vcols: [...c.vcols.values()] } : {}), ...(c.ties.size ? { ties: [...c.ties] } : {}) };
   }
 
   static fromJSON(d: SceneData): Scene {
@@ -145,6 +160,8 @@ export class Scene {
     for (const [k, m] of d.req ?? []) if (s.nodes.has(k) && m) s.req.set(k, m);
     for (const [k, m] of d.stalks ?? []) if (s.nodes.has(k) && s.nodes.has(m)) s.stalks.set(k, m);
     for (const c of d.cols ?? []) { const pts = c.pts.filter(id => s.nodes.has(id)); if (pts.length) s.cols.set(c.id, { id: c.id, pts, head: [c.head[0] ?? null, c.head[1] ?? null] }); }
+    for (const g of d.vcols ?? []) { const pairs = g.pairs.filter(id => s.meas.some(m => m.id === id)); if (pairs.length) s.vcols.set(g.id, { id: g.id, pairs, head: g.head ?? null, at: g.at ?? 0 }); }
+    for (const [k, m] of d.ties ?? []) if (s.nodes.has(k) && s.nodes.has(m)) s.ties.set(k, m);
     if (d.zero && 'at' in d.zero) s.zero = { at: [d.zero.at[0], d.zero.at[1], d.zero.at[2]], angle: d.zero.angle };
     else if (d.zero) {                                                   // до 069 ноль был узлом: знак встаёт туда же, узел остаётся узлом
       const z = d.zero, o = s.nodes.get(z.node)?.p ?? [0, 0, 0], q = z.dir && z.dir !== z.node ? s.nodes.get(z.dir)?.p : undefined;
@@ -322,6 +339,13 @@ export class Scene {
       }
     }
     this.meas = this.meas.filter(m => !(m.kind === 'coord' && m.col && !want.has(`${m.node}|${m.axis}`)));
+    // вектор во всю вертикаль (100): ушедшие пары уходят, пустой уходит; шапка — длина всем парам без своей
+    for (const g of [...this.vcols.values()]) { g.pairs = g.pairs.filter(id => this.meas.some(m => m.id === id)); if (!g.pairs.length) this.vcols.delete(g.id); }
+    for (const g of this.vcols.values()) for (const id of g.pairs) {
+      const m = this.meas.find(x => x.id === id); if (!m || m.kind !== 'vector') continue;
+      if (g.head !== null && (m.length === null || m.head)) { m.length = g.head; m.head = true; } else if (g.head === null && m.head) { m.length = null; delete m.head; }
+    }
+    for (const [k, m] of [...this.ties]) if (!this.nodes.has(k) || !this.nodes.has(m)) this.ties.delete(k);
     for (const [k, w] of want) {
       const [id, ax] = k.split('|') as [string, string], a = Number(ax) as Axis;
       const m = this.meas.find(x => x.kind === 'coord' && x.node === id && x.axis === a);

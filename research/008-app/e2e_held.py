@@ -41,7 +41,7 @@ with sync_playwright() as p:
     pg.keyboard.type('600'); check(held() == 600, 'набрал 600 — длина держит шаг сразу')
     hover([3000, 37, 0]); sn = snap()
     check(sn and sn['kind'] == 'held' and sn['q'] == [600, 0, 0], f'курсор далеко — точка на 600 в его сторону (ортогональ ловится): {sn}')
-    check('держит' in pg.inner_text('#props'), 'в поле видно, что длина держит шаг')
+    check('держит' in pg.inner_text('#menu .card.tool'), 'в поле видно, что длина держит шаг (поле — в карточке инструмента, 100)')
     click([3000, 37, 0])
     check(node_at([600, 0, 0]) is not None and S("window.__app.sc.lines.size") == n0 + 1, 'коснулся далеко — отрезок 600')
     check(held() is None, 'шаг сделан — длина отпустила, следующий шаг свой')

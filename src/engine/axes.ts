@@ -317,6 +317,11 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       const i = g.nodeVert.get(k), j = g.nodeVert.get(m); if (i === undefined || j === undefined) continue;
       for (const b of [0, 1, 2] as Axis[]) if (!coords[b]!.has(i)) links[b]!.set(i, { lead: j, c: p0(i)[b]! - p0(j)[b]!, pull: false });
     }
+    // ответная точка вектора во всю вертикаль (100) — на высоте своей точки-источника, намертво (без своего числа высоты)
+    for (const [k, m] of sc.ties) {
+      const i = g.nodeVert.get(k), j = g.nodeVert.get(m); if (i === undefined || j === undefined || coords[2]!.has(i)) continue;
+      links[2]!.set(i, { lead: j, c: 0, pull: false });
+    }
     for (const v of vecs) {
       const a = v.axis, cr = ([0, 1, 2] as Axis[]).filter(b => b !== a), L2 = v.length * v.length;
       const who = cr.map(b => (slides(v.t, b) && !links[b]!.has(v.t) ? v.t : slides(v.s, b) && !links[b]!.has(v.s) ? v.s : null));

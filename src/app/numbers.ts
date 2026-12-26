@@ -1,6 +1,6 @@
 // Числа в меню (решения 027, 029, 042): поля, правка в поле, запись, Enter и Tab по полям, кнопки калькулятора.
 import type { App } from './app.ts';
-import { colFields, vertFields } from './column.ts';
+import { colFields, vcolFields, vertFields } from './column.ts';
 import { fmtNum } from './field.ts';
 import { toolsOf } from './tools/index.ts';
 import { vectorInto } from './tools/vector.ts';
@@ -43,6 +43,7 @@ export class Numbers {
           clear: m === null || head ? undefined : () => app.unmeasure(id, axis) });
       }
     }
+    out.push(...vcolFields(app));                                       // вектор во всю вертикаль: шапка и длины (100)
     out.push(...colFields(app));                                        // выбранная вертикаль: шапка и столбик (099)
     if (isPointTool(app.tool) && !app.chain) out.push(...vertFields(app));   // высоты у кнопок точек (099)
     // меню вида (086): когда ничего не выбрано и ничего не рисуешь — перспектива в 3D (057); в меню точек и прочего её нет

@@ -118,3 +118,10 @@ button.rq .dot.vt.on { background: var(--textPrimary); box-shadow: none; }
 .cgrid .fld.head0 .pv { background: transparent; box-shadow: inset 0 0 0 1px var(--cellBg); }
 .cgrid .fld.head0.on .pv { background: var(--focusBg); box-shadow: inset 0 0 0 2px var(--snapGuide); }
 .cgrid .cell.vec, .cgrid .cell.none { font-size: 11px; color: var(--textMuted); text-align: center; }
+/* меню карточками (100): инструмент — своя, выбранное — каждое своя, с полоской цвета выбора (как ореол на чертеже) */
+.card { border-radius: 12px; padding: 6px 8px 8px; margin: 6px 0; }
+.card.tool { background: var(--keyBg); }
+.card.tool .ttl { font: 600 12px var(--font); color: var(--textMuted); margin: 0 0 4px; }
+.card.tool .finish { margin: 6px 0 0; }
+.card.sel { box-shadow: inset 3px 0 0 var(--selectHalo); background: var(--cellBg); }
+.card.sel .hdr { margin-top: 0; }
