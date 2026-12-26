@@ -309,9 +309,14 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
   };
   // оси по кругу: вектору нужны две другие оси готовыми
   const P = g.verts.map(v => [...v.p0] as V3), stopsBy = [0, 1, 2].map(() => [] as number[]), bad = new Set<string>(), nat = new Map<string, number>();
-  for (let round = 0; round < (vecs.length ? 8 : 1); round++) {
+  for (let round = 0; round < (vecs.length ? 8 : 1); round++) {   // (ножки — тоже связи, им хватает одного круга)
     bad.clear();
     const links = [0, 1, 2].map(() => new Map<number, Link>());
+    // точка на ножке (093) едет за соседкой — по каждой оси, где у неё нет своего числа
+    for (const [k, m] of sc.stalks) {
+      const i = g.nodeVert.get(k), j = g.nodeVert.get(m); if (i === undefined || j === undefined) continue;
+      for (const b of [0, 1, 2] as Axis[]) if (!coords[b]!.has(i)) links[b]!.set(i, { lead: j, c: p0(i)[b]! - p0(j)[b]!, pull: false });
+    }
     for (const v of vecs) {
       const a = v.axis, cr = ([0, 1, 2] as Axis[]).filter(b => b !== a), L2 = v.length * v.length;
       const who = cr.map(b => (slides(v.t, b) && !links[b]!.has(v.t) ? v.t : slides(v.s, b) && !links[b]!.has(v.s) ? v.s : null));

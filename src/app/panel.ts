@@ -59,7 +59,8 @@ export class Panel {
       props.push('<div class="m">Корпус тянуть — переедет (липнет дном); на виде сверху синий или зелёный луч тянуть — повернётся; спереди или сбоку — выше или ниже. «Закончить» — вид встанет ровно по лучам</div>');
       props.push('<button class="finish" data-act="laserdone">Закончить — лазер</button>');
     }
-    if (one && nodes.length) hdr(this.app.arch ? 'Узел' : 'Точка');
+    if (one && nodes.length) hdr(this.app.arch ? 'Узел' : this.app.sc.stalks.has(nodes[0]!) ? 'Точка на ножке' : 'Точка');
+    if (one && nodes.length && this.app.stalkOffer?.id === nodes[0]) props.push('<button class="finish" data-act="stalk" title="Едет за соседкой, стену не держит">На ножку</button>');
     for (const [axis, label] of AXIS_LABEL) {                       // числа точки (066); ось, которую даёт вектор, — «по вектору»
       if (byKey.has(`m${axis}`)) { props.push(fld(`m${axis}`)); continue; }
       const v = !this.app.arch && one && nodes.length ? vectorInto(this.app.sc, nodes[0]!, axis) : undefined; if (!v) continue;

@@ -112,7 +112,7 @@ export function followOf(sc: Scene, moving: Iterable<string>): () => void {
   for (const r of sc.rels) if (r.kind === 'on') { join(r.a, r.from); join(r.a, r.to); }
   const onFace = new Set<string>(), things = new Set<string>();
   for (const f of sc.faces.values()) if (!f.obj) for (const id of f.inner) { onFace.add(id); if (find(id) !== find(f.loop[0]!)) things.add(find(id)); }
-  const moves = (id: string) => !M.has(id) && !objN.has(id) && (onFace.has(id) || things.has(find(id)) || vecEnd.has(id));
+  const moves = (id: string) => !M.has(id) && !objN.has(id) && (onFace.has(id) || things.has(find(id)) || vecEnd.has(id) || sc.stalks.has(id));
   const free = new Set([...sc.nodes.keys()].filter(moves)), held = new Set([...sc.nodes.keys()].filter(id => !free.has(id)));   // рука не мерит — стену не режет
   return () => {
     if (!free.size) return;

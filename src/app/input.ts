@@ -89,6 +89,7 @@ export class Input {
     else if (a === 'newzone') void this.app.newZoneHere();
     else if (a === 'newobject') void this.app.newObject();
     else if (a === 'laserdone') this.app.laserDone();
+    else if (a === 'stalk') this.app.glueStalk();
     else if (a === 'selvec') { this.app.numbers.commitPending(); this.app.sel = new Set([`v:${b.dataset.id}`]); this.app.notice = ''; this.app.render(); }
     else if (a === 'vaxis' || a === 'vdel') {           // меню выбранного вектора
       this.app.numbers.commitPending(); const k = [...this.app.sel].find(x => x.startsWith('v:')); if (!k) return; const id = k.slice(2);
@@ -153,6 +154,7 @@ export class Input {
     app.canvas.setPointerCapture(e.pointerId); app.views.finishAnim(); app.touch = e.pointerType === 'touch';
     if (app.edit.key || app.calc.on) { app.numbers.commitPending(); app.calc.on = false; app.panel.renderMenu(); }
     this.ptrs.set(e.pointerId, { x, y });
+    if (app.stalkOffer) { app.stalkOffer = null; app.panel.renderMenu(); }   // «На ножку» — только на тот момент (093)
     if (this.ptrs.size === 2) {                                  // два пальца: двигать и приближать сцену
       this.box = null;
       const [a, b] = [...this.ptrs.values()] as [{ x: number; y: number }, { x: number; y: number }];
@@ -334,7 +336,28 @@ export class Input {
         if (!inPolygon(to2(fr, Q), face.loop.map(k => to2(fr, sc.p(k))))) continue; }
       T = Q;
     }
-    sc.moveNode(id, T, true); if (rel) rel.d = dist(sc.p(rel.from), sc.p(id));
+    // точка в точку не входит (093): подвёл вплотную к другой (на экране — ближе порога узла, и по пути тоже) — стоит у
+    // неё; в меню на этот момент — «На ножку»
+    const px = app.snapPx(appCfg.snapNodePx), a = project(app.cam, B, toView(f, cur)), b = project(app.cam, B, toView(f, T));
+    const kids = [...sc.stalks].filter(([, m]) => m === id).map(([k]) => k);          // её точки на ножке едут с ней
+    const ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey;
+    let stop = 1, to: string | null = null;
+    for (const k of sc.nodes.keys()) {
+      if (k === id || kids.includes(k) || sc.stalks.get(id) === k) continue;
+      const q = project(app.cam, B, toView(f, sc.p(k))); if (q.z <= 0) continue;
+      const wx = a.x - q.x, wy = a.y - q.y, d0 = Math.hypot(wx, wy);
+      let t: number | null = null;
+      if (d0 < px) { if (Math.hypot(b.x - q.x, b.y - q.y) < d0) t = 0; }           // уже вплотную — только прочь
+      else if (L2 > 1e-9) {                                                         // где путь входит в её круг
+        const h = (wx * ex + wy * ey) / L2, disc = h * h - (d0 * d0 - px * px) / L2;
+        if (disc >= 0) { const t1 = -h - Math.sqrt(disc); if (t1 >= 0 && t1 <= 1) t = t1; }
+      }
+      if (t !== null && t < stop) { stop = t; to = k; }
+    }
+    app.stalkOffer = to ? { id, to } : null;
+    if (to) T = add(cur, scale(sub(T, cur), stop));                                 // встаёт вплотную
+    const dlt = sub(T, cur); sc.moveNode(id, T, true); if (rel) rel.d = dist(sc.p(rel.from), sc.p(id));
+    for (const k of kids) sc.moveNode(k, add(sc.p(k), dlt), true);
     g.held = dist(sc.p(id), T) > SAME_MM; app.sel = new Set([`n:${id}`]); app.render();
   }
   /** Отпустил точку: шаг отмены; у неё замеры или вектор — пересчёт тем же шагом. */

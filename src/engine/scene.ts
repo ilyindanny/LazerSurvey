@@ -74,6 +74,8 @@ export interface SceneData {
   nodes: ([string, V3] | [string, V3, V3])[]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero | ZeroOld; laser?: Laser;
   /** Запросы точек: узел → оси битами (1 — синяя, 2 — зелёная, 4 — высота). */
   req?: [string, number][];
+  /** Точки на ножке: точка → соседка, у которой она стоит (093). */
+  stalks?: [string, string][];
 }
 
 export class Scene {
@@ -88,6 +90,11 @@ export class Scene {
    * читает: они для автора (незаполненная точка видна иначе) и для проверки (ось с запросом ждёт число автора, не поля).
    */
   req = new Map<string, number>();
+  /**
+   * Точки на ножке (093, spec/point.md, решение 015): точка → соседка. Едет за соседкой, свои числа двигают только её; стену
+   * не держит и не тянет (не точка грани), в DXF — на своём слое с ножкой.
+   */
+  stalks = new Map<string, string>();
   zero?: Zero;
   laser: Laser = { turn: 0 };
   private seq = 0;
@@ -102,6 +109,7 @@ export class Scene {
     for (const [k, o] of this.objs) s.objs.set(k, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
     s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
     for (const [k, m] of this.req) if (this.nodes.has(k)) s.req.set(k, m);
+    for (const [k, m] of this.stalks) if (this.nodes.has(k) && this.nodes.has(m)) s.stalks.set(k, m);
     if (this.zero) s.zero = { at: [...this.zero.at] as V3, angle: this.zero.angle };
     s.laser = { ...this.laser }; s.seq = this.seq;
     return s;
@@ -110,7 +118,7 @@ export class Scene {
   toJSON(): SceneData {
     const c = this.clone();
     return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => (n.side ? [n.id, n.p, n.side] : [n.id, n.p])), lines: [...c.lines.values()],
-      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser, ...(c.req.size ? { req: [...c.req] } : {}) };
+      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser, ...(c.req.size ? { req: [...c.req] } : {}), ...(c.stalks.size ? { stalks: [...c.stalks] } : {}) };
   }
 
   static fromJSON(d: SceneData): Scene {
@@ -123,6 +131,7 @@ export class Scene {
     // связи — только «на линии»: прежних «вертикаль», «уровень» больше нет (083; приложение их не писало)
     s.rels = d.rels.filter(r => r.kind === 'on').map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
     for (const [k, m] of d.req ?? []) if (s.nodes.has(k) && m) s.req.set(k, m);
+    for (const [k, m] of d.stalks ?? []) if (s.nodes.has(k) && s.nodes.has(m)) s.stalks.set(k, m);
     if (d.zero && 'at' in d.zero) s.zero = { at: [d.zero.at[0], d.zero.at[1], d.zero.at[2]], angle: d.zero.angle };
     else if (d.zero) {                                                   // до 069 ноль был узлом: знак встаёт туда же, узел остаётся узлом
       const z = d.zero, o = s.nodes.get(z.node)?.p ?? [0, 0, 0], q = z.dir && z.dir !== z.node ? s.nodes.get(z.dir)?.p : undefined;

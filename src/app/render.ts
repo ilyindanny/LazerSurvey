@@ -132,6 +132,11 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // замерено — тонкая дуга
   const meas = new Map<string, number>(); for (const m of sc.meas) if (m.kind === 'coord') meas.set(m.node, (meas.get(m.node) ?? 0) | (1 << m.axis));
   const vec = new Set(sc.meas.flatMap(m => (m.kind === 'vector' ? [m.from, m.to] : [])));
+  for (const [k, m] of sc.stalks) {                                    // ножка (093): тонкая черта от соседки к точке
+    const a = q.get(k), b = q.get(m); if (!a || !b || !seen(a) || !seen(b)) continue; const pa = P(a), pb = P(b);
+    ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.2 * st.mark; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(pb.x, pb.y); ctx.lineTo(pa.x, pa.y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
   for (const n of sc.nodes.values()) {
     if (!seen(q.get(n.id)!)) continue; const p = P(q.get(n.id)!);
     if (st.grips.has(n.id)) continue;

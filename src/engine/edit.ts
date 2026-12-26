@@ -62,6 +62,22 @@ function mergeLoops(L1: string[], L2: string[], a: string, b: string): string[] 
  */
 export function healNode(sc: Scene, id: string): boolean {
   const ls = healable(sc, id); if (!ls) return false;
+  unsplit(sc, id, ls); sc.rels = sc.rels.filter(r => r.a !== id); sc.nodes.delete(id);
+  return true;
+}
+/**
+ * Точка сходит с линии (093, на ножку): линия, которую она делила, срастается под ней (как healNode), сама точка остаётся
+ * со своими замерами. Не на линии — ничего. Ответ — сошла.
+ */
+export function leaveLine(sc: Scene, id: string): boolean {
+  if (!sc.rels.some(r => r.kind === 'on' && r.a === id)) return false;
+  const ls = [...sc.lines.values()].filter(l => l.a === id || l.b === id);
+  if (ls.length === 2) unsplit(sc, id, ls as [Line, Line]);
+  sc.rels = sc.rels.filter(r => r.a !== id);
+  return true;
+}
+/** Две половины прямой через узел — одна линия; узел уходит из обходов граней, «на линии» с концом в нём — на сросшуюся. */
+function unsplit(sc: Scene, id: string, ls: [Line, Line]): void {
   const [A, Z] = ls.map(l => (l.a === id ? l.b : l.a)) as [string, string], keep = ls[0]!.id;
   for (const l of ls) sc.lines.delete(l.id); sc.line(A, Z, keep);
   for (const f of sc.faces.values()) f.loop = f.loop.filter(n => n !== id);
@@ -71,8 +87,7 @@ export function healNode(sc: Scene, id: string): boolean {
     const o = r.from === id ? r.to : r.from, e = dist(sc.p(A), sc.p(o)) >= dist(sc.p(Z), sc.p(o)) ? A : Z, p = sc.p(r.a), de = dist(p, sc.p(e)), dz = dist(p, sc.p(o));
     return de <= dz ? { ...r, from: e, to: o, d: de } : { ...r, from: o, to: e, d: dz };
   };
-  sc.rels = sc.rels.filter(r => r.a !== id).map(r => (r.kind === 'on' && (r.from === id || r.to === id) ? onAZ(r) : r)); sc.nodes.delete(id);
-  return true;
+  sc.rels = sc.rels.map(r => (r.kind === 'on' && r.a !== id && (r.from === id || r.to === id) ? onAZ(r) : r));
 }
 
 /** Узел срастается (healNode): ничего не держит и только делит прямую — его две линии; иначе null. */
@@ -136,7 +151,8 @@ export function deleteNode(sc: Scene, id: string): { ok: boolean; reason?: strin
   }
   sc.rels = sc.rels.filter(r => r.a !== id && r.from !== id && r.to !== id);
   sc.meas = sc.meas.filter(m => (m.kind === 'coord' ? m.node !== id : m.from !== id && m.to !== id));   // замеры уходят с точкой (069)
-  sc.nodes.delete(id); sc.req.delete(id);
+  sc.nodes.delete(id); sc.req.delete(id); sc.stalks.delete(id);
+  for (const [k, m] of [...sc.stalks]) if (m === id) sc.stalks.delete(k);       // соседку убрали — точка на ножке становится обычной
   return { ok: true };
 }
 
@@ -181,6 +197,8 @@ export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
   sc.rels = sc.rels.map(r => ({ ...r, a: re(r.a), from: re(r.from), to: re(r.to) }));
   sc.meas = sc.meas.map(m => (m.kind === 'coord' ? { ...m, node: re(m.node) } : { ...m, from: re(m.from), to: re(m.to) }));
   const rq = (sc.req.get(keep) ?? 0) | (sc.req.get(drop) ?? 0); if (rq) sc.req.set(keep, rq); sc.req.delete(drop);   // запросы — вместе
+  sc.stalks.delete(drop); for (const [k, m] of [...sc.stalks]) if (m === drop) { if (k === keep) sc.stalks.delete(k); else sc.stalks.set(k, keep); }
+  if (sc.stalks.get(keep) === keep) sc.stalks.delete(keep);
   sc.nodes.delete(drop);
   return true;
 }
@@ -193,7 +211,7 @@ export function weldNodes(sc: Scene): number {
   const tol = SAME_MM, cell = (v: number) => Math.floor(v / tol), key = (c: number[]) => c.join(',');
   const grid = new Map<string, string[]>(); let merged = 0;
   for (const id of [...sc.nodes.keys()]) {                    // по порядку появления: старший остаётся
-    const n = sc.nodes.get(id); if (!n) continue;
+    const n = sc.nodes.get(id); if (!n || sc.stalks.has(id)) continue;          // точка на ножке ни с кем не сводится (093)
     const c = n.p.map(cell); let target: string | null = null;
     search: for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
       for (const o of grid.get(key([c[0]! + dx, c[1]! + dy, c[2]! + dz])) ?? []) {

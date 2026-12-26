@@ -5,7 +5,7 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { deleteFace, deleteLine, deleteNode, healable, healNode, mergeNodes, rayTri, splitLine, weldNodes } from '../engine/edit.ts';
+import { deleteFace, deleteLine, deleteNode, healable, healNode, leaveLine, mergeNodes, rayTri, splitLine, weldNodes } from '../engine/edit.ts';
 import { plan as solvePlan, solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { SAME_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
@@ -81,6 +81,8 @@ export class App {
   vecAxis: 0 | 1 | 2 = 0;
   /** Вектор, чей конец сейчас ведёшь (цель встанет заново). */
   retarget: string | null = null;
+  /** Подвёл точку вплотную к другой (093): на этот момент в меню — «На ножку»; следующее действие предложение снимает. */
+  stalkOffer: { id: string; to: string } | null = null;
   snap: Snap | null = null;
   /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
   refs: string[] = [];
@@ -461,6 +463,18 @@ export class App {
     if (m.axis !== a) { this.setVector(id, { axis: a, setter: can }); return; }
     if (setter) this.setVector(id, { setter: false }); else if (can) this.setVector(id, { setter: true });
     else this.note('Эту ось цели держит другой вектор или число — этот проверяет');
+  }
+  /**
+   * «На ножку» (093): точка, подведённая вплотную к соседке, становится её точкой на ножке — едет за ней, свои числа
+   * двигают только её, стену не держит (из точек грани уходит; с линии — линия под ней срастается).
+   */
+  glueStalk(): void {
+    const o = this.stalkOffer; this.stalkOffer = null; if (!o || !this.sc.nodes.has(o.id) || !this.sc.nodes.has(o.to)) return;
+    this.recount(() => {
+      const sc = this.sc; for (const f of sc.faces.values()) f.inner = f.inner.filter(n => n !== o.id);
+      leaveLine(sc, o.id); sc.stalks.set(o.id, o.to);                                          // со стены и с линии сходит
+    });
+    this.sel = new Set([`n:${o.id}`]); this.render();
   }
   /** Убрать вектор (091, было 002): уходит он и его концы, в которых ничего своего нет; пересчёт. */
   removeVector(id: string): void {

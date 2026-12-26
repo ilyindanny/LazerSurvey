@@ -3,7 +3,8 @@
  * и плоского четырёхугольника, иначе многогранная сеть с невидимыми внутренними рёбрами), точки замеров (POINT), лазер. Координаты — от нуля, мм, правая тройка, как в
  * AutoCAD: X — вдоль (x вида), Y — вглубь, от лазера к фронту (−y вида), Z — высота. Тогда план в AutoCAD — как вид
  * сверху в программе (фронт наверху), вид спереди — как «Спереди» (от лазера на фронт), без зеркала.
- * Слои: ARCH — грани и линии архитектуры, OBJECTS — ровные объекты, POINTS — замеренные и запрошенные узлы, LASER.
+ * Слои: ARCH — грани и линии архитектуры, OBJECTS — ровные объекты, POINTS — замеренные и запрошенные узлы, STALKS — точки
+ * на ножке с ножкой от соседки (093), LASER.
  * Подписи — латиницей: ASCII R12 не знает юникода.
  */
 import { faceSurface } from './surface.ts';
@@ -47,9 +48,14 @@ export function exportDxf3d(sc: Scene, frame: ViewFrame = viewFrame(sc)): Dxf3dR
   }
   // точки замеров и запросов (014: точка без запросов и без чисел в DXF не идёт)
   const measured = new Set<string>(sc.req.keys()); for (const m of sc.meas) { if (m.kind === 'coord') measured.add(m.node); else { measured.add(m.from); measured.add(m.to); } }
-  for (const id of measured) { if (!sc.nodes.has(id)) continue; ent.push(pair(0, 'POINT') + pair(8, 'POINTS') + xyz(0, V(id))); counts.points++; }
+  for (const id of measured) { if (!sc.nodes.has(id) || sc.stalks.has(id)) continue; ent.push(pair(0, 'POINT') + pair(8, 'POINTS') + xyz(0, V(id))); counts.points++; }
+  // точки на ножке (093) — свой слой: точка и ножка от соседки; стену они не держат
+  for (const [k, m] of sc.stalks) {
+    if (!sc.nodes.has(k) || !sc.nodes.has(m)) continue;
+    ent.push(pair(0, 'POINT') + pair(8, 'STALKS') + xyz(0, V(k)) + pair(0, 'LINE') + pair(8, 'STALKS') + xyz(0, V(m)) + xyz(1, V(k))); counts.points++;
+  }
   ent.push(pair(0, 'POINT') + pair(8, 'LASER') + xyz(0, toDxf(toView(frame, [0, 0, 0]))));
-  const layers: [string, number][] = [['ARCH', 7], ['OBJECTS', 3], ['POINTS', 1], ['LASER', 5]];
+  const layers: [string, number][] = [['ARCH', 7], ['OBJECTS', 3], ['POINTS', 1], ['STALKS', 6], ['LASER', 5]];
   const header = pair(0, 'SECTION') + pair(2, 'HEADER') + pair(9, '$ACADVER') + pair(1, 'AC1009') + pair(0, 'ENDSEC');
   const tables = pair(0, 'SECTION') + pair(2, 'TABLES') +
     pair(0, 'TABLE') + pair(2, 'LTYPE') + pair(70, 1) +

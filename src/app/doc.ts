@@ -176,7 +176,7 @@ export function liesOn(sc: Scene, fid: string, id: string): boolean {
  * проходит через него, грань везёт его с собой. Узлы ids (по умолчанию все), кроме узлов ровных объектов.
  */
 export function holdOnFaces(sc: Scene, ids?: Iterable<string>): void {
-  const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), list = [...(ids ?? sc.nodes.keys())].filter(id => sc.nodes.has(id) && !objN.has(id));
+  const objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), list = [...(ids ?? sc.nodes.keys())].filter(id => sc.nodes.has(id) && !objN.has(id) && !sc.stalks.has(id));   // точка на ножке — не точка стены (093)
   for (const f of sc.faces.values()) {
     if (f.obj) continue;
     const cand = list.filter(id => !f.inner.includes(id) && !f.loop.includes(id)); if (!cand.length) continue;
