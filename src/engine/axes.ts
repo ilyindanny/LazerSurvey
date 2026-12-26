@@ -5,8 +5,8 @@
 // только ширины; без чисел высоты не двигаются вовсе, ровные значения остаются ровными.
 //
 // По оси a чертёж — сетка пружин (лапласиан):
-//  - ребро поперёк оси (без протяжённости по a, в пределах tol) — жёсткое: всё, что так связано, едет целиком;
-//    вертикаль по b и g держит крепче горизонтали (стена стоит прямо, поворот в плане — дешевле);
+//  - ребро поперёк оси (без протяжённости по a) — жёсткое: всё, что так связано, едет целиком. Почти поперёк — уже
+//    вдоль, со своей долей: ребро, ушедшее по оси на 1 мм, тянется на долю своего 1 мм (кривизна эскиза плывёт честно);
 //  - ребро вдоль оси — тянется: пружина 1/(длина по a). Между замеренными местами — растяжка пропорционально,
 //    за крайним замеренным — едет как оно (низ ведёт: вертикаль ниже замеренной точки стоит под ней; квартира за
 //    отодвинутой стеной едет целиком);
@@ -27,8 +27,10 @@ import { BEAM_MM, faceFrame, inPolygon, sideOf, to2, type Axis, type Scene } fro
 import { mvc, triangulate } from './surface.ts';
 import type { V3 } from './vec.ts';
 
-export interface AxesCfg { tol: number; vertical: number; iters: number }
-export const AXES: AxesCfg = { tol: Math.sin(5 * Math.PI / 180), vertical: 100, iters: 20 };
+export interface AxesCfg { iters: number }
+export const AXES: AxesCfg = { iters: 20 };
+/** «Поперёк оси» — без протяжённости по ней (мм): равенство с точностью до счёта, не допуск чертежа. */
+const ACROSS_MM = 1e-6;
 
 /** Чертёж для растяжки: узлы по номерам (положения — на начало пересчёта); грань — обход, её точки и треугольники через
  *  них; свободные линии — не рёбра граней и не рёбра ровных объектов. */
@@ -85,13 +87,13 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       if (i === j) return;
       const k = i < j ? `${i}|${j}` : `${j}|${i}`; if (seen.has(k)) return; seen.add(k);
       const pi = at(i), pj = at(j), u = [0, 1, 2].map(q => pj[q]! - pi[q]!), L = Math.hypot(u[0]!, u[1]!, u[2]!); if (L < 1e-9) return;
-      const s = Math.abs(u[a]!) / L;
-      const vert = a < 2 && Math.hypot(u[0]!, u[1]!) / L < cfg.tol;
-      if (s < cfg.tol) E.push({ i, j, w: (vert ? cfg.vertical : 1) / L, rigid: true, vert });
+      const vert = a < 2 && Math.hypot(u[0]!, u[1]!) < ACROSS_MM;
+      if (Math.abs(u[a]!) < ACROSS_MM) E.push({ i, j, w: 1 / L, rigid: true, vert });
       else E.push({ i, j, w: 1 / Math.abs(u[a]!), rigid: false, vert: false });
     };
     const perp = new Set<string>(), along: typeof g.faces = [];
-    for (const f of g.faces) { if (f.obj) continue; if (Math.sqrt(Math.max(0, 1 - f.fr.n[a]! ** 2)) < cfg.tol) perp.add(f.id); else along.push(f); }
+    // грань поперёк оси — все её углы на одном уровне по оси
+    for (const f of g.faces) { if (f.obj) continue; const xs = f.loop.map(i => p0(i)[a]!); if (Math.max(...xs) - Math.min(...xs) < ACROSS_MM) perp.add(f.id); else along.push(f); }
     const ek = (i: number, j: number) => (i < j ? `${i}|${j}` : `${j}|${i}`), x0 = (i: number) => p0(i)[a]!;
     // уровни срезов: у грани — её замеренные точки (углы, точки на рёбрах, свои точки внутри) и луч; дальше — по общим рёбрам
     const levels: number[] = [], lvOf = (x: number) => { let k = levels.findIndex(v => Math.abs(v - x) <= BEAM_MM); if (k < 0) { levels.push(x); k = levels.length - 1; } return k; };

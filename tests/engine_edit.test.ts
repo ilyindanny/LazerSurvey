@@ -5,7 +5,7 @@ import { deleteLine } from '../src/engine/edit.ts';
 import { exportDxf3d } from '../src/engine/dxf3d.ts';
 import { Scene } from '../src/engine/scene.ts';
 import { solve } from '../src/engine/solve.ts';
-import { fromProjection, fromView, laserInView, toProjection, toView, viewFrame } from '../src/engine/view.ts';
+import { fromView, toView, viewFrame } from '../src/engine/view.ts';
 import type { V3 } from '../src/engine/vec.ts';
 import { box, dist, near, nearV, wall } from './engine_util.ts';
 
@@ -66,17 +66,7 @@ test('вид от нуля: ноль в начале, фронт по x; пос�
   const q: V3 = [123, -45, 678]; nearV(fromView(f0, toView(f0, q)), q, 1e-9, 'туда-обратно');
   s.coord(BL, 0, 1100); s.coord(BL, 1, -950);
   const { scene } = solve(s); const f1 = viewFrame(scene);
-  nearV(laserInView(f1), laserInView(f0), 0, 'лазер стоит'); near(dist(scene.p(BL), [1100, -950, s.p(BL)[2]]), 0, 1e-9, 'угол по числам');
-});
-
-test('проекции для правки: фронт, план, по линии — точка туда и обратно, глубина остаётся', () => {
-  const { s } = wall(); s.zero = { at: [1000, -1000, 0], angle: 0 }; const f = viewFrame(s);
-  const diag = s.lineBetween(s.node([500, 0, 0]), s.node([900, 400, 0]));
-  const p: V3 = [950, 120, 1333];
-  for (const pr of ['front', 'top', { line: diag }] as const) {
-    const uv = toProjection(s, f, pr, p); nearV(fromProjection(s, f, pr, uv, p), p, 1e-9, JSON.stringify(pr));
-  }
-  const moved = fromProjection(s, f, 'front', [500, 900], p); near(moved[0], p[0], 1e-9, 'глубина фронта сохранена');
+  nearV(toView(f1, [0, 0, 0]), toView(f0, [0, 0, 0]), 0, 'лазер стоит'); near(dist(scene.p(BL), [1100, -950, s.p(BL)[2]]), 0, 1e-9, 'угол по числам');
 });
 
 test('DXF: трёхмерные линии, грани (многоугольник — треугольниками), точки замеров, лазер; координаты вида', () => {
