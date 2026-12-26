@@ -55,7 +55,7 @@ export interface DrawState {
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
   laser: LaserDraw;
   /** Векторы (этап 5): откуда, куда, ось (цвет), задаёт ли (проверка — пунктиром), длина (нет — «?»). */
-  vectors: { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key?: string; label?: string }[];
+  vectors: { id: string; a: V3; b: V3; fa?: V3; fb?: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key?: string; label?: string }[];
   /** Ставишь вектор: резинка — стрелкой в цвете оси, которую он даст (догадка или выбранная рукой). */
   rubberAxis?: 0 | 1 | 2;
   /** Конец прицела вектора на чём-то (точка, линия, стена) — заполненная точка; в воздухе — только кольцо (089). */
@@ -264,6 +264,9 @@ function head(ctx: CanvasRenderingContext2D, P: (v: V3) => { x: number; y: numbe
 function vectors(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, seen: (v: V3) => boolean, line: (a: V3, b: V3) => void): void {
   const { c } = st, m = st.mark;
   for (const v of st.vectors) {
+    if (v.fa && v.fb && (norm(sub(v.a, v.fa)) > 1)) {                 // на рожках (101): тонкие рожки от концов к вектору
+      ctx.strokeStyle = c.textMuted!; ctx.lineWidth = 1 * m; ctx.setLineDash([3 * m, 3 * m]); line(v.fa, v.a); line(v.fb, v.b); ctx.setLineDash([]);
+    }
     if (st.sel.has(v.key ?? `v:${v.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * m; ctx.lineCap = 'round'; line(v.a, v.b); }
     const col = v.bad ? c.warnLine! : c[BEAM_COLOR[v.axis]]!;
     ctx.strokeStyle = col; ctx.lineWidth = 2 * m; ctx.lineCap = 'round';

@@ -17,7 +17,7 @@ import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
-import { colHits, loadVert, vcolDraw, vcolHits, type VertSet } from './column.ts';
+import { colHits, loadVert, offView, syncVCols, vcolDraw, type VertSet } from './column.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
@@ -135,6 +135,7 @@ export class App {
     const near = (p: V3 | null) => (p ? [...this.sc.nodes.values()].find(n => norm(sub(n.p, p)) <= SAME_MM)?.id ?? null : null);
     if (ch?.node && !this.sc.nodes.has(ch.node)) { ch.node = near(pn); if (!ch.node) this.chain = null; }
     if (ch?.first && !this.sc.nodes.has(ch.first)) ch.first = near(pf);
+    syncVCols(this);                                                   // вектор во всю вертикаль — за своей вертикалью (101)
     holdOnFaces(this.sc);                                              // точка, оказавшаяся на грани, держится за неё (066)
     this.sc.syncCols();                                                // вертикали без ушедших точек, шапки — их точкам (099)
     this.z.walls = pruneWalls(this.sc, this.z.walls);
@@ -635,28 +636,28 @@ export class App {
     const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B) });
     // образмерка (030, 066): берутся точки — их числа — и плоскость, стена целиком, чтобы открыть на неё «Орто»; контур
     // не правится, линии и лазер не берутся
-    if (!this.arch) return [...list.filter(h => h.kind === 'node'), ...this.vectorHits(x, y), ...vcolHits(this, x, y), ...colHits(this, x, y), ...list.filter(h => h.kind === 'face')];
+    if (!this.arch) return [...list.filter(h => h.kind === 'node'), ...this.vectorHits(x, y), ...colHits(this, x, y), ...list.filter(h => h.kind === 'face')];
     return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
-  /** Векторы под курсором (образмерка): стрелка ближе касания к линии, ближние на экране — первыми. */
+  /** Векторы под курсором (образмерка): как нарисованы (и на рожках, 101); вектор во всю вертикаль — «g:»; ближние на экране — первыми. */
   vectorHits(x: number, y: number): Hit[] {
-    const B = this.B(), f = this.frame(), r = this.hitPx(appCfg.pickLinePx), out: { id: string; d: number }[] = [];
-    for (const m of this.sc.meas) {
-      if (m.kind !== 'vector' || !this.sc.nodes.has(m.from) || !this.sc.nodes.has(m.to)) continue;
-      const a = project(this.cam, B, toView(f, this.sc.p(m.from))), b = project(this.cam, B, toView(f, this.sc.p(m.to))); if (a.z <= NEAR_MM || b.z <= NEAR_MM) continue;
+    const B = this.B(), r = this.hitPx(appCfg.pickLinePx), out: { v: { id: string; key?: string }; d: number }[] = [];
+    for (const v of this.vectorsDraw()) {
+      const a = project(this.cam, B, v.a), b = project(this.cam, B, v.b); if (a.z <= NEAR_MM || b.z <= NEAR_MM) continue;
       const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy, t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2)) : 0;
-      const d = Math.hypot(x - a.x - t * vx, y - a.y - t * vy); if (d <= r) out.push({ id: m.id, d });
+      const d = Math.hypot(x - a.x - t * vx, y - a.y - t * vy); if (d <= r) out.push({ v, d });
     }
-    return out.sort((p, q) => p.d - q.d).map(v => ({ kind: 'vector', id: v.id }));
+    return out.sort((p, q) => p.d - q.d).map(({ v }) => (v.key?.startsWith('g:') ? { kind: 'group', id: v.id } : { kind: 'vector', id: v.id }));
   }
   /** Векторы для рисования: откуда, куда (координаты вида), ось, задаёт ли, длина. */
-  vectorsDraw(): { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[] {
+  vectorsDraw(): { id: string; a: V3; b: V3; fa?: V3; fb?: V3; key?: string; label?: string; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[] {
     const f = this.frame(), set = new Set(solvePlan(this.sc).setters);
     return this.sc.meas.flatMap(m => {
       if (m.kind !== 'vector' || m.grp || m.id === this.retarget || !this.sc.nodes.has(m.from) || !this.sc.nodes.has(m.to)) return [];   // во всю вертикаль — одним (100)
       const actual = norm(sub(this.sc.p(m.to), this.sc.p(m.from))), setter = m.length !== null && set.has(m.id);
       // задающий, а длина не вышла — не дотянулся (заданные числа не пускают): красный (088)
-      return [{ id: m.id, a: toView(f, this.sc.p(m.from)), b: toView(f, this.sc.p(m.to)), axis: m.axis, setter, length: m.length, actual, bad: setter && Math.abs(actual - m.length!) > SAME_MM }];
+      const A = toView(f, this.sc.p(m.from)), Z = toView(f, this.sc.p(m.to)), o = offView(f, this.sc.p(m.from), m.off);   // на рожках (101)
+      return [{ id: m.id, a: add(A, o), b: add(Z, o), ...(m.off ? { fa: A, fb: Z } : {}), axis: m.axis, setter, length: m.length, actual, bad: setter && Math.abs(actual - m.length!) > SAME_MM }];
     }).concat(vcolDraw(this));
   }
 
@@ -766,7 +767,9 @@ export class App {
       // вектор во всю вертикаль (100) — его пары и ответные точки; вертикаль — её точки (099)
       const vs = [...[...this.sel].filter(k => k.startsWith('v:') && this.exists(k)).map(k => k.slice(2)), ...gs.flatMap(g => g.pairs)];
       const cs = [...this.sel].filter(k => k.startsWith('c:') && this.exists(k)).map(k => k.slice(2));
-      const ps = [...new Set([...this.selIds('n'), ...cs.flatMap(c => sc.cols.get(c)!.pts), ...gs.flatMap(g => g.pairs.map(id => vecOf(sc, id)?.to ?? ''))].filter(id => sc.nodes.has(id)))];
+      const ps0 = [...new Set([...this.selIds('n'), ...cs.flatMap(c => sc.cols.get(c)!.pts), ...gs.flatMap(g => g.pairs.map(id => vecOf(sc, id)?.to ?? ''))].filter(id => sc.nodes.has(id)))];
+      // ответная точка уходит со своей точкой-источником, если своего числа у неё нет (101)
+      const ps = [...ps0, ...[...sc.ties].filter(([t, s]) => ps0.includes(s) && !ps0.includes(t) && !sc.meas.some(m => m.kind === 'coord' && m.node === t && !m.col)).map(([t]) => t)];
       const own = ps.filter(id => !!carrierOf(sc, id)), rest = ps.filter(id => !own.includes(id));          // точки образмерки и узлы чертежа (098)
       const has = (m: Meas) => vs.includes(m.id) || (m.kind === 'coord' ? ps.includes(m.node) : ps.includes(m.from) || ps.includes(m.to));
       const nm = sc.meas.filter(has).length, nr = rest.filter(id => sc.req.has(id)).length, nv = sc.meas.filter(m => m.kind === 'vector' && has(m)).length;

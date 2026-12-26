@@ -73,7 +73,7 @@ test('вектор во всю вертикаль: каждая пара — с�
   const { s, L, R } = niche();
   const src = [500, 1500].map(z => s.pointOnFace(L, 300, z)), tgt = [500, 1500].map(z => s.pointOnFace(R, 400, z));   // напротив — та же глубина
   const pairs = src.map((a, k) => { s.ties.set(tgt[k]!, a); return s.vector(a, tgt[k]!, 1, null); });
-  s.vcols.set('g1', { id: 'g1', pairs, head: 2010, at: 1000 }); s.syncCols();
+  s.vcols.set('g1', { id: 'g1', pairs, head: 2010, at: 1000, seen: [...src] }); s.syncCols();
   const g0 = s.p(src[0]!)[1];
   let r = solve(s).scene;
   for (const t of tgt) assert.ok(Math.abs(r.p(t)[1] - g0 - 2010) < 1e-6, 'шапка 2010 — у обеих');

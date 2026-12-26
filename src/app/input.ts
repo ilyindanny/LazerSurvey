@@ -1,11 +1,11 @@
 // Ввод: мышь, касание, колесо, клавиши, кнопки меню. Жесты — одна схема для мыши и пальца (см. down).
 import appCfg from '../config/app.json' with { type: 'json' };
 import { carrierOf, mergeNodes, detachNode } from '../engine/edit.ts';
-import { saveVert } from './column.ts';
+import { offView, saveVert } from './column.ts';
 import { horizonAboveFoot, laserPose, placeLaser } from '../engine/laser.ts';
 import { faceFrame, inPolygon, SAME_MM, to2 } from '../engine/scene.ts';
 import { solve } from '../engine/solve.ts';
-import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
+import { add, dist, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
@@ -22,11 +22,13 @@ export class Input {
   ptrs = new Map<number, { x: number; y: number }>();
   /** Рамка выбора, пока её тянут (экранные точки). */
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
-  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'vend' | 'laser' | 'turn' | 'slide'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; loose?: Set<string>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
+  gesture: { kind: 'pan' | 'orbit' | 'node' | 'press' | 'pinch' | 'box' | 'start' | 'vend' | 'laser' | 'turn' | 'slide' | 'voff'; x0?: number; y0?: number; pairs?: string[]; seats?: Seat[]; follow?: () => void; was?: Map<string, number>; loose?: Set<string>; held?: boolean; shift?: boolean; x: number; y: number; id?: string; d0?: number; moved: boolean; before?: string; mid?: { x: number; y: number }; pivot?: V3;
     /** Перетаскивание точки: ручка выбранного или сама точка; откуда; начато ли; на какой узел бросаем, на какие линии. */
     grip?: boolean; from?: V3; started?: boolean; onto?: string; on?: string[];
     /** Лазер: поворот прибора в начале, угол касания вокруг перекрестия, направления, к которым липнет поворот; где на экране перекрестие от касания. */
-    psi?: number; a0?: number; dirs?: number[]; ox?: number; oy?: number } | null = null;
+    psi?: number; a0?: number; dirs?: number[]; ox?: number; oy?: number;
+    /** Вектор на рожках (101): вектор во всю вертикаль ли; сдвиг в начале (система лазера); его концы на экране. */
+    grp?: boolean; off0?: V3; foot?: V3 } | null = null;
 
   /** Прошлое касание для выбора: где и когда — второе подряд в то же место — двойное. */
   lastTap: { x: number; y: number; t: number } | null = null;
@@ -183,6 +185,9 @@ export class Input {
       const ref = v && v.kind === 'vector' ? (v.to === sid ? v.from : v.to) : sid;
       this.gesture = { kind: 'slide', x, y, id: sid, moved: false, before: zoneToText(app.z), from: toView(app.frame(), [...app.sc.p(ref)] as V3) }; return;
     }
+    // образмерка без инструмента (101): вектор тянешь — отодвигается на рожках поперёк себя; просто коснулся — касание
+    const vh = app.arch || app.tool ? undefined : app.vectorHits(x, y)[0];
+    if (vh) { this.gesture = { kind: 'voff', x, y, moved: false, id: vh.id, grp: vh.kind === 'group', before: zoneToText(app.z) }; return; }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
     // лазер правится (074): нажал на точку — это конец правки лазера, не начало другой; вид встанет ровно, потом бери
@@ -242,6 +247,7 @@ export class Input {
     }
     if (g.kind === 'laser' || g.kind === 'turn') { if (g.moved) { if (g.kind === 'laser') this.dragLaser(g, x, y); else this.turnLaser(g, x, y); } return; }
     if (g.kind === 'slide') { if (g.moved) this.slide(g, x, y); return; }
+    if (g.kind === 'voff') { if (g.moved) this.dragOff(g, x, y); return; }
     if (g.kind === 'node') {
       if (!g.moved) return;
       if (!g.started) { g.started = true; this.startDrag(g); }
@@ -274,6 +280,7 @@ export class Input {
     if (!g) return;
     if (g.kind === 'node' && g.moved) { this.endDrag(g); return; }
     if (g.kind === 'slide' && g.moved) { this.endSlide(g); return; }
+    if (g.kind === 'voff' && g.moved) { if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); } app.render(); return; }
     if ((g.kind === 'laser' || g.kind === 'turn') && g.moved) { this.endLaser(g); return; }
     if (g.kind === 'box') {                                        // рамка: слева направо — что целиком внутри, справа налево — что задела
       const b = this.box; this.box = null;
@@ -374,6 +381,21 @@ export class Input {
       if (t !== null && t < stop) { stop = t; to = k; }
     }
     return { stop, to };
+  }
+  /**
+   * Вектор на рожках (101): ведёшь его — отъезжает параллельно, поперёк себя, в плоскости вида (на плоском виде — вбок
+   * или по высоте, как видишь); концы стоят, к ним — рожки. Сдвиг хранится в миллиметрах; вернул почти на место — без сдвига.
+   */
+  dragOff(g: NonNullable<Input['gesture']>, x: number, y: number): void {
+    const app = this.app, sc = app.sc, f = app.frame(), B = app.B();
+    const d = app.vectorsDraw().find(v => (g.grp ? v.key === `g:${g.id}` : !v.key && v.id === g.id)); if (!d) return;
+    const m = g.grp ? undefined : sc.meas.find(x => x.id === g.id), vc = g.grp ? sc.vcols.get(g.id!) : undefined;
+    if (!g.foot) { g.foot = d.fa ?? d.a; g.from = scale(add(d.a, d.b), 0.5); g.off0 = (m && m.kind === 'vector' ? m.off : vc?.off) ?? [0, 0, 0]; }
+    const c = dot(g.from!, B.f), q0 = rayPlane(app.cam, B, g.x, g.y, B.f, c), q = rayPlane(app.cam, B, x, y, B.f, c); if (!q0 || !q) return;
+    const u = unit(sub(d.b, d.a)); let dv = sub(q, q0); dv = sub(dv, scale(u, dot(dv, u)));          // поперёк вектора
+    const P = g.foot, W = fromView(f, P), tot = add(offView(f, W, g.off0), dv), off = norm(tot) < 1 ? undefined : sub(fromView(f, add(P, tot)), W);
+    if (m && m.kind === 'vector') { if (off) m.off = off; else delete m.off; } else if (vc) { if (off) vc.off = off; else delete vc.off; }
+    app.render();
   }
   /** Отпустил точку: шаг отмены; у неё замеры или вектор — пересчёт тем же шагом. */
   endSlide(g: NonNullable<Input['gesture']>): void {

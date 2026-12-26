@@ -5,10 +5,11 @@
 // выбрана, в меню шапка (одно число всем по синей или зелёной оси) и столбик ячеек — числа точек, перебить можно любую.
 // Касание кнопкой точки по линии вертикали — новая точка в ней, на своём месте по порядку.
 import appCfg from '../config/app.json' with { type: 'json' };
+import { removePoint } from '../engine/edit.ts';
 import { surfaceTest } from '../engine/surface.ts';
 import { faceFrame, type Scene } from '../engine/scene.ts';
 import { add, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
-import { fromView, toView } from '../engine/view.ts';
+import { fromView, toView, type ViewFrame } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { NEAR_MM, project } from './camera.ts';
 import type { Field } from './numbers.ts';
@@ -162,7 +163,7 @@ export function makeVectorCol(app: App, cid: string, s: Snap, at: number): boole
       pairs.push(sc.vector(a, id, axis, null));
     });
     if (!pairs.length) return false;
-    gid = sc.newId('g'); sc.vcols.set(gid, { id: gid, pairs, head: null, at });
+    gid = sc.newId('g'); sc.vcols.set(gid, { id: gid, pairs, head: null, at, seen: [...c.pts] });
     for (const id of pairs) { const m = vecOf(sc, id); if (m) m.grp = gid; }
     tcid = sc.newId('c'); sc.cols.set(tcid, { id: tcid, pts: tpts, head: [null, null] });
   });
@@ -187,8 +188,14 @@ export function vcolFields(app: App): Field[] {
   return out;
 }
 
-/** Где на экране вектор во всю вертикаль: на высоте at — от линии источника до линии ответной. */
-export function vcolDraw(app: App): { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key: string; label: string }[] {
+/** Сдвиг на рожках (101) из системы лазера в координаты вида: направление, без переноса. */
+export const offView = (f: ViewFrame, at: V3, off: V3 | undefined): V3 => (off ? sub(toView(f, add(at, off)), toView(f, at)) : [0, 0, 0]);
+
+/**
+ * Где на экране вектор во всю вертикаль: на высоте at — от линии источника до линии ответной (fa, fb — там его концы);
+ * отодвинут на рожках (101) — нарисован со сдвигом (a, b), к концам ведут рожки.
+ */
+export function vcolDraw(app: App): { id: string; a: V3; b: V3; fa: V3; fb: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key: string; label: string }[] {
   const sc = app.sc, f = app.frame(), out: ReturnType<typeof vcolDraw> = [];
   const along = (V: V3[], z: number): V3 => {                         // точка ломаной на высоте z (за краем — край)
     if (z <= V[0]![2]!) return V[0]!; for (let k = 0; k + 1 < V.length; k++) { const a = V[k]!, b = V[k + 1]!; if (z <= b[2]!) { const t = (z - a[2]!) / Math.max(b[2]! - a[2]!, 1e-9); return add(a, scale(sub(b, a), t)); } }
@@ -196,18 +203,44 @@ export function vcolDraw(app: App): { id: string; a: V3; b: V3; axis: 0 | 1 | 2;
   };
   for (const g of sc.vcols.values()) {
     const ms = g.pairs.map(id => vecOf(sc, id)).filter(m => !!m && sc.nodes.has(m.from) && sc.nodes.has(m.to)) as NonNullable<ReturnType<typeof vecOf>>[]; if (!ms.length) continue;
-    const A = along(ms.map(m => toView(f, sc.p(m.from))), g.at), B = along(ms.map(m => toView(f, sc.p(m.to))), g.at);
-    out.push({ id: g.id, key: `g:${g.id}`, a: A, b: B, axis: ms[0]!.axis, setter: ms.some(m => m.length !== null), length: g.head, actual: norm(sub(B, A)), bad: false,
+    const A = along(ms.map(m => toView(f, sc.p(m.from))), g.at), B = along(ms.map(m => toView(f, sc.p(m.to))), g.at), o = offView(f, fromView(f, A), g.off);
+    out.push({ id: g.id, key: `g:${g.id}`, a: add(A, o), b: add(B, o), fa: A, fb: B, axis: ms[0]!.axis, setter: ms.some(m => m.length !== null), length: g.head, actual: norm(sub(B, A)), bad: false,
       label: g.head !== null ? '' : `×${ms.length}` });
   }
   return out;
 }
-export function vcolHits(app: App, x: number, y: number): Hit[] {
-  const B = app.B(), r = app.hitPx(appCfg.pickLinePx), out: { id: string; d: number }[] = [];
-  for (const v of vcolDraw(app)) {
-    const a = project(app.cam, B, v.a), b = project(app.cam, B, v.b); if (a.z <= NEAR_MM || b.z <= NEAR_MM) continue;
-    const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy, t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2)) : 0;
-    const d = Math.hypot(x - a.x - t * vx, y - a.y - t * vy); if (d <= r) out.push({ id: v.id, d });
+
+/**
+ * Вектор во всю вертикаль идёт за своей вертикалью (101): новая точка в ней — новая длина и ответная точка на своём
+ * месте по высоте; точка ушла на ножку или из вертикали — её длина уходит, ответная — тоже, если своего числа у неё нет.
+ * Ответную, удалённую рукой, назад не ставит: вертикаль её уже видела (seen). Порядок — снизу вверх, как у источника.
+ */
+export function syncVCols(app: App): void {
+  const sc = app.sc, f = app.frame();
+  for (const g of [...sc.vcols.values()]) {
+    const ms = () => g.pairs.map(id => vecOf(sc, id)).filter((m): m is NonNullable<ReturnType<typeof vecOf>> => !!m);
+    const first = ms()[0]; if (!first) continue;
+    const src = sc.colOf(first.from), tgt = sc.colOf(first.to); if (!src) continue;
+    const live = src.pts.filter(id => !sc.stalks.has(id));
+    for (const m of ms()) if (!live.includes(m.from)) {                 // ушла с вертикали или на ножку
+      sc.meas = sc.meas.filter(x => x.id !== m.id);
+      if (sc.meas.some(x => x.kind === 'coord' && x.node === m.to && !x.col)) sc.ties.delete(m.to); else removePoint(sc, m.to);
+    }
+    g.pairs = g.pairs.filter(id => !!vecOf(sc, id));
+    for (const id of live) {
+      if (g.seen.includes(id)) continue; g.seen.push(id);
+      const z = toView(f, sc.p(id))[2]!, cur = ms().filter(m => sc.nodes.has(m.to));
+      const near = cur.sort((a, b) => Math.abs(toView(f, sc.p(a.from))[2]! - z) - Math.abs(toView(f, sc.p(b.from))[2]! - z))[0]; if (!near) continue;
+      const aq = toView(f, sc.p(near.to)), fid = faceAt(app, aq); if (!fid) continue;
+      const [t] = columnAt(app.polys(), app.segs(), fid, aq, [z]); if (!t) continue;
+      const to = app.place({ q: t.q, lines: t.lines }); if (to === id || ms().some(m => m.to === to)) continue;
+      sc.ties.set(to, id); if (sc.requested(near.to, near.axis)) sc.request(to, near.axis, true);
+      const vid = sc.vector(id, to, near.axis, null), m = vecOf(sc, vid); if (m) m.grp = g.id;
+      g.pairs.push(vid); if (tgt && !tgt.pts.includes(to)) tgt.pts.push(to);
+    }
+    const order = (n: string) => live.indexOf(n), fromOf = new Map(ms().map(m => [m.to, m.from] as const));
+    g.pairs.sort((a, b) => order(vecOf(sc, a)?.from ?? '') - order(vecOf(sc, b)?.from ?? ''));
+    if (tgt) tgt.pts.sort((a, b) => (fromOf.has(a) && fromOf.has(b) ? order(fromOf.get(a)!) - order(fromOf.get(b)!) : 0));
   }
-  return out.sort((p, q) => p.d - q.d).map(v => ({ kind: 'group', id: v.id }));
 }
+

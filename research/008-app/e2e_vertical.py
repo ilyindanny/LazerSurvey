@@ -135,6 +135,37 @@ with sync_playwright() as p:
     S(f"window.__app.measure('{sp}', 2, 1100)")
     check(abs(S(f"window.__app.sc.p('{tp}')[2]") - S(f"window.__app.sc.p('{sp}')[2]")) < 1e-6, 'высота источника — ответная за ней намертво')
     pg.screenshot(path=f'{OUT}/vcol.png')
+
+    # вектор идёт за своей вертикалью (101): новая точка в источнике — новая длина и ответная на той же высоте
+    gp = lambda: S(f"window.__app.sc.vcols.get('{g['id']}')?.pairs || []")
+    tcol = lambda: S(f"(() => {{ const a = window.__app, m = a.sc.meas.find(x => x.id === '{g['pairs'][0]}'); return a.sc.colOf(m.to)?.pts || []; }})()")
+    n_p, n_t = len(gp()), len(tcol())
+    pg.click('button[data-tool="pg"]')
+    p2, p3 = V(c['pts'][2]), V(c['pts'][3]); click([(p2[k] + p3[k]) / 2 for k in range(3)])
+    newp = S("(() => { const k = [...window.__app.sel][0] || ''; return k.slice(2); })()")
+    pairs2 = gp(); tg2 = S(f"window.__app.sc.meas.filter(m => {json.dumps(pairs2)}.includes(m.id)).map(m => [m.from, m.to])")
+    nt = [t for (s_, t) in tg2 if s_ == newp]
+    check(len(pairs2) == n_p + 1 and len(tcol()) == n_t + 1 and nt and abs(V(nt[0])[2] - V(newp)[2]) < 1e-6, f'новая точка в вертикали — новая длина и ответная на той же высоте ({len(pairs2)} длин)')
+    # на ножку — её длина и ответная уходят
+    S(f"(() => {{ const a = window.__app; a.stalkOffer = {{ id: '{newp}', to: '{c['pts'][2]}' }}; a.glueStalk(); }})()")
+    check(len(gp()) == n_p and (not nt or not S(f"window.__app.sc.nodes.has('{nt[0]}')")), 'точку на ножку — её длина и ответная ушли')
+    pg.keyboard.press('Control+z'); check(len(gp()) == n_p + 1, 'Ctrl+Z — вернулись')
+    # удалил точку источника — её ответная уходит с ней
+    S("window.__app.setTool(null)"); S(f"window.__app.sel = new Set(['n:{newp}']); window.__app.render()"); pg.click('button[data-act="delete"]')
+    check(len(gp()) == n_p and (not nt or not S(f"window.__app.sc.nodes.has('{nt[0]}')")), 'удалил точку источника — её длина и ответная ушли')
+
+    # рожки (101): вектор тянешь — отъезжает, концы стоят; на новом месте его берёт касание
+    S("window.__app.sel.clear(); window.__app.render()")
+    dr = S(f"(() => {{ const a = window.__app, v = a.vectorsDraw().find(x => x.key === 'g:{g['id']}'); return [v.a, v.b]; }})()")
+    mid0 = [(dr[0][k] + dr[1][k]) / 2 for k in range(3)]; x0, y0 = at(mid0)
+    pg.mouse.move(x0, y0); pg.mouse.down()
+    for k in range(1, 9): pg.mouse.move(x0, y0 - 6 * k)
+    pg.mouse.up()
+    vc = S(f"window.__app.sc.vcols.get('{g['id']}')"); pg.screenshot(path=f'{OUT}/vcol_horns.png')
+    check(vc.get('off') and vc['off'][2] > 150, f'отъехал вверх на рожках: {vc.get("off")}')
+    check(abs(vc['at'] - g_at) < 1e-6 if (g_at := S(f"window.__app.sc.vcols.get('{g['id']}').at")) is not None else False, 'концы стоят (высота, где начат, та же)')
+    pg.mouse.click(x0, y0 - 48); check(S("[...window.__app.sel]") == [f"g:{g['id']}"], f'касание по новому месту — выбран он: {S("[...window.__app.sel]")}')
+    pg.keyboard.press('Control+z'); check(not S(f"window.__app.sc.vcols.get('{g['id']}').off"), 'Ctrl+Z — на место')
     # кружок у длины — не ждёт; «Убрать вектор» — уходят пары и ответные точки
     S(f"window.__app.sel = new Set(['g:{g['id']}']); window.__app.render()")
     pg.click(f'button[data-act="greq"][data-id="{g["pairs"][0]}"]')
