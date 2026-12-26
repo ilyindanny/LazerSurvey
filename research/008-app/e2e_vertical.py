@@ -179,8 +179,15 @@ with sync_playwright() as p:
     S(f"window.__app.sel = new Set(['g:{g['id']}']); window.__app.render()")
     pg.click(f'button[data-act="greq"][data-id="{g["pairs"][0]}"]')
     check(not S(f"window.__app.sc.requested('{tg[0]}', 1)"), 'кружок у длины — ответная не ждёт')
-    pg.click('button[data-act="gdel"]')
-    check(not S("window.__app.sc.vcols.size") and not any(S(f"window.__app.sc.nodes.has('{n}')") for n in tg), '«Убрать вектор» — пары и ответные точки ушли')
+    # у одной ответной — своё число, в другую бьёт ещё один вектор (104): они остаются, пустые уходят
+    S(f"window.__app.measure('{tg[1]}', 0, Math.round(Math.abs(window.__app.sc.p('{tg[1]}')[0])))")   # своё число — там, где стоит
+    S(f"window.__app.recount(() => {{ window.__app.sc.vector('{c['pts'][0]}', '{tg[2]}', 0, null); }})")
+    S(f"window.__app.sel = new Set(['g:{g['id']}']); window.__app.render()"); pg.click('button[data-act="gdel"]')
+    alive = [S(f"window.__app.sc.nodes.has('{n}')") for n in tg]
+    check(not S("window.__app.sc.vcols.size") and alive == [False, True, True, False], f'«Убрать вектор» — пустые ответные ушли, со своим остались: {alive}')
+    check(S(f"window.__app.measured('{tg[1]}', 0)") is not None and not S(f"window.__app.sc.ties.has('{tg[1]}')") and not S(f"window.__app.sc.requested('{tg[1]}', 1)"),
+          'со своим числом — осталась самостоятельной: число при ней, высота не связана, ожидания вектора нет')
+    check(S(f"window.__app.sc.meas.some(m => m.kind === 'vector' && m.to === '{tg[2]}')"), 'в которую бьёт другой вектор — осталась его целью')
     # вектор во всю вертикаль в край стены (102): ответная вертикаль встаёт и на крае
     S("window.__app.sel.clear(); window.__app.render()"); pg.click('button[data-tool="vector"][data-axis="1"]')
     pa, pb = V(c['pts'][0]), V(c['pts'][1]); click([(pa[k] + pb[k]) / 2 for k in range(3)])

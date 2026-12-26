@@ -141,6 +141,18 @@ export function vertFields(app: App): Field[] {
 // вертикаль на высотах её точек (точки на ножке не в счёт), высоты намертво; на экране один вектор, в меню — столбик
 // длин сверху вниз и шапка (одна длина всем без своей). Кружок у длины — ждёт ли её ответная точка (как запрос).
 
+/**
+ * Ответная точка, чья пара ушла (104) — убрали вектор, удалили или поставили на ножку её точку-источник: запрос этой
+ * оси, который ставил сам вектор, снимается; дальше — как у концов любого вектора (095): есть своё (свои числа, запросы
+ * других осей, другие векторы в неё или из неё) — остаётся, ось падает на своё число или на поле, высота больше не
+ * связана; нет — уходит. Угол чертежа стоит всегда. Ответ — ушла.
+ */
+export function releaseTarget(sc: Scene, to: string, axis: 0 | 1 | 2): boolean {
+  if (!sc.nodes.has(to)) return false;
+  if (!sc.meas.some(m => m.kind === 'vector' && m.to === to && m.axis === axis)) sc.request(to, axis, false);
+  return !sc.own(to) && removePoint(sc, to);
+}
+
 /** Один выбранный вектор во всю вертикаль (рядом может быть выбрана и его ответная вертикаль). */
 export function selVCol(app: App): string | undefined {
   const k = [...app.sel].filter(x => x.startsWith('g:')); return k.length === 1 && app.sc.vcols.has(k[0]!.slice(2)) ? k[0]!.slice(2) : undefined;
@@ -225,9 +237,8 @@ export function syncVCols(app: App): void {
     const first = ms()[0]; if (!first) continue;
     const src = sc.colOf(first.from), tgt = sc.colOf(first.to); if (!src) continue;
     const live = src.pts.filter(id => !sc.stalks.has(id));
-    for (const m of ms()) if (!live.includes(m.from)) {                 // ушла с вертикали или на ножку
-      sc.meas = sc.meas.filter(x => x.id !== m.id);
-      if (sc.meas.some(x => x.kind === 'coord' && x.node === m.to && !x.col)) sc.ties.delete(m.to); else removePoint(sc, m.to);
+    for (const m of ms()) if (!live.includes(m.from)) {                 // ушла с вертикали или на ножку — ответная по общему правилу (104)
+      sc.meas = sc.meas.filter(x => x.id !== m.id); releaseTarget(sc, m.to, m.axis);
     }
     g.pairs = g.pairs.filter(id => !!vecOf(sc, id));
     for (const id of live) {

@@ -17,7 +17,7 @@ import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
-import { colHits, loadVert, offView, syncVCols, vcolDraw, type VertSet } from './column.ts';
+import { colHits, loadVert, offView, releaseTarget, syncVCols, vcolDraw, type VertSet } from './column.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
@@ -765,17 +765,17 @@ export class App {
     if (!this.sel.size) return;
     if (!this.arch) {
       const sc = this.sc, gs = [...this.sel].filter(k => k.startsWith('g:') && this.exists(k)).map(k => sc.vcols.get(k.slice(2))!);
-      // вектор во всю вертикаль (100) — его пары и ответные точки; вертикаль — её точки (099)
+      // вектор во всю вертикаль (100) — его пары; вертикаль — её точки (099)
       const vs = [...[...this.sel].filter(k => k.startsWith('v:') && this.exists(k)).map(k => k.slice(2)), ...gs.flatMap(g => g.pairs)];
       const cs = [...this.sel].filter(k => k.startsWith('c:') && this.exists(k)).map(k => k.slice(2));
-      const ps0 = [...new Set([...this.selIds('n'), ...cs.flatMap(c => sc.cols.get(c)!.pts), ...gs.flatMap(g => g.pairs.map(id => vecOf(sc, id)?.to ?? ''))].filter(id => sc.nodes.has(id)))];
-      // ответная точка уходит со своей точкой-источником, если своего числа у неё нет (101)
-      const ps = [...ps0, ...[...sc.ties].filter(([t, s]) => ps0.includes(s) && !ps0.includes(t) && !sc.meas.some(m => m.kind === 'coord' && m.node === t && !m.col)).map(([t]) => t)];
+      const ps = [...new Set([...this.selIds('n'), ...cs.flatMap(c => sc.cols.get(c)!.pts)].filter(id => sc.nodes.has(id)))];
+      // пары во всю вертикаль, что уходят (выбранный вектор, ушедшая точка-источник): их ответные — по общему правилу (104)
+      const gone = sc.meas.flatMap(m => (m.kind === 'vector' && m.grp && (vs.includes(m.id) || ps.includes(m.from)) && !ps.includes(m.to) ? [{ to: m.to, axis: m.axis }] : []));
       const own = ps.filter(id => !!carrierOf(sc, id)), rest = ps.filter(id => !own.includes(id));          // точки образмерки и узлы чертежа (098)
       const has = (m: Meas) => vs.includes(m.id) || (m.kind === 'coord' ? ps.includes(m.node) : ps.includes(m.from) || ps.includes(m.to));
       const nm = sc.meas.filter(has).length, nr = rest.filter(id => sc.req.has(id)).length, nv = sc.meas.filter(m => m.kind === 'vector' && has(m)).length;
       // концы уходящих векторов, в которых ничего своего (ни чисел, ни запроса, ни другого вектора), уходят с ними (091, 095)
-      const ends = [...new Set(sc.meas.filter(m => m.kind === 'vector' && has(m)).flatMap(m => (m.kind === 'vector' ? [m.from, m.to] : [])))].filter(n => !ps.includes(n));
+      const ends = [...new Set(sc.meas.filter(m => m.kind === 'vector' && !m.grp && has(m)).flatMap(m => (m.kind === 'vector' ? [m.from, m.to] : [])))].filter(n => !ps.includes(n));
       let dropped = 0;
       if (!own.length && !nm && !nr && !cs.length && !gs.length) { this.note(ps.length ? 'У выбранного ни чисел, ни запросов; чертёж удаляется в «Архитектуре»' : 'В образмерке «Удалить» — точки и векторы; чертёж удаляется в «Архитектуре»'); return; }
       this.sel.clear(); this.notice = '';
@@ -784,6 +784,7 @@ export class App {
         for (const id of own) removePoint(sc, id);
         for (const c of cs) sc.cols.delete(c);
         for (const g of gs) sc.vcols.delete(g.id);
+        for (const t of gone) if (releaseTarget(sc, t.to, t.axis)) dropped++;
         for (const id of ends) if (this.dropEmpty(id)) dropped++;
       });
       const np = own.length + dropped, said = [np ? `точек ${np}` : '', nv ? `векторов ${nv}` : '', nm - nv > 0 ? `замеров ${nm - nv}` : '', nr ? `запросов ${nr}` : ''].filter(Boolean).join(', ');
