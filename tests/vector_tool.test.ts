@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
 import { solve } from '../src/engine/solve.ts';
-import { patchVector, vectorInto, vectorState } from '../src/app/tools/vector.ts';
+import { patchVector, vectorAxes, vectorInto, vectorState } from '../src/app/tools/vector.ts';
 
 test('вектор в пустое место задаёт; второй в ту же ось — проверка с расхождением; «по вектору» — задающий', () => {
   const s = new Scene(); const A = s.node([1000, -500, 0]), B = s.node([1000, 700, 0]);
@@ -26,6 +26,7 @@ test('второй вектор в ту же ось цели: галочки н�
   st2 = vectorState(s, v2); assert.ok(st2.canSet && st2.held === null, 'первый отпустил — второй может');
   patchVector(s, v2, { setter: true }); assert.ok(vectorState(s, v2).setter);
   const st1 = vectorState(s, v1); assert.ok(!st1.canSet && st1.held === 'vector', 'теперь держит второй');
+  assert.deepEqual(vectorAxes(s, v1), [true, false, true], 'кнопки осей у первого: зелёную держит второй — тусклая (089)');
   const C = s.node([0, 0, 0]); s.coord(C, 0, 10); const v3 = s.vector(A, C, 0, 900);
   const st3 = vectorState(s, v3); assert.ok(!st3.canSet && st3.held === 'number', 'ось держит число');
 });

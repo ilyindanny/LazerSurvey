@@ -1,5 +1,6 @@
 """Одна точка на одно место и честная выгрузка (после «зеркального DXF»). Сервер разработки на 5173, затем
-python3 e2e_weld.py [папка]. Стена 2900, поверх линия на 2400; стену опускают до 2400 — её верх ложится на концы линии."""
+python3 e2e_weld.py [папка]. Стена 2900, поверх линия на 2400 (высота концов замерена); стену опускают до 2400 — её верх
+ложится на концы линии."""
 import sys, json, re
 from playwright.sync_api import sync_playwright
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
@@ -26,7 +27,8 @@ with sync_playwright() as p:
     S("window.__app.sel.clear(); window.__app.show('front')"); center([500, 0, 1500])
     S("""(() => { const a = window.__app, f = a.frame(), V = (p) => [0,1,2].map(k => f.origin[k] + p[0]*f.x[k] + p[1]*f.y[k] + p[2]*f.z[k]);
       a.change(() => { const p = V([0, 0, 2400]), q = V([1000, 0, 2400]); const n1 = a.sc.newId('n'), n2 = a.sc.newId('n');
-        a.sc.nodes.set(n1, { id: n1, p }); a.sc.nodes.set(n2, { id: n2, p: q }); a.sc.line(n1, n2); }); })()""")
+        a.sc.nodes.set(n1, { id: n1, p }); a.sc.nodes.set(n2, { id: n2, p: q }); a.sc.line(n1, n2);
+        a.sc.coord(n1, 2, p[2]); a.sc.coord(n2, 2, q[2]); }); })()""")   # высоту концов держит число: нарисованное на стене без чисел едет со стеной (089)
     n0 = S("window.__app.sc.nodes.size"); l0 = S("window.__app.sc.lines.size")
     # выбрать стену и опустить до 2400
     S(f"window.__app.sel = new Set(['f:{wf}']); window.__app.render()")

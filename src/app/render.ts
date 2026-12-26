@@ -58,6 +58,8 @@ export interface DrawState {
   vectors: { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[];
   /** Ставишь вектор: резинка — стрелкой в цвете оси, которую он даст (догадка или выбранная рукой). */
   rubberAxis?: 0 | 1 | 2;
+  /** Конец прицела вектора на чём-то (точка, линия, стена) — заполненная точка; в воздухе — только кольцо (089). */
+  touch?: boolean;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
@@ -124,8 +126,10 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.strokeStyle = c.warnLine!; ctx.lineWidth = 1.5;
     for (const r of [5, 8]) { ctx.beginPath(); ctx.arc(p.x, p.y, r * st.mark, 0, Math.PI * 2); ctx.stroke(); }
   }
-  // узлы; узлы выбранного — ручки; выбранная точка в образмерке — ореолом (066). Значок точки (014, 034): по дуге на ось
-  // в её цвет — сверху синяя, справа снизу зелёная, слева снизу высота; толстая — замерено, тонкая — ждёт замера (запрос)
+  // узлы; узлы выбранного — ручки; выбранная точка в образмерке — ореолом (066). Значок точки (089): круг делится поровну
+  // между её осями (запрошенными или замеренными) — синяя, зелёная, сиреневая по часовой, первая кончается наверху: одна —
+  // весь круг, две — левая и правая половины, три — сверху слева, сверху справа, снизу. Ждёт замера — сегмент залит,
+  // замерено — тонкая дуга
   const meas = new Map<string, number>(); for (const m of sc.meas) if (m.kind === 'coord') meas.set(m.node, (meas.get(m.node) ?? 0) | (1 << m.axis));
   const vec = new Set(sc.meas.flatMap(m => (m.kind === 'vector' ? [m.from, m.to] : [])));
   for (const n of sc.nodes.values()) {
@@ -133,14 +137,14 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     if (st.grips.has(n.id)) continue;
     ctx.globalAlpha = front([p.d]) ? 0.3 : 1;
     if (st.sel.has(`n:${n.id}`)) { ctx.fillStyle = c.selectHalo!; ctx.beginPath(); ctx.arc(p.x, p.y, 7 * st.mark, 0, Math.PI * 2); ctx.fill(); }
+    const mb = meas.get(n.id) ?? 0, rb = sc.req.get(n.id) ?? 0, axes = [0, 1, 2].filter(a => ((mb | rb) >> a) & 1);
+    const span = (2 * Math.PI) / Math.max(1, axes.length), R = 6.5 * st.mark;
+    axes.forEach((a, k) => {
+      const s0 = -Math.PI / 2 - span + k * span, s1 = s0 + span;
+      if ((mb >> a) & 1) { ctx.strokeStyle = c[BEAM_COLOR[a]]!; ctx.lineWidth = 1.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, R, s0, s1); ctx.stroke(); }
+      else { ctx.fillStyle = c[BEAM_COLOR[a]]!; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.arc(p.x, p.y, R, s0, s1); ctx.closePath(); ctx.fill(); }
+    });
     ctx.fillStyle = c.archLine!; ctx.beginPath(); ctx.arc(p.x, p.y, 2.6 * st.mark, 0, Math.PI * 2); ctx.fill();
-    const mb = meas.get(n.id) ?? 0, rb = sc.req.get(n.id) ?? 0;
-    for (let a = 0; a < 3; a++) {
-      const on = (mb >> a) & 1, wait = !on && (rb >> a) & 1; if (!on && !wait) continue;
-      const mid = -Math.PI / 2 + (a * 2 * Math.PI) / 3, half = (50 * Math.PI) / 180;
-      ctx.strokeStyle = c[BEAM_COLOR[a]]!; ctx.lineWidth = (on ? 2.6 : 1.4) * st.mark;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 6.5 * st.mark, mid - half, mid + half); ctx.stroke();
-    }
     if (vec.has(n.id) && !mb) { ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * st.mark, 0, Math.PI * 2); ctx.stroke(); }   // конец вектора (этап 5)
   }
   ctx.globalAlpha = 1;
@@ -197,6 +201,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     if (st.from) {
       ctx.strokeStyle = st.rubberAxis !== undefined ? c[BEAM_COLOR[st.rubberAxis]]! : c.archLine!; ctx.lineWidth = 1.4 * m; ctx.setLineDash([6 * m, 4 * m]); line(st.from, st.snap.q); ctx.setLineDash([]);
       if (st.rubberAxis !== undefined) head(ctx, P, st.from, st.snap.q, 10 * m);
+      if (st.touch) { ctx.fillStyle = c[BEAM_COLOR[st.rubberAxis ?? 0]]!; ctx.beginPath(); ctx.arc(s.x, s.y, 4 * m, 0, Math.PI * 2); ctx.fill(); }
     }
     // к узлу — соединится (сплошное кольцо); проекция узла с другой глубины — не соединится (пунктирное)
     ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 2.5 * m; if (st.snap.kind === 'proj') ctx.setLineDash([3 * m, 3 * m]);

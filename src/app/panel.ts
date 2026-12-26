@@ -8,7 +8,7 @@ import { fmtNum } from './field.ts';
 import type { Field } from './numbers.ts';
 import { LASER_KEY } from './snap.ts';
 import { toolsOf } from './tools/index.ts';
-import { selVector, vectorInto, vectorState } from './tools/vector.ts';
+import { selVector, vectorAxes, vectorInto, vectorState } from './tools/vector.ts';
 
 const mm = (v: number) => String(Math.round(v));
 const AXIS_LABEL = [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const;
@@ -122,12 +122,11 @@ export class Panel {
     const sc = this.app.sc, m = sc.meas.find(x => x.id === id); if (!m || m.kind !== 'vector') return [];
     const st = vectorState(sc, id), out: string[] = [];
     out.push(`<div class="hdr"><span class="lbl">Вектор${m.length === null ? ' — ждёт длину' : st.setter ? '' : ' — проверка'}</span></div>`);
+    // ось цели — три кнопки (089): яркая — эту ось вектор может задать; тусклая — её держит другой вектор или число
+    // (выбрал — проверка); своя — сплошная рамка, если задаёт, жирный пунктир, если проверяет; своя ещё раз — отпустить
+    const can = vectorAxes(sc, id), sets = st.setter || (m.length === null && m.setter !== false && can[m.axis]!);
     out.push(`<div class="vrow"><span class="lbl">ось цели</span><span class="seg">${AXIS_LABEL.map(([a, t]) =>
-      `<button class="ax${m.axis === a ? ' on' : ''}" data-act="vaxis" data-axis="${a}"><i class="dot meas a${a}"></i>${t}</button>`).join('')}</span></div>`);
-    if (st.canSet || st.setter) out.push(`<button class="vrow fld chk${st.setter ? ' yes' : ''}" data-act="vset" title="Задаёт ось цели; снята — вектор только проверяет"><span class="lbl">задаёт</span><span class="pv">${st.setter ? '✓ задаёт' : 'проверка'}</span></button>`);
-    else out.push(`<div class="m">${st.held === 'vector' ? 'Ось цели задаёт другой вектор — этот проверяет. Сними «задаёт» у того — тогда можно здесь'
-      : st.held === 'number' ? 'Ось цели задана числом у точки — вектор проверяет. Убери число — тогда вектор задаст'
-      : 'Задавать не может: замкнулось бы кольцо — только проверка'}</div>`);
+      `<button class="ax${m.axis === a ? (sets ? ' on' : ' on chk') : ''}${m.axis !== a && !can[a] ? ' dim' : ''}" data-act="vaxis" data-axis="${a}" title="${m.axis === a ? (sets ? 'Задаёт; касание — отпустить, только проверять' : 'Проверяет') : can[a] ? 'Задавать эту ось' : 'Ось держит другой — проверять её'}"><i class="dot meas a${a}"></i>${t}</button>`).join('')}</span></div>`);
     if (len) out.push(len);
     if (m.length !== null && !st.setter) out.push(`<div class="m">вышло ${fmtNum(st.actual)} · расхождение ${st.diff! > 0 ? '+' : ''}${fmtNum(st.diff!)}</div>`);
     out.push('<button class="finish" data-act="vdel">Убрать вектор</button>');
@@ -145,8 +144,8 @@ export class Panel {
     return x.axis !== undefined && x.state ? `<div class="prow">${this.reqHtml(x.axis, x.state)}${row}</div>` : row;
   }
   /**
-   * Кружок числа точки (034) — он же галочка запроса (014): касание ставит или снимает «эту ось мерю». Залит ярко —
-   * замерено; пустой яркий — ждёт замера; серый — число даёт поле.
+   * Кружок числа точки (034) — он же галочка запроса (014): касание ставит или снимает «эту ось мерю». Язык — как у
+   * значка на чертеже (089): залит ярко — ждёт замера; тонкое яркое кольцо — замерено; серое кольцо — число даёт поле.
    */
   reqHtml(axis: 0 | 1 | 2, state: 'meas' | 'wait' | 'field'): string {
     return `<button class="rq" data-act="req" data-axis="${axis}" title="Запрос: эту ось мерю (касание — поставить или снять)"><i class="dot a${axis} ${state}"></i></button>`;

@@ -49,15 +49,17 @@ with sync_playwright() as p:
     check(all(i in S(f"window.__app.sc.faces.get('{fw}').inner") for i in pipe), 'труба на фронтальной стене — её точки')
     S("window.__app.save && window.__app.save()")
 
-    # --- спереди: верхний левый угол стены — вверх на 300 (в плоскости стены): труба стоит, где нарисована, и остаётся
-    # точкой стены (рукой двигается только то, что взял; вдоль стены ничего не едет)
+    # --- спереди: верхний левый угол стены — вверх на 300 (в плоскости стены): труба едет со стеной по высоте, как от
+    # чисел (089), — прямоугольником (горизонтали и вертикали держатся), и остаётся точкой стены
     S("window.__app.sel.clear(); window.__app.show('front'); window.__app.finishAnim()"); center([0, -2000, 1350], 0.15)
     H = S(f"Math.max(...window.__app.sc.faces.get('{fw}').loop.map(id => window.__v(id)[2]))")
     c = node_at([-1500, -2000, H]); p0 = [v_of(i) for i in pipe]
     S(f"window.__app.sel = new Set(['n:{c}']); window.__app.render()")
     drag([-1500, -2000, H], [-1500, -2000, H + 300])
     check(abs(v_of(c)[2] - H - 300) < 0.5, f'угол поднят: {v_of(c)}')
-    check(all(i in S(f"window.__app.sc.faces.get('{fw}').inner") for i in pipe) and [v_of(i) for i in pipe] == p0, 'труба на месте и по-прежнему точки стены')
+    p1 = [v_of(i) for i in pipe]
+    check(all(i in S(f"window.__app.sc.faces.get('{fw}').inner") for i in pipe) and all(abs(p1[k][0] - p0[k][0]) < 0.5 for k in range(4)) and p1[0][2] > p0[0][2] + 1
+          and abs(p1[0][2] - p1[1][2]) < 0.05 and abs(p1[2][2] - p1[3][2]) < 0.05, f'труба поднялась со стеной прямоугольником и по-прежнему точки стены: {p1}')
     pg.keyboard.press('Meta+z'); check(abs(v_of(c)[2] - H) < 0.5, 'Ctrl+Z — угол на месте')
 
     # --- сбоку: тот же угол — вглубь на 300 (стена скручивается): труба держит место вдоль и по высоте и едет вглубь

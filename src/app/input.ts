@@ -8,7 +8,7 @@ import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
-import { followOf } from '../engine/surface.ts';
+import { followOf } from '../engine/axes.ts';
 import { releaseIfLeft, releaseOutside, seat, seatsOnFaces, wallSeats, zoneToText, type Seat } from './doc.ts';
 import { alongRay, hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
@@ -89,9 +89,9 @@ export class Input {
     else if (a === 'newobject') void this.app.newObject();
     else if (a === 'laserdone') this.app.laserDone();
     else if (a === 'selvec') { this.app.numbers.commitPending(); this.app.sel = new Set([`v:${b.dataset.id}`]); this.app.notice = ''; this.app.render(); }
-    else if (a === 'vaxis' || a === 'vset' || a === 'vdel') {           // меню выбранного вектора
+    else if (a === 'vaxis' || a === 'vdel') {           // меню выбранного вектора
       this.app.numbers.commitPending(); const k = [...this.app.sel].find(x => x.startsWith('v:')); if (!k) return; const id = k.slice(2);
-      if (a === 'vaxis') this.app.setVector(id, { axis: Number(b.dataset.axis) as 0 | 1 | 2 }); else if (a === 'vset') this.app.toggleSetter(id); else this.app.removeVector(id);
+      if (a === 'vaxis') this.app.pickAxis(id, Number(b.dataset.axis) as 0 | 1 | 2); else this.app.removeVector(id);
     }
     else if (a === 'savefile') void this.app.saveFile();
     else if (a === 'openfile') (this.app.menu.querySelector('#openFile') as HTMLInputElement | null)?.click();

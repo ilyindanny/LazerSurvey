@@ -53,6 +53,10 @@ with sync_playwright() as p:
     click([-1500, -2000, 0]); check(S("window.__app.chain?.node") == L, 'касание по точке — источник')
     x, y = at([1500, -2000, 0]); pg.mouse.move(x - 30, y); pg.mouse.move(x, y)
     check(S("window.__app.snap?.node") == R, 'резинка тянется к цели')
+    check(S("window.__app.vectorTouch()"), 'прицел на точке — конец заполненной точкой (089)')
+    x2, y2 = at([0, -1000, 0]); pg.mouse.move(x2, y2)
+    check(not S("window.__app.vectorTouch()"), 'посреди комнаты, в воздухе — только кольцо')
+    pg.mouse.move(x - 30, y); pg.mouse.move(x, y)
     pg.screenshot(path=f'{OUT}/vector_rubber.png')
     pg.mouse.click(x, y)
     vs = vecs(); v1 = vs[0]['id'] if vs else None
@@ -68,7 +72,7 @@ with sync_playwright() as p:
     check(abs(v_of(R)[0] - 1700) < 0.5 and abs(v_of(R)[1] + 2000) < 0.5, f'Enter — пересчёт: цель на 3200 от источника вдоль: {v_of(R)}')
     check(abs(v_of(RB)[0] - 1700) < 0.5, f'правая стена переехала с углом: {v_of(RB)}')
     check(abs(v_of(L)[0] + 1500) < 0.5, 'источник стоит')
-    check(S("window.__app.edit.key") is None and '✓ задаёт' in menu(), 'Enter записал и вышел из поля; вектор задаёт')
+    check(S("window.__app.edit.key") is None and S("(() => { const b = document.querySelector('button[data-act=\"vaxis\"][data-axis=\"1\"]'); return b.classList.contains('on') && !b.classList.contains('chk'); })()") and 'проверка' not in menu(), 'Enter записал и вышел из поля; вектор задаёт (зелёная — сплошной рамкой)')
     pg.screenshot(path=f'{OUT}/vector_set.png')
 
     # ось — кнопками; синяя и обратно (правая точка — одна и та же длина 3200: по синей она так же на месте)
@@ -77,10 +81,12 @@ with sync_playwright() as p:
     pg.click('button[data-act="vaxis"][data-axis="2"]'); check(vecs()[0]['axis'] == 2, 'кнопка «высота» — вектор даёт высоту')
     pg.click('button[data-act="vaxis"][data-axis="1"]'); check(vecs()[0]['axis'] == 1 and abs(v_of(R)[0] - 1700) < 0.5, 'и обратно — зелёную, цель на месте')
 
-    # «задаёт» снял — проверка: расхождение видно
-    pg.click('button[data-act="vset"]')
-    check(vecs()[0].get('setter') is False and 'Вектор — проверка' in menu() and 'расхождение 0' in menu(), f'«задаёт» снят — проверка с расхождением: {menu()[-160:]}')
-    pg.click('button[data-act="vset"]'); check(vecs()[0].get('setter') is True and '✓ задаёт' in menu(), 'снова задаёт')
+    # своя ось ещё раз — отпустил: проверка, жирный пунктир, расхождение видно; ещё раз — снова задаёт (089)
+    ax = lambda a: S(f"document.querySelector('button[data-act=\"vaxis\"][data-axis=\"{a}\"]').className")
+    check(not S("!!document.querySelector('button[data-act=\"vset\"]')") and 'on' in ax(1) and 'chk' not in ax(1), 'строки «задаёт» нет; своя ось — сплошной рамкой (задаёт)')
+    pg.click('button[data-act="vaxis"][data-axis="1"]')
+    check(vecs()[0].get('setter') is False and 'Вектор — проверка' in menu() and 'расхождение 0' in menu() and 'chk' in ax(1), f'своя ось ещё раз — проверка, пунктиром, с расхождением: {ax(1)}')
+    pg.click('button[data-act="vaxis"][data-axis="1"]'); check(vecs()[0].get('setter') is True and 'chk' not in ax(1), 'ещё раз — снова задаёт')
 
     # у точки цели зелёная ось — «по вектору»; касание выбирает вектор
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')                # инструмент отжат, выбор снят
@@ -99,7 +105,10 @@ with sync_playwright() as p:
     v2 = [v for v in vecs() if v['id'] != v1][0]['id']
     pg.keyboard.type('3205'); pg.keyboard.press('Enter')
     check('Вектор — проверка' in menu() and 'расхождение +5' in menu(), f'второй вектор в ту же ось — проверка, расхождение +5: {menu()[-160:]}')
-    check(S("!document.querySelector('button[data-act=\"vset\"]')") and 'задаёт другой вектор' in menu(), 'галочки «задаёт» нет — держит первый, сказано')
+    check('chk' in ax(1) and 'dim' not in ax(1) and 'dim' not in ax(0), f'второй в ту же ось — его зелёная пунктиром (проверяет), синяя яркая: {ax(1)} / {ax(0)}')
+    pg.screenshot(path=f'{OUT}/vector_check.png')
+    pg.click('button[data-act="vaxis"][data-axis="1"]')
+    check(S(f"window.__app.sc.meas.find(m => m.id === '{v2}').setter") is not True and 'держит другой' in menu(), 'взять ось, которую держит первый, нельзя — сказано')
     check(abs(v_of(R)[0] - 1700) < 0.5, 'проверка цель не двигает')
 
     # «Убрать вектор» — уходит только он; Ctrl+Z — вернуть

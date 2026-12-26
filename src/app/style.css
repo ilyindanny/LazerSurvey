@@ -70,11 +70,17 @@ button.fld { border: 0; background: transparent; padding: 0; width: 100%; text-a
 .prow { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; }
 .prow .vrow { grid-template-columns: 64px minmax(0, 1fr); }
 button.rq { border: 0; background: transparent; padding: 0; height: 30px; cursor: pointer; touch-action: manipulation; }
-button.rq .dot { width: 12px; height: 12px; margin: 0; }
+button.rq .dot { width: 12px; height: 12px; margin: 0; opacity: 1; }
+/* кружок числа — тот же язык, что значок на чертеже (089): ждёт замера — залит, замерено — тонкое кольцо, от поля — серое кольцо */
+button.rq .dot.field { background: transparent; box-shadow: inset 0 0 0 1.5px var(--textMuted); }
+button.rq .dot.wait.a0 { background: var(--blueAxis); box-shadow: none; } button.rq .dot.wait.a1 { background: var(--greenAxis); box-shadow: none; } button.rq .dot.wait.a2 { background: var(--heightTriangle); box-shadow: none; }
+button.rq .dot.meas.a0 { background: transparent; box-shadow: inset 0 0 0 1.5px var(--blueAxis); } button.rq .dot.meas.a1 { background: transparent; box-shadow: inset 0 0 0 1.5px var(--greenAxis); } button.rq .dot.meas.a2 { background: transparent; box-shadow: inset 0 0 0 1.5px var(--heightTriangle); }
 /* меню вектора: ось цели — две кнопки (нажата — подсвечена), «задаёт» */
 .seg { display: flex; gap: 4px; }
 .seg .ax { flex: 1; border: 0; border-radius: 10px; min-height: 30px; font: 500 13px var(--font); background: var(--keyBg); color: var(--textPrimary); cursor: pointer; touch-action: manipulation; }
 .seg .ax.on { background: var(--focusBg); box-shadow: inset 0 0 0 2px var(--snapGuide); font-weight: 600; }
+.seg .ax.on.chk { box-shadow: none; outline: 3px dashed var(--snapGuide); outline-offset: -3px; }   /* проверяет (089) */
+.seg .ax.dim { opacity: .45; }
 .fld.chk .pv { text-align: left; color: var(--textMuted); }
 .fld.chk.yes .pv { color: var(--textPrimary); box-shadow: inset 0 0 0 2px var(--snapGuide); }
 /* поле в фокусе: записанное число выделено целиком; набор подчёркнут, пока не записан */

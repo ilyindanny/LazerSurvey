@@ -31,6 +31,16 @@ export function vectorState(sc: Scene, id: string): { setter: boolean; canSet: b
   return { setter, canSet: !held && plan(t).setters.has(id), held, actual, diff: m.length === null ? null : m.length - actual };
 }
 
+/** По каким осям вектор мог бы задавать цели (089): ось никто другой не держит и кольцо не замкнётся. */
+export function vectorAxes(sc: Scene, id: string): boolean[] {
+  const m = vecOf(sc, id)!, set = plan(sc).setters;
+  return ([0, 1, 2] as const).map(a => {
+    if (sc.meas.some(o => o.id !== id && set.has(o.id) && (o.kind === 'coord' ? o.node : o.to) === m.to && o.axis === a)) return false;
+    const t = sc.clone(); patchVector(t, id, { axis: a, setter: true }); if (vecOf(t, id)!.length === null) vecOf(t, id)!.length = 1;
+    return vectorState(t, id).setter;
+  });
+}
+
 /** Вектор, который задаёт точке ось, если есть. */
 export function vectorInto(sc: Scene, node: string, axis: 0 | 1 | 2): VecMeas | undefined {
   const set = plan(sc).setters;

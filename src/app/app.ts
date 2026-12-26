@@ -24,7 +24,7 @@ import { BOX_FACES, draw, FLOOR_PRINTS, type Colors, type LaserDraw } from './re
 import { alongRay, boxPick, gridStep, hitKey, LASER_KEY, pickList, screenDist, sections, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
 import { flatCells, loopOf, wallSplit } from './tools/ops.ts';
-import { patchVector, selVector, vectorState, vecOf } from './tools/vector.ts';
+import { patchVector, selVector, vectorAxes, vectorState, vecOf } from './tools/vector.ts';
 import type { Tool } from './tools/tool.ts';
 import { Views } from './views.ts';
 
@@ -290,6 +290,11 @@ export class App {
   /** Узел в координатах вида. */
   viewOf(id: string): V3 { return toView(this.frame(), this.sc.p(id)); }
   /** Место q (координаты вида) лежит на какой-нибудь стене (грани). */
+  /** Прицел вектора упёрся во что-то — точку, линию, стену (089): конец рисуется заполненной точкой. */
+  vectorTouch(): boolean {
+    const s = this.snap; if (this.tool !== 'vector' || !this.chain || !s) return false;
+    return !!s.node || !!s.lines?.length || !!s.faces?.length || (s.kind === 'proj' && !!s.of) || this.onFace(s.q);
+  }
   onFace(q: V3): boolean { const p = fromView(this.frame(), q); return [...this.sc.faces.values()].some(f => !f.obj && surfaceTest(this.sc, f)(p)); }
   pts(): Pt[] { const f = this.frame(); return [...this.sc.nodes.values()].map(n => ({ id: n.id, q: toView(f, n.p) })); }
   segs(): Seg[] { const f = this.frame(); return [...this.sc.lines.values()].map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) })); }
@@ -446,7 +451,17 @@ export class App {
     return r.err;
   }
   /** «Задаёт» у вектора: задаёт — станет проверкой; проверка — станет задавать, если не замкнёт кольцо. */
-  toggleSetter(id: string): void { const st = vectorState(this.sc, id); if (st.setter || st.canSet) this.setVector(id, { setter: !st.setter }); }
+  /**
+   * Кнопка оси в меню вектора (089): другая ось — вектор её задаёт, если её никто не держит, иначе проверяет её; своя ось
+   * ещё раз — задающий отпускает её (проверка), проверяющий берёт, если свободна.
+   */
+  pickAxis(id: string, a: 0 | 1 | 2): void {
+    const m = vecOf(this.sc, id); if (!m) return;
+    const can = vectorAxes(this.sc, id)[a]!, setter = m.length === null ? m.setter !== false : vectorState(this.sc, id).setter;
+    if (m.axis !== a) { this.setVector(id, { axis: a, setter: can }); return; }
+    if (setter) this.setVector(id, { setter: false }); else if (can) this.setVector(id, { setter: true });
+    else this.note('Эту ось цели держит другой вектор или число — этот проверяет');
+  }
   /** Убрать вектор (002): уходит только он, точки остаются; пересчёт. */
   removeVector(id: string): void { this.sel.delete(`v:${id}`); this.recount(() => { this.sc.meas = this.sc.meas.filter(m => m.id !== id); }); }
   /**
@@ -863,6 +878,7 @@ export class App {
       refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
       refLines: this.tool || (g?.kind === 'node' && g.started) ? this.refLines.flatMap(id => { const l = this.sc.lines.get(id); return l ? [[toView(f, this.sc.p(l.a)), toView(f, this.sc.p(l.b))] as [V3, V3]] : []; }) : [],
       vectors: this.vectorsDraw(), rubberAxis: this.tool === 'vector' && this.chain && snap ? this.vecAxis : undefined,
+      touch: this.vectorTouch(),
       start: this.chainStart() ?? this.vectorEnd()?.at ?? null, cut: this.cutDepth(B), box: this.input.box, grips: !this.arch || (this.tool && !this.chain) ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();
   }
