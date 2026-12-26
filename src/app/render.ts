@@ -139,7 +139,9 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     const V = col.pts.map(id => q.get(id)); if (V.length < 2 || V.some(v => !v || !seen(v))) continue;
     const S = V.map(v => P(v!)), path = () => { ctx.beginPath(); S.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); };
     if (st.sel.has(`c:${col.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * st.mark; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; path(); ctx.stroke(); }
-    ctx.strokeStyle = c.archLine!; ctx.globalAlpha = 0.65; ctx.lineWidth = 1.3 * st.mark; ctx.setLineDash([5 * st.mark, 4 * st.mark]); path(); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    // по ребру стены (угол) пунктир лёг бы на её линию и пропал: просветы — цветом фона, ребро под вертикалью видно пунктиром (102)
+    ctx.strokeStyle = c.canvasBg!; ctx.lineWidth = 2.6 * st.mark; path(); ctx.stroke();
+    ctx.strokeStyle = c.archLine!; ctx.globalAlpha = 0.75; ctx.lineWidth = 1.4 * st.mark; ctx.setLineDash([5 * st.mark, 4 * st.mark]); path(); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
   for (const [k, m] of sc.stalks) {                                    // ножка (093): тонкая черта от соседки к точке
     const a = q.get(k), b = q.get(m); if (!a || !b || !seen(a) || !seen(b)) continue; const pa = P(a), pb = P(b);
