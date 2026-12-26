@@ -1,6 +1,6 @@
 // Стенд растяжки по осям (research/021-axes): случаи автора словами и мерами, у каждого мера и порог.
 // Печать: node --experimental-strip-types --no-warnings research/021-axes/cases.ts; тест — tests/axes_stand.test.ts.
-import { Scene, type Axis } from '../../src/engine/scene.ts';
+import { flatness, SAME_MM, Scene, type Axis } from '../../src/engine/scene.ts';
 import type { V3 } from '../../src/engine/vec.ts';
 import { solveAxes } from '../../src/engine/axes.ts';
 import { room as fuzzRoom } from './rooms.ts';
@@ -173,6 +173,40 @@ for (const kind of ['одна стена', 'с боковой', 'закрыта�
   const P = solve(s);
   row(`12. ${kind}, точка ${where} вдоль стены: что за ней — целиком`, 'отклонение от +500 по g, мм', 1e-6, dev(s, P, 1, right, 500));
   row(`12. … ${kind}, ${where}: до луча — пропорционально, за лучом стоит`, 'отклонение от 250·2 и от 0, мм', 1e-6, Math.max(Math.abs(P.get(q)![1] - 500), moved(s, P, 1, [A, C])));
+}
+// 13. случай автора (2026-12-26): на стене нарисован контур ниши, стену числами сильно наклонили (низ 100, верх 500).
+//     Точки контура без чисел — точки стены: ложатся на неё, стену не ломают; числа по одному — почти то же
+{
+  const load = () => zoneFromText(JSON.parse(readFileSync(new URL('./author-2026-12-26-niche-tilt.json', import.meta.url), 'utf8')).object.zones[0].doc)!.sc;
+  const prep = (top: number) => { const s = load(); for (const n of s.nodes.values()) n.p[0] = 100; for (const m of s.meas) if (m.kind === 'coord' && m.value === 500) m.value = top; return s; };
+  const ids = ['n285', 'n286', 'n288', 'n290'], off = (s: Scene, P: Map<string, V3>, top: number) => Math.max(...ids.map(id => Math.abs(P.get(id)![0] - (100 + (top - 100) * (s.p(id)[2] + 130) / 1000))));
+  const seq = (top: number) => { let s = prep(top); const ms = [...s.meas]; s.meas = []; let P = solve(s);
+    for (const m of ms) { s.meas.push(m); P = solve(s); const t = s.clone(); for (const [id, p] of P) t.nodes.get(id)!.p.splice(0, 3, ...p); s = t; }
+    return Math.max(...ids.map(id => Math.abs(s.p(id)[0] - (100 + (top - 100) * (s.p(id)[2] + 130) / 1000)))); };
+  { const s = prep(500); row('13. контур на стене, стену наклонили на 400 мм — контур на стене', 'наибольшее отклонение от стены, мм', 1e-6, off(s, solve(s), 500)); }
+  row('13. … числа по одному, наклон 10 мм', 'наибольшее отклонение от стены, мм', 1e-3, seq(110));
+  row('13. … числа по одному, наклон 400 мм (крайний)', 'наибольшее отклонение от стены, мм', 2, seq(500));
+}
+// 14. кубик (линиями) на стене, стену наклонили: задние углы на стене, перед плоский и вертикальный
+{
+  const s = new Scene(); const W = [[-1000, -1000], [1000, -1000], [1000, 1700], [-1000, 1700]].map(([g, h]) => s.node([1500, g!, h!]));
+  const wall = s.face(W), sq = [[0, 0], [600, 0], [600, 600], [0, 600]];
+  const back = sq.map(([g, h]) => s.pointOnFaceAt(wall, [1500, g!, h!])), front = sq.map(([g, h]) => s.node([1000, g!, h!]));
+  for (let k = 0; k < 4; k++) { s.line(back[k]!, back[(k + 1) % 4]!); s.line(front[k]!, front[(k + 1) % 4]!); s.line(back[k]!, front[k]!); }
+  s.face(front); for (let k = 0; k < 4; k++) s.face([back[k]!, back[(k + 1) % 4]!, front[(k + 1) % 4]!, front[k]!]);
+  s.coord(W[0]!, 0, 1500); s.coord(W[1]!, 0, 1500); s.coord(W[2]!, 0, 1600); s.coord(W[3]!, 0, 1600);
+  const P = solve(s), plane = (h: number) => 1500 + 100 * (h + 1000) / 2700, fb = front.map(id => P.get(id)![0]);
+  row('14. кубик на стене, стену наклонили на 100 мм: задние углы на стене', 'наибольшее отклонение от стены, мм', 1e-6, Math.max(...back.map(id => Math.abs(P.get(id)![0] - plane(s.p(id)[2])))));
+  row('14. … перед кубика плоский и вертикальный', 'разброс глубины переда, мм', 1e-6, Math.max(...fb) - Math.min(...fb));
+  row('14. … высоты и ширины не тронуты', 'наибольший сдвиг по g и h, мм', 0, Math.max(moved(s, P, 1), moved(s, P, 2)));
+}
+// 15. десятая — разница: стена метр на метр, три угла по 1500, четвёртый 1500,1 — стена неплоская на 0,1 (оранжевая)
+{
+  const s = new Scene(); const c = [[-500, -500], [500, -500], [500, 500], [-500, 500]].map(([g, h]) => s.node([1500, g!, h!]));
+  s.face(c); c.forEach((id, k) => s.coord(id, 0, k === 3 ? 1500.1 : 1500));
+  const P = solve(s), dev = flatness(c.map(id => P.get(id)!));
+  row('15. угол стены на 0,1 мм — стена неплоская', 'отход угла минус 0,1, мм', 1e-9, Math.abs(dev - 0.1));
+  row('15. … и это больше «одного места»', 'одно место минус отход, мм (≤ 0 — видно)', 0, SAME_MM - dev);
 }
 // 9. случайные комнаты: оси не мешают друг другу; повторный пересчёт ничего не меняет; за луч — никто
 {

@@ -2,7 +2,7 @@
 // (стена помнит высоту, пока её не сломали). Отмена — прежний текст документа.
 import appCfg from '../config/app.json' with { type: 'json' };
 import { laserPose, placeLaser } from '../engine/laser.ts';
-import { faceFrame, inPolygon, Scene, to2, type SceneData } from '../engine/scene.ts';
+import { faceFrame, inPolygon, SAME_MM, Scene, to2, type SceneData } from '../engine/scene.ts';
 import { followOf, offsetFrom, surfaceTest } from '../engine/surface.ts';
 import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 
@@ -145,7 +145,7 @@ export function seat(sc: Scene, seats: Seat[]): void {
     const A = sc.p(t.c), e = sub(sc.p(t.o), A);
     const L = norm(e); if (L < 1e-9) continue;
     const d = Math.min(t.d, L), at = add(A, scale(e, d / L)); sc.moveNode(t.n, at);
-    if (dist(sc.p(t.n), at) > sc.snapTol) continue;                   // замеренное число держит точку не на кромке (068)
+    if (dist(sc.p(t.n), at) > SAME_MM) continue;                   // замеренное число держит точку не на кромке (068)
     sc.rels = sc.rels.filter(r => r.a !== t.n || r.kind !== 'on'); sc.rels.push({ kind: 'on', a: t.n, from: t.c, to: t.o, d });
   }
 }
@@ -193,7 +193,7 @@ export function seatsOnFaces(sc: Scene, id: string): Map<string, number> {
  * Правка рукой (065, 076): тянешь саму точку грани — всё, что к ней сходится, тянется за ней: грань гнётся через неё и
  * держит её, пока точка над гранью; увёл за край — уже не на ней. Взял её ручкой выбранной линии (loose — грани, что не
  * выбраны) — такая грань остаётся, где была: точку, уведённую поперёк неё (отступ от плоскости поменялся больше
- * FLAT_MM), она отпускает.
+ * SAME_MM), она отпускает.
  */
 export function releaseIfLeft(sc: Scene, id: string, was: Map<string, number>, loose: Set<string> = new Set()): void {
   if (!sc.nodes.has(id)) return; const p = sc.p(id);

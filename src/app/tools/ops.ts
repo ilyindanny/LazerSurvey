@@ -1,7 +1,7 @@
 // Действия инструментов над примитивами движка — чистые функции без экрана (правило чистоты, решение 036): движок
 // о стенах и затяжке не знает. Проверяются тестами без браузера.
 import { splitLine } from '../../engine/edit.ts';
-import { FLAT_MM, faceFrame, flatness, to2, type Scene } from '../../engine/scene.ts';
+import { SAME_MM, faceFrame, flatness, to2, type Scene } from '../../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../../engine/vec.ts';
 import type { WallRec } from '../doc.ts';
 
@@ -45,7 +45,7 @@ export function flatCells(sc: Scene, lineIds: string[]): string[][] {
       if (nb === s && path.length >= 3 && plane) { const k = [...path].sort().join('|'); if (!found.has(k)) found.set(k, [...path]); continue; }
       if (order.get(nb)! <= order.get(s)! || path.includes(nb) || path.length >= 24) continue;
       let pl = plane;
-      if (pl) { if (Math.abs(dot(P(nb), pl.n) - pl.d) > FLAT_MM) continue; }
+      if (pl) { if (Math.abs(dot(P(nb), pl.n) - pl.d) > SAME_MM) continue; }
       else if (path.length >= 2) {
         const u = sub(P(path[1]!), P(s)), v = sub(P(nb), P(s)), c = cross(u, v);
         if (norm(c) > 1e-3 * norm(u) * norm(v)) { const n = unit(c); pl = { n, d: dot(P(s), n) }; }
@@ -59,7 +59,7 @@ export function flatCells(sc: Scene, lineIds: string[]): string[][] {
     for (let i = 0, j = pts2.length - 1; i < pts2.length; j = i++) {
       const a = pts2[i]!, b = pts2[j]!;
       const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1)));
-      if (Math.hypot(q[0] - a[0] - t * (b[0] - a[0]), q[1] - a[1] - t * (b[1] - a[1])) <= FLAT_MM) return false;   // на границе — не внутри
+      if (Math.hypot(q[0] - a[0] - t * (b[0] - a[0]), q[1] - a[1] - t * (b[1] - a[1])) <= SAME_MM) return false;   // на границе — не внутри
       if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0]) inn = !inn;
     }
     return inn;
@@ -67,8 +67,8 @@ export function flatCells(sc: Scene, lineIds: string[]): string[][] {
   const cells: string[][] = [];
   for (const [k, loop] of found) {
     const pts = loop.map(P);
-    if (done.has(k) || flatness(pts) > FLAT_MM || !loop.some((a, i) => isSel(a, loop[(i + 1) % loop.length]!))) continue;
-    const fr = faceFrame(pts), on = (v: V3) => Math.abs(dot(sub(v, fr.o), fr.n)) <= FLAT_MM, pts2 = pts.map(v => to2(fr, v));
+    if (done.has(k) || flatness(pts) > SAME_MM || !loop.some((a, i) => isSel(a, loop[(i + 1) % loop.length]!))) continue;
+    const fr = faceFrame(pts), on = (v: V3) => Math.abs(dot(sub(v, fr.o), fr.n)) <= SAME_MM, pts2 = pts.map(v => to2(fr, v));
     const inLoop = (a: string, b: string) => loop.some((x, i) => (x === a && loop[(i + 1) % loop.length] === b) || (x === b && loop[(i + 1) % loop.length] === a));
     const cut = edges.some(l => !inLoop(l.a, l.b) && on(P(l.a)) && on(P(l.b)) && inside(pts2, to2(fr, scale(add(P(l.a), P(l.b)), 0.5))))
       || [...nodes].some(id => !loop.includes(id) && on(P(id)) && inside(pts2, to2(fr, P(id))));
@@ -115,10 +115,10 @@ export function wallSplit(sc: Scene, w: WallRec, i: number, t: number): string |
   const at = (a: string, b: string) => add(sc.p(a), scale(sub(sc.p(b), sc.p(a)), t));
   /** Точка p на кромке грани: стоящая точка обхода — она; иначе делится та линия обхода, на которой p. */
   const onEdge = (p: V3): string | null => {
-    const L = f.loop; const hit = L.find(x => norm(sub(sc.p(x), p)) <= sc.snapTol); if (hit) return hit;
+    const L = f.loop; const hit = L.find(x => norm(sub(sc.p(x), p)) <= SAME_MM); if (hit) return hit;
     for (let k = 0; k < L.length; k++) {
       const a = L[k]!, b = L[(k + 1) % L.length]!, A = sc.p(a), u = sub(sc.p(b), A), L2 = dot(u, u), s = L2 > 1e-12 ? dot(sub(p, A), u) / L2 : -1;
-      if (s > 0 && s < 1 && norm(sub(p, add(A, scale(u, s)))) <= sc.snapTol) { const id = lineOf(sc, a, b); return id ? splitLine(sc, id, p) : null; }
+      if (s > 0 && s < 1 && norm(sub(p, add(A, scale(u, s)))) <= SAME_MM) { const id = lineOf(sc, a, b); return id ? splitLine(sc, id, p) : null; }
     }
     return null;
   };

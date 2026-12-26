@@ -28,20 +28,6 @@ test('точка на ребре, замеренная вдоль ребра, д
   near(scene.p(far)[1], 1050, 1e-9, 'за срезом — целиком: +250');
 });
 
-test('связи прилипания: одна вертикаль и один уровень держатся; сдвиг рукой связь снимает', () => {
-  const s = new Scene(); const W1 = s.wall([1000, -1000], [1000, 0], 2000); const W2 = s.wall([700, 300], [700, 1300], 2000);
-  const a = s.faces.get(W1)!.loop[2]!, b = s.faces.get(W2)!.loop[3]!;            // верх правый первой, верх левый второй
-  s.relate('level', a, b);
-  s.coord(s.faces.get(W1)!.loop[0]!, 2, 0); s.coord(a, 2, 2080);
-  let r = solve(s); near(r.scene.p(b)[2], 2080, 0.01, 'тот же уровень');
-  const s2 = s.clone(); s2.moveNode(b, [700, 300, 1990]); assert.equal(s2.rels.length, 0, 'связь снята');
-  r = solve(s2); near(r.scene.p(b)[2], 1990, 0.01, 'без связи стоит');
-  const s3 = new Scene(); const P = s3.node([800, -500, 0]), Q = s3.node([800, -500, 1500]); s3.lineBetween(P, Q);
-  const R0 = s3.node([400, 200, 0]), R1 = s3.node([800, -500, 300]); s3.lineBetween(R0, R1); s3.relate('vertical', R1, P);
-  s3.coord(P, 0, 850); s3.coord(P, 1, -520);
-  r = solve(s3); near(r.scene.p(R1)[0], 850, 0.01, 'вертикаль b'); near(r.scene.p(R1)[1], -520, 0.01, 'вертикаль g');
-});
-
 test('линия между двумя узлами в 3D: живёт своей плитой — длину держит, за концом едет', () => {
   const { s, W, BL } = wall(); const far = s.node([400, -600, 900]); const top = s.faces.get(W)!.loop[3]!;
   const l = s.lineBetween(top, far); assert.ok(s.lines.has(l));

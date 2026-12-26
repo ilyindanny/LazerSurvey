@@ -8,7 +8,7 @@ import { exportDxf3d } from '../engine/dxf3d.ts';
 import { deleteFace, deleteLine, deleteNode, healable, healNode, mergeNodes, rayTri, splitLine, weldNodes } from '../engine/edit.ts';
 import { plan as solvePlan, solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
-import { FLAT_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
+import { SAME_MM, flatness, inPolygon, sideOf, type Meas, type Scene } from '../engine/scene.ts';
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { surfacePieces } from '../engine/surface.ts';
 import { fromView, toView, viewFrame, type ViewFrame } from '../engine/view.ts';
@@ -126,7 +126,7 @@ export class App {
     // нарисованное удалили — продолжать не от чего, цепочка кончается
     const ch = this.chain, at = (id: string | null) => (id && this.sc.nodes.has(id) ? this.sc.p(id) : null), pn = at(ch?.node ?? null), pf = at(ch?.first ?? null);
     weldNodes(this.sc); for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
-    const near = (p: V3 | null) => (p ? [...this.sc.nodes.values()].find(n => norm(sub(n.p, p)) <= this.sc.snapTol)?.id ?? null : null);
+    const near = (p: V3 | null) => (p ? [...this.sc.nodes.values()].find(n => norm(sub(n.p, p)) <= SAME_MM)?.id ?? null : null);
     if (ch?.node && !this.sc.nodes.has(ch.node)) { ch.node = near(pn); if (!ch.node) this.chain = null; }
     if (ch?.first && !this.sc.nodes.has(ch.first)) ch.first = near(pf);
     holdOnFaces(this.sc);                                              // точка, оказавшаяся на грани, держится за неё (066)
@@ -356,7 +356,7 @@ export class App {
   /** Разделить линию в точке q (координаты вида): новый узел или конец, если q у конца; null — линию делить нельзя. */
   cut(lid: string, q: V3): string | null {
     const l = this.sc.lines.get(lid); if (!l) return null;
-    const p = fromView(this.frame(), q), near = (id: string) => norm(sub(p, this.sc.p(id))) <= this.sc.snapTol;
+    const p = fromView(this.frame(), q), near = (id: string) => norm(sub(p, this.sc.p(id))) <= SAME_MM;
     return near(l.a) ? l.a : near(l.b) ? l.b : splitLine(this.sc, lid, p);
   }
   /** Ровная стена, на кромке которой линия: отрезок змейки k и кромка — низ, верх или ребро угла. */
@@ -382,7 +382,7 @@ export class App {
     if (e && e.edge !== 'side') {                                      // доля вдоль отрезка змейки — по плану (верх над низом)
       const f = this.frame(), n = e.w.bottom.length, b0 = toView(f, this.sc.p(e.w.bottom[e.k]!)), b1 = toView(f, this.sc.p(e.w.bottom[(e.k + 1) % n]!));
       const d = [b1[0] - b0[0], b1[1] - b0[1]], L = Math.hypot(d[0]!, d[1]!), t = ((q[0] - b0[0]) * d[0]! + (q[1] - b0[1]) * d[1]!) / (L * L);
-      return t * L <= this.sc.snapTol ? e.w.bottom[e.k]! : (1 - t) * L <= this.sc.snapTol ? e.w.bottom[(e.k + 1) % n]! : wallSplit(this.sc, e.w, e.k, t);
+      return t * L <= SAME_MM ? e.w.bottom[e.k]! : (1 - t) * L <= SAME_MM ? e.w.bottom[(e.k + 1) % n]! : wallSplit(this.sc, e.w, e.k, t);
     }
     return this.cut(lid, q);
   }
@@ -634,7 +634,7 @@ export class App {
   selCells(): { cells: string[][]; bent: boolean } {
     if (!this.sel.size || [...this.sel].some(k => !k.startsWith('l:'))) return { cells: [], bent: false };
     const ls = [...this.sel].map(k => k.slice(2)), loop = loopOf(this.sc, ls);
-    return { cells: flatCells(this.sc, ls), bent: !!loop && flatness(loop.map(id => this.sc.p(id))) > FLAT_MM };
+    return { cells: flatCells(this.sc, ls), bent: !!loop && flatness(loop.map(id => this.sc.p(id))) > SAME_MM };
   }
 
   /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — замеры выбранных точек (069). */

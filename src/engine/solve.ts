@@ -13,7 +13,7 @@
  *    луче (stops) и помнит сторону (side); числа отпустили — отходит на свою сторону. Узел, который числа сами ставят за
  *    луч, — противоречие чертежу: в отчёт, число не трогаем. Сторону меняет только рука.
  */
-import { BEAM_MM, sideOf, type Axis, type Meas, type Scene } from './scene.ts';
+import { SAME_MM, sideOf, type Axis, type Meas, type Scene } from './scene.ts';
 import { AXES, solveAxes, type AxesCfg, type AxesVector } from './axes.ts';
 import type { V3 } from './vec.ts';
 
@@ -79,8 +79,6 @@ export function plan(sc: Scene): { setters: Set<string>; vectors: AxesVector[]; 
 }
 
 const BEAM_NAME = ['синий', 'зелёный', 'горизонт'];
-/** Перешёл луч — ушёл за него дальше этого (мм): буквально, с запасом только на дрожание счёта. */
-const CROSS_MM = 1e-3;
 const points = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'точка' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'точки' : 'точек'}`;
 
 /** Пересчёт: новый чертёж (входной не меняется — отмена это прежний чертёж) и отчёт. */
@@ -94,8 +92,8 @@ export function solve(input: Scene, axes: AxesCfg = AXES): { scene: Scene; repor
   if (by.length) problems.push(`упёрлись в луч: ${by.map(([b, n]) => `${BEAM_NAME[b]} — ${points(n)}`).join(', ')} (числа толкали за луч, стоят на нём)`);
   for (const n of sc.nodes.values()) {
     const s = side0.get(n.id)!;
-    for (const a of [0, 1, 2] as Axis[]) if (numbered.has(`${a}:${n.id}`) && s[a]! * n.p[a]! < -CROSS_MM) problems.push(`точка ${n.id}: по числам она за лучом «${BEAM_NAME[a]}», на чертеже — с другой стороны`);
-    delete n.side; const keep = [0, 1, 2].map(a => (Math.abs(n.p[a]!) <= BEAM_MM ? s[a]! : 0)) as V3;
+    for (const a of [0, 1, 2] as Axis[]) if (numbered.has(`${a}:${n.id}`) && s[a]! * n.p[a]! < -SAME_MM) problems.push(`точка ${n.id}: по числам она за лучом «${BEAM_NAME[a]}», на чертеже — с другой стороны`);
+    delete n.side; const keep = [0, 1, 2].map(a => (Math.abs(n.p[a]!) <= SAME_MM ? s[a]! : 0)) as V3;
     if (keep.some(v => v !== 0)) n.side = keep;
   }
   const checks = input.meas.filter((m): m is VecMeas => m.kind === 'vector' && m.length !== null && m.from !== m.to && !pl.setters.has(m.id))

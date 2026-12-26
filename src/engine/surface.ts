@@ -8,7 +8,7 @@
 // едет за гранью только поперёк неё: доли сдвигов углов поперёк грани (средние значения, как в растяжке по осям).
 // Предмет, стоящий на грани своими точками (контур, кубик), — так же, каждый узел по своему месту: кубик остаётся
 // целым. Стену опустили — линия на ней стоит; стену развернули на плане — точки на ней едут вглубь вместе с ней.
-import { FLAT_MM, faceFrame, flatness, inPolygon, to2, type Face, type Scene } from './scene.ts';
+import { SAME_MM, faceFrame, flatness, inPolygon, to2, type Face, type Scene } from './scene.ts';
 import { add, dot, norm, scale, sub, type V3 } from './vec.ts';
 
 /** Средние значения (mean value coordinates) точки q в многоугольнике P: веса углов, сумма 1. */
@@ -33,7 +33,7 @@ export function corners(sc: Scene, loop: string[]): string[] {
     for (let i = 0; i < L.length && L.length > 3; i++) {
       const a = sc.p(L[(i - 1 + L.length) % L.length]!), p = sc.p(L[i]!), b = sc.p(L[(i + 1) % L.length]!), u = sub(b, a), L2 = dot(u, u);
       const t = L2 > 1e-12 ? dot(sub(p, a), u) / L2 : -1;
-      if (t > 0 && t < 1 && norm(sub(p, add(a, scale(u, t)))) <= FLAT_MM) { L.splice(i, 1); changed = true; break; }
+      if (t > 0 && t < 1 && norm(sub(p, add(a, scale(u, t)))) <= SAME_MM) { L.splice(i, 1); changed = true; break; }
     }
   }
   return L;
@@ -101,7 +101,7 @@ export interface Surface { flat: boolean; ids: string[]; n: number; tris: [numbe
 export function faceSurface(sc: Scene, f: Face, skip?: string): Surface {
   const shape = corners(sc, f.loop), Pc = shape.map(id => sc.p(id)), fr = faceFrame(Pc), n = shape.length;
   const inner = f.inner.filter(id => id !== skip && sc.nodes.has(id) && !shape.includes(id));
-  const flat = flatness(Pc) <= FLAT_MM && inner.every(id => Math.abs(dot(sub(sc.p(id), fr.o), fr.n)) <= FLAT_MM);
+  const flat = flatness(Pc) <= SAME_MM && inner.every(id => Math.abs(dot(sub(sc.p(id), fr.o), fr.n)) <= SAME_MM);
   const ids = flat ? shape : [...shape, ...inner];
   return { flat, ids, n, tris: triangulate(ids.slice(0, n).map(id => to2(fr, sc.p(id))), ids.slice(n).map(id => to2(fr, sc.p(id)))) };
 }
@@ -112,7 +112,7 @@ export function surfacePieces(sc: Scene, f: Face, at: (id: string) => V3 = id =>
   return s.flat ? [s.ids.map(at)] : s.tris.map(t => t.map(i => at(s.ids[i]!)));
 }
 
-/** Проверка «лежит на грани»: внутри обхода (кромка — тоже) и не дальше FLAT_MM от её поверхности без узла skip.
+/** Проверка «лежит на грани»: внутри обхода (кромка — тоже) и не дальше SAME_MM от её поверхности без узла skip.
  *  Поверхность строится один раз — проверять можно много точек. */
 export function surfaceTest(sc: Scene, f: Face, skip?: string): (p: V3) => boolean {
   const P = f.loop.map(id => sc.p(id)), fr = faceFrame(P), P2 = P.map(v => to2(fr, v));
@@ -121,8 +121,8 @@ export function surfaceTest(sc: Scene, f: Face, skip?: string): (p: V3) => boole
   const flat = s.flat ? faceFrame(V) : null;
   return (p: V3) => {
     if (!inPolygon(to2(fr, p), P2)) return false;
-    if (flat) return Math.abs(dot(sub(p, flat.o), flat.n)) <= FLAT_MM;
-    return planes.some(({ ft, T2 }) => { const q = to2(ft, p); return (inPolygon(q, T2) || T2.some((v, k) => onSeg(q, v, T2[(k + 1) % 3]!))) && Math.abs(dot(sub(p, ft.o), ft.n)) <= FLAT_MM; });
+    if (flat) return Math.abs(dot(sub(p, flat.o), flat.n)) <= SAME_MM;
+    return planes.some(({ ft, T2 }) => { const q = to2(ft, p); return (inPolygon(q, T2) || T2.some((v, k) => onSeg(q, v, T2[(k + 1) % 3]!))) && Math.abs(dot(sub(p, ft.o), ft.n)) <= SAME_MM; });
   };
 }
 const onSeg = (q: [number, number], a: [number, number], b: [number, number]): boolean => {

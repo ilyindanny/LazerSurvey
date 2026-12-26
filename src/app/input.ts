@@ -2,6 +2,7 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { mergeNodes, detachNode } from '../engine/edit.ts';
 import { horizonAboveFoot, laserPose, placeLaser } from '../engine/laser.ts';
+import { SAME_MM } from '../engine/scene.ts';
 import { add, dist, dot, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
@@ -228,7 +229,7 @@ export class Input {
         const T = fromView(f, s.q), was = app.sc.p(g.id!);
         for (const p of g.pairs ?? []) for (const a of app.sc.measuredAxes(p)) if (a < 2) T[a] = was[a]!;
         app.sc.moveNode(g.id!, T); app.snap = s; g.onto = s.kind === 'node' ? s.node : undefined; g.on = s.lines;
-        const at = app.sc.p(g.id!); g.held = dist(at, fromView(f, s.q)) > app.sc.snapTol;   // число не пустило туда, куда показал
+        const at = app.sc.p(g.id!); g.held = dist(at, fromView(f, s.q)) > SAME_MM;   // число не пустило туда, куда показал
         for (const p of g.pairs ?? []) app.sc.moveNode(p, [at[0], at[1], app.sc.p(p)[2]!]);
         seat(app.sc, g.seats ?? []); g.follow?.();                     // точки на кромках — по кромкам; на гранях — за гранью (074)
       }

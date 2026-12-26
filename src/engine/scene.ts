@@ -10,14 +10,17 @@ export type Axis = 0 | 1 | 2;
 
 /**
  * Узел. side — сторона от лучей, которую узел помнит, стоя на луче (решение 067): пересчёт остановил его на луче, но
- * сторону меняет только рука. По оси, где узел дальше BEAM_MM от луча, сторона — по положению.
+ * сторону меняет только рука. По оси, где узел дальше SAME_MM от луча, сторона — по положению.
  */
 export interface Node { id: string; p: V3; side?: V3 }
-/** Ближе этого к плоскости луча (мм) узел стоит на луче. */
-export const BEAM_MM = 0.5;
+/**
+ * Одно место (мм): ближе этого — одно и то же — точка на точке, точка на луче, на линии, на грани, грань плоская.
+ * Десятая миллиметра — уже разница (автор пишет десятые), сотые не пишут (решение 083).
+ */
+export const SAME_MM = 0.01;
 /** Сторона узла от луча оси a: +1, −1; 0 — стоит на луче и стороны не помнит. */
 export function sideOf(n: Node, a: Axis): number {
-  const v = n.p[a]!; return Math.abs(v) > BEAM_MM ? Math.sign(v) : n.side?.[a] ?? 0;
+  const v = n.p[a]!; return Math.abs(v) > SAME_MM ? Math.sign(v) : n.side?.[a] ?? 0;
 }
 export interface Line { id: string; a: string; b: string }
 /** Грань: обход границы (узлы по порядку, включая точки на рёбрах) и точки внутри. */
@@ -40,13 +43,10 @@ export interface Obj {
 }
 
 /**
- * Связь, записанная при рисовании прилипанием. Сдвиг узла рукой её снимает.
- * vertical — на одной вертикали (держится разница по b и g); level — на одном уровне (держится разница по h);
- * on — узел поставлен на линию: остаётся на прямой от from к to, на прежнем расстоянии d от from (ближнего конца).
+ * Связь «на линии»: узел поставлен на линию — остаётся на прямой от from к to, на прежнем расстоянии d от from
+ * (ближнего конца). Сдвиг узла рукой её снимает.
  */
-export type Relation =
-  | { kind: 'vertical' | 'level'; a: string; b: string }
-  | { kind: 'on'; a: string; from: string; to: string; d: number };
+export type Relation = { kind: 'on'; a: string; from: string; to: string; d: number };
 
 /** Замеры автора. */
 export type Meas =
@@ -91,8 +91,6 @@ export class Scene {
   zero?: Zero;
   laser: Laser = { turn: 0 };
   private seq = 0;
-  /** Совпадающие при рисовании узлы сливаются (прилипание к узлу). */
-  snapTol = 0.5;
 
   newId(p: string): string { return `${p}${++this.seq}`; }
 
@@ -105,7 +103,7 @@ export class Scene {
     s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
     for (const [k, m] of this.req) if (this.nodes.has(k)) s.req.set(k, m);
     if (this.zero) s.zero = { at: [...this.zero.at] as V3, angle: this.zero.angle };
-    s.laser = { ...this.laser }; s.seq = this.seq; s.snapTol = this.snapTol;
+    s.laser = { ...this.laser }; s.seq = this.seq;
     return s;
   }
 
@@ -122,7 +120,8 @@ export class Scene {
     for (const l of d.lines) s.lines.set(l.id, { ...l });
     for (const f of d.faces) s.faces.set(f.id, { ...f, loop: [...f.loop], inner: [...f.inner] });
     for (const o of d.objs) s.objs.set(o.id, { ...o, nodes: [...o.nodes], lines: [...o.lines], faces: [...o.faces], axes: [...o.axes] as M3, attach: o.attach ? { ...o.attach } : undefined });
-    s.rels = d.rels.map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
+    // связи — только «на линии»: прежних «вертикаль», «уровень» больше нет (083; приложение их не писало)
+    s.rels = d.rels.filter(r => r.kind === 'on').map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
     for (const [k, m] of d.req ?? []) if (s.nodes.has(k) && m) s.req.set(k, m);
     if (d.zero && 'at' in d.zero) s.zero = { at: [d.zero.at[0], d.zero.at[1], d.zero.at[2]], angle: d.zero.angle };
     else if (d.zero) {                                                   // до 069 ноль был узлом: знак встаёт туда же, узел остаётся узлом
@@ -138,7 +137,7 @@ export class Scene {
 
   /** Узел в точке; если там уже есть узел — тот же (прилипание). */
   node(p: V3, id?: string): string {
-    for (const n of this.nodes.values()) if (dist(n.p, p) <= this.snapTol) return n.id;
+    for (const n of this.nodes.values()) if (dist(n.p, p) <= SAME_MM) return n.id;
     const nid = id ?? this.newId('n');
     this.nodes.set(nid, { id: nid, p: [...p] as V3 });
     return nid;
@@ -233,7 +232,7 @@ export class Scene {
     const onPlane = sub(q, scale(fr.n, dot(sub(q, P[0]!), fr.n)));
     for (let i = 0; i < f.loop.length; i++) {
       const a = P[i]!, b = P[(i + 1) % P.length]!; const ab = sub(b, a); const t = dot(sub(onPlane, a), ab) / dot(ab, ab);
-      if (t > 1e-6 && t < 1 - 1e-6 && norm(sub(onPlane, add(a, scale(ab, t)))) <= this.snapTol) return this.splitEdge(f.loop[i]!, f.loop[(i + 1) % P.length]!, t, id);
+      if (t > 1e-6 && t < 1 - 1e-6 && norm(sub(onPlane, add(a, scale(ab, t)))) <= SAME_MM) return this.splitEdge(f.loop[i]!, f.loop[(i + 1) % P.length]!, t, id);
     }
     const nid = this.node(onPlane, id);
     if (!f.loop.includes(nid) && !f.inner.includes(nid)) f.inner.push(nid);
@@ -262,9 +261,6 @@ export class Scene {
 
   deleteLine(id: string): void { this.lines.delete(id); }
 
-  /** Связь прилипания, записанная при рисовании. */
-  relate(kind: 'vertical' | 'level', a: string, b: string): void { this.rels.push({ kind, a, b }); }
-
   /**
    * Сдвиг узла рукой: узел встаёт в новое место, его связи прилипания снимаются — и те, где он конец линии, на которой
    * стоит другая точка (решение 065): рукой двигаешь только то, что взял, остальные точки стоят на своих местах.
@@ -277,7 +273,7 @@ export class Scene {
     const q = [...p] as V3; for (const a of this.measuredAxes(id)) q[a] = n.p[a]!;
     if (q.every((v, a) => v === n.p[a])) return;
     n.p.splice(0, 3, ...q); delete n.side;
-    if (!keepRels) this.rels = this.rels.filter(r => r.a !== id && (r.kind === 'on' ? r.from !== id && r.to !== id : r.b !== id));
+    if (!keepRels) this.rels = this.rels.filter(r => r.a !== id && r.from !== id && r.to !== id);
   }
 
 
@@ -302,8 +298,6 @@ export class Scene {
   setLength(id: string, length: number | null): void { const m = this.meas.find(x => x.id === id); if (m && m.kind === 'vector') m.length = length; }
 }
 
-/** Грань считается плоской, если углы отходят от её средней плоскости не больше чем на столько (мм) — как допуск точки. */
-export const FLAT_MM = 0.5;
 
 /**
  * Насколько многоугольник не плоский: на сколько мм пришлось бы сдвинуть угол, чтобы он лёг в плоскость остальных

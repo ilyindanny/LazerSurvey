@@ -2,7 +2,7 @@
 import { add, cross, dot, norm, scale, sub, unit, type V3 } from '../engine/vec.ts';
 import { clipPoly, clipSeg, newell, NEAR_MM, project, ray, unproject, type Basis, type Cam } from './camera.ts';
 import { triangulate } from '../engine/surface.ts';
-import { FLAT_MM, faceFrame, flatness, to2 } from '../engine/scene.ts';
+import { SAME_MM, faceFrame, flatness, to2 } from '../engine/scene.ts';
 
 export interface Pt { id: string; q: V3 }
 export interface Seg { id: string; a: V3; b: V3 }
@@ -405,7 +405,7 @@ function cursorIn(cam: Cam, B: Basis, pts: V3[], x: number, y: number): { area: 
 
 /** Плоские куски обхода без её точек: плоский — он сам; неплоский — треугольниками (виден и выбирается с любой стороны). */
 export function pieces(P: V3[]): V3[][] {
-  if (flatness(P) <= FLAT_MM) return [P];
+  if (flatness(P) <= SAME_MM) return [P];
   const fr = faceFrame(P); return triangulate(P.map(p => to2(fr, p)), []).map(t => t.map(i => P[i]!));
 }
 

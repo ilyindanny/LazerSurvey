@@ -6,7 +6,7 @@ import { project } from '../src/app/camera.ts';
 import { pieces, snap3d } from '../src/app/snap.ts';
 import { fillLoop, flatCells } from '../src/app/tools/ops.ts';
 import { detachNode, mergeNodes, weldNodes } from '../src/engine/edit.ts';
-import { FLAT_MM, flatness, Scene } from '../src/engine/scene.ts';
+import { SAME_MM, flatness, Scene } from '../src/engine/scene.ts';
 import type { V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
 
@@ -58,19 +58,21 @@ test('3D: над точкой — ось высоты по шагу; вдоль 
 test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят', () => {
   const sc = new Scene(); const z = sc.node([0, 0, 0]);
   const a = sc.node([1000, 0, 0]), c = sc.node([1000, 1000, 0]); sc.line(z, a); sc.line(a, c);
-  const twin = sc.newId('n'); sc.nodes.set(twin, { id: twin, p: [1000, 0, 0.2] }); sc.lines.set('lt', { id: 'lt', a: twin, b: c } as never);
+  const twin = sc.newId('n'); sc.nodes.set(twin, { id: twin, p: [1000, 0, 0.005] });                  // ближе сотой — то же место (083) sc.lines.set('lt', { id: 'lt', a: twin, b: c } as never);
   const zt = sc.newId('n'); sc.nodes.set(zt, { id: zt, p: [0, 0, 0] }); sc.lines.set('lz', { id: 'lz', a: zt, b: c } as never);
   assert.equal(weldNodes(sc), 2);
   assert.ok(!sc.nodes.has(twin) && !sc.nodes.has(zt) && sc.nodes.has(z));
   assert.equal(sc.lines.size, 3, 'a–c и двойник свелись в одну; z–c осталась своя');
   assert.equal(weldNodes(sc), 0, 'второй раз сводить нечего');
+  const tenth = sc.node([1000, 1000, 0]); const t2 = sc.newId('n'); sc.nodes.set(t2, { id: t2, p: [1000, 1000.1, 0] });
+  assert.equal(weldNodes(sc), 0, 'десятая миллиметра — уже другое место'); assert.ok(sc.nodes.has(tenth) && sc.nodes.has(t2));
 });
 
 test('плоскость грани: нарисованное по привязкам — ровно плоское; сдвинутый угол — видно, на сколько', () => {
   const sq: V3[] = [[0, 0, 0], [1000, 0, 0], [1000, 0, 2000], [0, 0, 2000]];
   assert.ok(flatness(sq) < 1e-9);
   const bent = sq.map((p, i) => (i === 2 ? [p[0], p[1] + 3, p[2]] : p) as V3);
-  assert.ok(Math.abs(flatness(bent) - 3) < 1e-6 && flatness(bent) > FLAT_MM, `угол сдвинут на 3 мм — так и видно: ${flatness(bent).toFixed(2)}`);
+  assert.ok(Math.abs(flatness(bent) - 3) < 1e-6 && flatness(bent) > SAME_MM, `угол сдвинут на 3 мм — так и видно: ${flatness(bent).toFixed(2)}`);
 });
 
 test('«Затянуть» — только плоские ячейки: контур по сгибу режется стоящей линией, без неё — не затягивается', () => {

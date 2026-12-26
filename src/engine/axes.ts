@@ -1,12 +1,12 @@
-// Растяжка по осям — поле приложения (решение 074, проба; модель, стенд и вопросы — research/021-axes).
+// Растяжка по осям — поле приложения (решения 074, 083; модель, стенд и вопросы — research/021-axes).
 //
 // Лазер неподвижен: чертёж живёт в системе лазера, экран — тоже. Каждое число — расстояние от луча по одной оси,
 // и каждая ось считается отдельно, линейно: Δ_a(узел) — насколько узел сдвинется по оси a. Число по ширине меняет
-// только ширины; без чисел высоты не двигаются вовсе, ровные значения остаются ровными.
+// только ширины; что нарисовано, как нарисовано, так и стоит, пока числа не заставят; лишние координаты не трогаются.
 //
 // По оси a чертёж — сетка пружин (лапласиан):
-//  - ребро поперёк оси (без протяжённости по a) — жёсткое: всё, что так связано, едет целиком. Почти поперёк — уже
-//    вдоль, со своей долей: ребро, ушедшее по оси на 1 мм, тянется на долю своего 1 мм (кривизна эскиза плывёт честно);
+//  - ребро без протяжённости по a — жёсткое: всё, что так связано, едет целиком. С протяжённостью хоть в долю
+//    миллиметра — уже вдоль, со своей долей;
 //  - ребро вдоль оси — тянется: пружина 1/(длина по a). Между замеренными местами — растяжка пропорционально,
 //    за крайним замеренным — едет как оно (низ ведёт: вертикаль ниже замеренной точки стоит под ней; квартира за
 //    отодвинутой стеной едет целиком);
@@ -14,23 +14,22 @@
 //    её видит: это как число 0); поэтому по другую сторону луча ничего не двигается. Точка, которую упор остановил на
 //    луче (067), помнит сторону: числа отпустили — отходит туда, толкают дальше — снова упирается;
 //  - числа — точно; кусок без чисел и без связей с ними стоит, как нарисован (отдельная колонна);
-//  - грань поперёк оси — одно целое со всеми точками на ней (точка на стене — точка стены: замер её тянет стену);
-//  - срез: замеренная точка грани, вдоль которой идёт ось (угол, точка на ребре, точка на стене), держит всю поперечину
-//    грани через себя — на стене по ширине вертикаль, по высоте горизонталь: поперёк оси грань жёсткая и там, где рёбер
-//    не нарисовано. Срез идёт дальше по граням с общим ребром — через всю комнату: что за ним и свободно, едет целиком,
-//    между ним и лучом (или другим числом) — тянется. Точка на линии — точка линии: делит её;
-//  - незамеренная точка на такой грани едет за ней — доли по углам полосы грани между соседними срезами (луч — тоже
-//    срез). Кусок, стоящий на грани своими точками (кубик, контур), без своих чисел едет за ними; со своими — едет по
-//    ним, грань не трогает;
+//  - грань держат её углы и её замеренные точки: грань поперёк оси — одно целое с ними (замер точки на стене тянет
+//    стену); срез: замеренная точка грани, вдоль которой идёт ось (угол, точка на ребре, точка на стене), держит всю
+//    поперечину грани через себя — на стене по ширине вертикаль, по высоте горизонталь. Срез идёт дальше по граням с
+//    общим ребром — через всю комнату: что за ним и свободно, едет целиком, между ним и лучом (или другим числом) —
+//    тянется. Точка на линии — точка линии: делит её;
+//  - точка на грани без своих чисел (и у её куска их нет) — розетка, контур, задние углы кубика — едет за гранью:
+//    доли по углам полосы грани между соседними срезами (луч — тоже срез; у грани поперёк оси — весь обход), и грань
+//    не держит. Остальное у куска, стоящего на грани (перед кубика, дно ниши), едет за этими точками по тем же
+//    правилам. Кусок со своими числами едет по ним, грань не трогает;
 //  - ровный объект — одно тело: по каждой оси едет целиком (его повороты и приклейка — этап 7).
-import { BEAM_MM, faceFrame, inPolygon, sideOf, to2, type Axis, type Scene } from './scene.ts';
+import { SAME_MM, faceFrame, inPolygon, sideOf, to2, type Axis, type Scene } from './scene.ts';
 import { mvc, triangulate } from './surface.ts';
 import type { V3 } from './vec.ts';
 
 export interface AxesCfg { iters: number }
 export const AXES: AxesCfg = { iters: 20 };
-/** «Поперёк оси» — без протяжённости по ней (мм): равенство с точностью до счёта, не допуск чертежа. */
-const ACROSS_MM = 1e-6;
 
 /** Чертёж для растяжки: узлы по номерам (положения — на начало пересчёта); грань — обход, её точки и треугольники через
  *  них; свободные линии — не рёбра граней и не рёбра ровных объектов. */
@@ -87,24 +86,24 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       if (i === j) return;
       const k = i < j ? `${i}|${j}` : `${j}|${i}`; if (seen.has(k)) return; seen.add(k);
       const pi = at(i), pj = at(j), u = [0, 1, 2].map(q => pj[q]! - pi[q]!), L = Math.hypot(u[0]!, u[1]!, u[2]!); if (L < 1e-9) return;
-      const vert = a < 2 && Math.hypot(u[0]!, u[1]!) < ACROSS_MM;
-      if (Math.abs(u[a]!) < ACROSS_MM) E.push({ i, j, w: 1 / L, rigid: true, vert });
+      const vert = a < 2 && Math.hypot(u[0]!, u[1]!) < SAME_MM;
+      if (Math.abs(u[a]!) < SAME_MM) E.push({ i, j, w: 1 / L, rigid: true, vert });
       else E.push({ i, j, w: 1 / Math.abs(u[a]!), rigid: false, vert: false });
     };
     const perp = new Set<string>(), along: typeof g.faces = [];
     // грань поперёк оси — все её углы на одном уровне по оси
-    for (const f of g.faces) { if (f.obj) continue; const xs = f.loop.map(i => p0(i)[a]!); if (Math.max(...xs) - Math.min(...xs) < ACROSS_MM) perp.add(f.id); else along.push(f); }
+    for (const f of g.faces) { if (f.obj) continue; const xs = f.loop.map(i => p0(i)[a]!); if (Math.max(...xs) - Math.min(...xs) < SAME_MM) perp.add(f.id); else along.push(f); }
     const ek = (i: number, j: number) => (i < j ? `${i}|${j}` : `${j}|${i}`), x0 = (i: number) => p0(i)[a]!;
     // уровни срезов: у грани — её замеренные точки (углы, точки на рёбрах, свои точки внутри) и луч; дальше — по общим рёбрам
-    const levels: number[] = [], lvOf = (x: number) => { let k = levels.findIndex(v => Math.abs(v - x) <= BEAM_MM); if (k < 0) { levels.push(x); k = levels.length - 1; } return k; };
+    const levels: number[] = [], lvOf = (x: number) => { let k = levels.findIndex(v => Math.abs(v - x) <= SAME_MM); if (k < 0) { levels.push(x); k = levels.length - 1; } return k; };
     const mine = (f: typeof g.faces[number]) => [...f.loop, ...f.inner.filter(i => !(thing(i) && tf(i) !== tf(f.loop[0]!)))];
     const lv = new Map(along.map(f => [f.id, new Set<number>()] as const)), byEdge = new Map<string, typeof along>();
     for (const f of along) {
       f.loop.forEach((i, k) => { const key = ek(i, f.loop[(k + 1) % f.loop.length]!); if (!byEdge.has(key)) byEdge.set(key, []); byEdge.get(key)!.push(f); });
       for (const i of mine(f)) if (pin.has(i)) lv.get(f.id)!.add(lvOf(x0(i)));
-      const xs = f.loop.map(x0); if (Math.min(...xs) < -BEAM_MM && Math.max(...xs) > BEAM_MM) lv.get(f.id)!.add(lvOf(0));
+      const xs = f.loop.map(x0); if (Math.min(...xs) < -SAME_MM && Math.max(...xs) > SAME_MM) lv.get(f.id)!.add(lvOf(0));
     }
-    const inside = (k: number, i: number, j: number) => levels[k]! > Math.min(x0(i), x0(j)) + BEAM_MM && levels[k]! < Math.max(x0(i), x0(j)) - BEAM_MM;
+    const inside = (k: number, i: number, j: number) => levels[k]! > Math.min(x0(i), x0(j)) + SAME_MM && levels[k]! < Math.max(x0(i), x0(j)) - SAME_MM;
     for (let todo = [...along]; todo.length;) {
       const f = todo.pop()!;
       f.loop.forEach((i, k) => { const j = f.loop[(k + 1) % f.loop.length]!;
@@ -142,35 +141,38 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       const P2 = (i: number) => to2(f.fr, at(i)), poly = ring.map(P2), ua = [f.fr.t1[a]!, f.fr.t2[a]!];
       const pts = [...new Set([...ring, ...mine(f).filter(i => pin.has(i))])], across = (i: number) => { const q = P2(i); return ua[0]! * q[1] - ua[1]! * q[0]; };
       for (const L of lv.get(f.id)!) {
-        const row = pts.filter(i => Math.abs(at(i)[a]! - levels[L]!) <= BEAM_MM).sort((i, j) => across(i) - across(j));
+        const row = pts.filter(i => Math.abs(at(i)[a]! - levels[L]!) <= SAME_MM).sort((i, j) => across(i) - across(j));
         for (let k = 0; k + 1 < row.length; k++) { const p = P2(row[k]!), q = P2(row[k + 1]!); if (inPolygon([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], poly)) edge(row[k]!, row[k + 1]!); }
       }
     }
-    for (const r of sc.rels) {
-      if (r.kind === 'on') continue;
-      const i = g.nodeVert.get(r.a), j = g.nodeVert.get(r.b);
-      if (i !== undefined && j !== undefined && ((r.kind === 'vertical' && a < 2) || (r.kind === 'level' && a === 2))) E.push({ i, j, w: 1e-3, rigid: true, vert: false });
-    }
-    // незамеренные точки на гранях вдоль оси (и точки предметов) с гранью не сварены: едут за ней — доли по углам
-    // полосы грани между соседними срезами (луч — тоже срез); замеренная стоит по числу
-    const fol = new Map<number, [number, number][]>();
-    for (const f of along) {
+    // точки на грани, у куска которых по этой оси нет своих чисел (розетка, контур, задние углы кубика), едут за
+    // гранью — доли по углам её полосы между соседними срезами (луч — тоже срез; у грани поперёк оси — весь обход)
+    // и грань не держат; замеренная стоит по числу и тянет грань
+    const ownPiece = new Set<number>(); for (const i of pin.keys()) ownPiece.add(tf(i));
+    const fol = new Map<number, [number, number][]>(), folFace = new Map<number, Set<number>>();
+    for (const f of [...along, ...g.faces.filter(h => !h.obj && perp.has(h.id))]) {
+      if (!rings.has(f.id)) rings.set(f.id, f.loop.flatMap((i, k) => onEdge(i, f.loop[(k + 1) % f.loop.length]!).slice(0, -1)));
+      if (!lv.has(f.id)) lv.set(f.id, new Set());
       const ring = rings.get(f.id)!, rx = ring.map(i => at(i)[a]!), L = [...lv.get(f.id)!].map(k => levels[k]!);
+      const inFace = new Set([...ring, ...f.inner]);
       for (const i of f.inner) {
-        if (pinned(i) !== undefined || Math.abs(x0(i)) < BEAM_MM) continue;
-        const x = x0(i), lo = Math.max(Math.min(...rx), ...L.filter(v => v <= x + BEAM_MM)), hi = Math.min(Math.max(...rx), ...L.filter(v => v > x + BEAM_MM));
-        let who = ring.filter((_, k) => rx[k]! >= lo - BEAM_MM && rx[k]! <= hi + BEAM_MM); if (who.length < 3) who = ring;
+        if (pinned(i) !== undefined || Math.abs(x0(i)) < SAME_MM) continue;
+        if (ownPiece.has(tf(i))) continue;                                 // кусок со своим числом по этой оси едет по нему
+        const x = x0(i), lo = Math.max(Math.min(...rx), ...L.filter(v => v <= x + SAME_MM)), hi = Math.min(Math.max(...rx), ...L.filter(v => v > x + SAME_MM));
+        let who = ring.filter((_, k) => rx[k]! >= lo - SAME_MM && rx[k]! <= hi + SAME_MM); if (who.length < 3) who = ring;
         const w = mvc(who.map(v => to2(f.fr, at(v))), to2(f.fr, p0(i)));
-        fol.set(i, who.map((v, k) => [v, w[k]!] as [number, number]));
+        fol.set(i, who.map((v, k) => [v, w[k]!] as [number, number])); folFace.set(i, inFace);
       }
     }
+    // ведомая точка стену не держит: её рёбра внутри своей грани — не пружины
+    for (let k = E.length - 1; k >= 0; k--) { const e = E[k]!; if (folFace.get(e.i)?.has(e.j) || folFace.get(e.j)?.has(e.i)) E.splice(k, 1); }
     // жёсткие куски: связанное рёбрами поперёк оси. Кусок, у которого числа (и луч) не тянут в разные стороны, —
     // одно неизвестное: едет целиком ровно, без долей миллиметра. Иначе он гнётся между числами, но его вертикали
     // (по b и g), не растянутые числами, — тоже одно неизвестное: стена стоит прямо
     // точка, которую числа увели бы за луч, останавливается на нём (067): держится там, как числом
     const stops = new Set<number>(), d = new Array<number>(NN).fill(0);
     for (let pass = 0; pass < 8; pass++) {
-    const fixedOf = (i: number): number | undefined => { const v = pinned(i); if (v !== undefined) return v - at(i)[a]!; if (stops.has(i)) return -at(i)[a]!; return Math.abs(at(i)[a]!) < BEAM_MM && (i >= N || side(i, a) === 0) ? 0 : undefined; };   // на луче — на нём; помнит сторону — её держит упор
+    const fixedOf = (i: number): number | undefined => { const v = pinned(i); if (v !== undefined) return v - at(i)[a]!; if (stops.has(i)) return -at(i)[a]!; return Math.abs(at(i)[a]!) < SAME_MM && (i >= N || side(i, a) === 0) ? 0 : undefined; };   // на луче — на нём; помнит сторону — её держит упор
     const groups = (use: (e: typeof E[number]) => boolean) => {
       const pr = [...Array(NN).keys()], f = (x: number): number => (pr[x] === x ? x : (pr[x] = f(pr[x]!)));
       for (const e of E) if (use(e)) pr[f(e.i)] = f(e.j);
@@ -192,7 +194,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     for (const e of E) {
       const u = varOf[e.i]!, v = varOf[e.j]!; if (u === v) continue;
       const ai = at(e.i)[a]!, aj = at(e.j)[a]!, light = !e.rigid && isThing(e.i) && isThing(e.j);
-      if (ai * aj < 0 && Math.abs(ai) >= BEAM_MM && Math.abs(aj) >= BEAM_MM) { const t = ai / (ai - aj); springs.push({ u, w: e.w / t, zero: true, light }, { u: v, w: e.w / (1 - t), zero: true, light }); }
+      if (ai * aj < 0 && Math.abs(ai) >= SAME_MM && Math.abs(aj) >= SAME_MM) { const t = ai / (ai - aj); springs.push({ u, w: e.w / t, zero: true, light }, { u: v, w: e.w / (1 - t), zero: true, light }); }
       else springs.push({ u, v, w: e.w, light });
     }
     const X = new Array(nv).fill(0); d.fill(0);
