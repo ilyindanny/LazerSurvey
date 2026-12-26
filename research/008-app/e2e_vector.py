@@ -180,6 +180,22 @@ with sync_playwright() as p:
     vt = vecs()[-1]['to'] if vecs() else None
     check(vt and S(f"window.__app.sc.faces.get('{front}').inner.includes('{vt}')") and abs(v_of(vt)[2] - 1000) < 0.5, f'цель — точка гнутой стены на высоте 1000: {v_of(vt) if vt else None}')
 
+    # 3D (091, 092): цель вектора тянешь по стене — липнет к горизонту источника (лазер в другом конце)
+    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    ids = S("""(() => { const a = window.__app; let r = {}; a.change(() => { const s = a.sc;
+      const R = s.room([[1500, -1800], [4000, -1800], [4000, 1800], [1500, 1800]], 2700, { closed: false, floor: false, ceiling: false });
+      const src = s.pointOnFace(R.walls[0], 1200, 1300), tgt = s.pointOnFace(R.walls[1], 1800, 1800); s.vector(src, tgt, 1, null); r = { src, tgt }; }); return r; })()""")
+    S("window.__app.arch = false; window.__app.go3d(); window.__app.finishAnim(); window.__app.cam.yaw = -0.35; window.__app.cam.pitch = 0.25; window.__app.render()")
+    def scr3(q): return S(f"""(() => {{ const a = window.__app, f = a.frame(), q = {json.dumps(q)}, r = [0,1,2].map(k => q[k] - f.origin[k]);
+      const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return window.__scr([d(r, f.x), d(r, f.y), d(r, f.z)]); }})()""")
+    t0 = S(f"window.__app.sc.p('{ids['tgt']}')"); hs = S(f"window.__app.sc.p('{ids['src']}')")[2]
+    a0, a1 = scr3(t0), scr3([t0[0], t0[1] + 200, hs + 25])
+    pg.mouse.move(a0[0], a0[1]); pg.mouse.down()
+    for k in range(1, 9): pg.mouse.move(a0[0] + (a1[0] - a0[0]) * k / 8, a0[1] + (a1[1] - a0[1]) * k / 8)
+    lit = S("(() => { const s = window.__app.snap; return !!s && (s.horizon || []).length > 0 && (s.beams || []).length > 0; })()")
+    pg.mouse.up(); t1 = S(f"window.__app.sc.p('{ids['tgt']}')")
+    check(lit and abs(t1[2] - hs) < 1e-6 and abs(t1[0] - t0[0]) < 1e-6, f'цель тянешь по стене — видно горизонт и точки осей источника, липнет к горизонту: {t1}')
+
     # не дотягивается, и мешают числа (088): вектор красный, в сообщении сказано
     red = S("""(() => { const a = window.__app; let id = '';
       a.recount(() => { const s = a.sc, P = s.node([5000, 5000, 500]), Q = s.node([5100, 5300, 500]);

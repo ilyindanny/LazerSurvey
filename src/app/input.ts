@@ -13,6 +13,7 @@ import { releaseIfLeft, releaseOutside, seat, seatsOnFaces, wallSeats, zoneToTex
 import { alongRay, hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
 import { vectorInto } from './tools/vector.ts';
+import { surfaceTest } from '../engine/surface.ts';
 
 export class Input {
   constructor(private app: App) {}
@@ -165,7 +166,12 @@ export class Input {
     if (ve) { const p = project(app.cam, app.B(), ve.at); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'vend', x, y, moved: false, id: ve.id }; return; } }
     // образмерка (087): поставленную точку тянешь — едет по своей линии или стене; просто коснулся — касание
     const sid = app.arch ? null : app.slideAt(x, y);
-    if (sid) { this.gesture = { kind: 'slide', x, y, id: sid, moved: false, before: zoneToText(app.z) }; return; }
+    if (sid) {
+      // от чего вести (091): у конца вектора — другой его конец (там лазер: горизонт, точки осей), иначе — где точка стояла
+      const v = app.sc.meas.find(m => m.kind === 'vector' && m.to === sid) ?? app.sc.meas.find(m => m.kind === 'vector' && m.from === sid);
+      const ref = v && v.kind === 'vector' ? (v.to === sid ? v.from : v.to) : sid;
+      this.gesture = { kind: 'slide', x, y, id: sid, moved: false, before: zoneToText(app.z), from: toView(app.frame(), [...app.sc.p(ref)] as V3) }; return;
+    }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится
     // лазер правится (074): нажал на точку — это конец правки лазера, не начало другой; вид встанет ровно, потом бери
@@ -290,17 +296,27 @@ export class Input {
   slide(g: NonNullable<Input['gesture']>, x: number, y: number): void {
     const app = this.app, sc = app.sc, id = g.id!, f = app.frame(), B = app.B(), cur = sc.p(id), rel = sc.rels.find(r => r.a === id);
     let T: V3 | null = null;
+    const face = rel ? undefined : [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id));
     if (rel && sc.nodes.has(rel.from) && sc.nodes.has(rel.to)) {
       const A = toView(f, sc.p(rel.from)), e = sub(toView(f, sc.p(rel.to)), A), L = norm(e), t = alongRay(app.cam, B, x, y, A, e);
       if (t === null || L < 4 * SAME_MM) return;
       T = fromView(f, add(A, scale(e, Math.max(2 * SAME_MM / L, Math.min(1 - 2 * SAME_MM / L, t)))));
-      if (sc.measuredAxes(id).some(a => Math.abs(T![a]! - cur[a]!) > SAME_MM)) { g.held = true; app.render(); return; }
     } else {
-      const face = [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id)); if (!face) return;
+      if (!face) return;
       const P = face.loop.map(n => toView(f, sc.p(n))), fr = faceFrame(P), q = rayPlane(app.cam, B, x, y, fr.n, dot(fr.n, fr.o));
       if (!q || !inPolygon(to2(fr, q), P.map(v => to2(fr, v)))) return;   // за край стены точку не уводим
       T = fromView(f, q);
     }
+    // привязки, как при постановке (091): то, к чему липнет, если оно на её линии или стене (горизонт и точки осей от
+    // другого конца вектора, линии на стене, шаг); не на носителе — едет как есть
+    const s = app.snapAt(x, y, [id], g.from, undefined, true, true); app.snap = null;          // по оси в воздух не ведёт: точка на носителе
+    if (s && !s.node) {
+      const p = fromView(f, s.q);
+      const onIt = rel ? (() => { const A = sc.p(rel.from), u = sub(sc.p(rel.to), A), k = dot(sub(p, A), u) / dot(u, u); return k > 0 && k < 1 && dist(p, add(A, scale(u, k))) <= 0.5; })()
+        : !!face && surfaceTest(sc, face)(p);
+      if (onIt) { T = p; app.snap = s; }
+    }
+    if (rel && sc.measuredAxes(id).some(a => Math.abs(T![a]! - cur[a]!) > SAME_MM)) { g.held = true; app.render(); return; }
     for (const a of [0, 1, 2] as const) {
       const v = vectorInto(sc, id, a); if (!v || v.length === null) continue;
       let dir: V3;
@@ -323,7 +339,7 @@ export class Input {
   }
   /** Отпустил точку: шаг отмены; у неё замеры или вектор — пересчёт тем же шагом. */
   endSlide(g: NonNullable<Input['gesture']>): void {
-    const app = this.app, id = g.id!; app.tidy();
+    const app = this.app, id = g.id!; app.snap = null; app.tidy();
     if (app.sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) app.z.sc = solve(app.sc).scene;
     if (zoneToText(app.z) !== g.before) { app.hist.push(g.before!); app.save(); }
     app.render();

@@ -313,7 +313,8 @@ export class App {
    * едущие с ней — угол ровной стены на плане): к ним и к их линиям не прилипают, опорными они не становятся — иначе
    * точка цеплялась бы за себя.
    */
-  snapAt(x: number, y: number, exclude: string[] = [], from?: V3, depth?: number): Snap | null {
+  snapAt(x: number, y: number, exclude: string[] = [], from?: V3, depth?: number, solid = this.tool === 'vector' && !!this.chain, slide = false): Snap | null {
+    const faces = this.polys(slide ? [] : exclude);                    // точка скользит по своей грани — грань с ней не гнётся
     const B = this.B(), f = this.frame(), prev = from ?? (this.chain ? this.chainFrom() : undefined);
     const nodes = this.pts().filter(p => !exclude.includes(p.id)), step = this.step(), nodePx = this.snapPx(appCfg.snapNodePx);
     const free = [...this.sc.lines.values()].filter(l => !exclude.includes(l.a) && !exclude.includes(l.b));
@@ -324,8 +325,8 @@ export class App {
     for (const l of free) if (ch?.node && (l.a === ch.node || l.b === ch.node)) around.add(l.id);
     const dirLines = free.filter(l => around.has(l.id)).map(seg);
     const ctx = { refs: this.refPts(prev, exclude), segs, dirLines, step, nodePx, trackPx: this.snapPx(appCfg.snapTrackPx), linePx, hold: this.snap?.keys };
-    if (this.look) { const D = depth ?? this.workDepth(B); return this.ontoFace(snapPoint(this.cam, B, nodes, x, y, D, { ...ctx, prev, grid: true, cuts: sections(this.polys(exclude), B.f, D) }), B); }
-    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { ...ctx, from: prev, axisPx: this.snapPx(appCfg.snapAxisPx), solid: this.tool === 'vector' && !!this.chain });
+    if (this.look) { const D = depth ?? this.workDepth(B); return this.ontoFace(snapPoint(this.cam, B, nodes, x, y, D, { ...ctx, prev, grid: true, cuts: sections(faces, B.f, D) }), B); }
+    return snap3d(this.cam, B, nodes, faces, x, y, { ...ctx, from: prev, axisPx: this.snapPx(appCfg.snapAxisPx), solid });
   }
   /** Одна выбранная грань (по ней «Орто» открывает вид, на ней рисуешь), иначе нет. */
   selFace(): string | undefined { const ids = this.selIds('f'); return ids.length === 1 && this.sel.size === 1 ? ids[0] : undefined; }
@@ -879,7 +880,7 @@ export class App {
     const snap = this.chain ? this.heldAt(this.snap) : this.snap;                // набранное держит шаг — видно сразу
     const from = this.chain && snap ? this.chainFrom() : null;
     const workD = this.workDepth(B);
-    const g = this.input.gesture, prev = g?.kind === 'node' && g.started ? g.from! : from;   // от чего мерить ось и ортогональ
+    const g = this.input.gesture, prev = (g?.kind === 'node' && g.started) || (g?.kind === 'slide' && g.moved) ? g.from! : from;   // от чего мерить ось и ортогональ
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev, laser: this.laserDraw(),
       refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
       refLines: this.tool || (g?.kind === 'node' && g.started) ? this.refLines.flatMap(id => { const l = this.sc.lines.get(id); return l ? [[toView(f, this.sc.p(l.a)), toView(f, this.sc.p(l.b))] as [V3, V3]] : []; }) : [],
