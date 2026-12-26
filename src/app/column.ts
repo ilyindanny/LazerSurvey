@@ -7,7 +7,7 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { removePoint } from '../engine/edit.ts';
 import { surfaceTest } from '../engine/surface.ts';
-import { faceFrame, type Scene } from '../engine/scene.ts';
+import { faceFrame, inPolygon, to2, type Scene } from '../engine/scene.ts';
 import { add, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 import { fromView, toView, type ViewFrame } from '../engine/view.ts';
 import type { App } from './app.ts';
@@ -37,8 +37,11 @@ export function faceAt(app: App, q: V3): string | null {
   for (const fc of sc.faces.values()) {
     if (fc.obj) continue;
     const P = fc.loop.map(id => toView(f, sc.p(id))), fr = faceFrame(P); if (Math.abs(fr.n[2]!) > Math.sqrt(3) / 2) continue;
-    const onEdge = () => Math.abs(dot(sub(q, fr.o), fr.n)) <= 1 && P.some((a, i) => { const b = P[(i + 1) % P.length]!, w = sub(b, a), k = Math.max(0, Math.min(1, dot(sub(q, a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(a, scale(w, k)), q)) <= 1; });
-    if (!surfaceTest(sc, fc)(p) && !onEdge()) continue;
+    // погнутая замерами стена — в пределах своей погнутости от средней плоскости (на виде сверху глубины касания нет)
+    const m = scale(P.reduce((s, v) => add(s, v), [0, 0, 0] as V3), 1 / P.length), off = (v: V3) => Math.abs(dot(sub(v, m), fr.n)), tol = 1 + Math.max(...P.map(off));
+    const P2 = P.map(v => to2(fr, v)), q2 = to2(fr, q);
+    const onEdge = () => P2.some((a, i) => { const b = P2[(i + 1) % P2.length]!, wx = b[0] - a[0], wy = b[1] - a[1], k = Math.max(0, Math.min(1, ((q2[0] - a[0]) * wx + (q2[1] - a[1]) * wy) / Math.max(wx * wx + wy * wy, 1e-9))); return Math.hypot(a[0] + k * wx - q2[0], a[1] + k * wy - q2[1]) <= 1; });
+    if (!surfaceTest(sc, fc)(p) && !(off(q) <= tol && (inPolygon(q2, P2) || onEdge()))) continue;
     const c = Math.abs(dot(fr.n, B.f)); if (!best || c > best.c) best = { id: fc.id, c };
   }
   return best?.id ?? null;
@@ -82,8 +85,8 @@ export function openCol(app: App, cid: string): void {
 
 /**
  * Линия вертикали под касанием (не у её точки): вертикаль, отрезок k (между k-й и следующей точкой) и место на нём.
- * Под пальцем несколько её точек — она видна торцом (вид сверху): под пальцем вся вертикаль, stack; место — середина
- * по высоте (там встанет вектор во всю вертикаль).
+ * Вертикаль видна торцом (вид сверху: на экране её высота короче касания) — под пальцем она вся, у какой бы её точки
+ * ни коснулся (точки могли разойтись по замерам), stack; место — середина по высоте (там встанет вектор во всю вертикаль).
  */
 export function colAt(app: App, x: number, y: number): { col: string; k: number; q: V3; stack: boolean } | null {
   const sc = app.sc, B = app.B(), f = app.frame(), r = app.hitPx(appCfg.pickLinePx), np = app.hitPx(appCfg.pickNodePx);
@@ -91,7 +94,8 @@ export function colAt(app: App, x: number, y: number): { col: string; k: number;
   for (const c of sc.cols.values()) {
     const V = c.pts.map(id => toView(f, sc.p(id))), P = V.map(v => project(app.cam, B, v));
     const near = P.map(p => (p.z > NEAR_MM ? Math.hypot(p.x - x, p.y - y) : Infinity)).filter(d => d <= np);
-    if (near.length >= 2) {
+    const lo = V[0]!, up = project(app.cam, B, add(lo, [0, 0, V[V.length - 1]![2]! - lo[2]!])), endOn = V.length > 1 && Math.hypot(up.x - P[0]!.x, up.y - P[0]!.y) <= r;
+    if (endOn && near.length) {
       const d = Math.min(...near), zm = (V[0]![2]! + V[V.length - 1]![2]!) / 2;
       const k = Math.max(0, V.findIndex((v, i) => i + 1 < V.length && v[2]! <= zm && zm <= V[i + 1]![2]!)), a = V[k]!, b = V[Math.min(k + 1, V.length - 1)]!;
       const t = Math.abs(b[2]! - a[2]!) > 1e-9 ? (zm - a[2]!) / (b[2]! - a[2]!) : 0;
@@ -183,30 +187,46 @@ export function selVCol(app: App): string | undefined {
 }
 
 /**
- * От вертикали cid касанием s по стене: ответная вертикаль, пары, ось — нажатая стрелка, длин нет, ответные ждут этой
- * оси. Там уже стоит вертикаль — ответные в ней (одна на месте). Выбраны вектор и ответная вертикаль; курсор — в
- * верхней ждущей длине. Ответ — встал.
+ * От вертикали cid касанием s по стене: ответная вертикаль — вертикаль, как любая (099): от пола до верха этой стены,
+ * её пересечения, а высоты — от источника (109); пары — от точек источника к точкам ответной на их высотах, ось —
+ * нажатая стрелка, длин нет. Все точки ответной ждут этой оси (у верха над балкой источника пары нет — свой замер).
+ * Там уже стоит вертикаль — точки в ней (одна на месте, 108). Выбраны вектор и ответная вертикаль; курсор — в верхней
+ * ждущей длине. Ответ — встал.
  */
-export function makeVectorCol(app: App, cid: string, s: Snap, at: number): boolean {
-  const fid = faceAt(app, s.q); if (!fid) { app.note('Вектор во всю вертикаль бьёт в стену: коснись стены'); return false; }
+export function makeVectorCol(app: App, cid: string, s: Snap, at: number, tcol?: string): boolean {
   const c = app.sc.cols.get(cid); if (!c) return false;
   const f = app.frame(), src = c.pts.filter(id => !app.sc.stalks.has(id)), zs = src.map(id => toView(f, app.sc.p(id))[2]!);
-  const tg = columnAt(app.polys(), app.segs(), fid, s.q, zs);
-  if (!tg.some(Boolean)) { app.note('На этих высотах там стены нет'); return false; }
+  const T = tcol ? app.sc.cols.get(tcol) : undefined;
+  let vp: { q: V3; lines: string[]; node?: string }[];
+  if (T) {
+    // цель — стоящая вертикаль: её точки; высоты источника, которых в ней нет, — на ней (на её отрезке, по линии под ним)
+    const V = T.pts.map(id => ({ id, q: toView(f, app.sc.p(id)) })); vp = V.map(v => ({ q: v.q, lines: [], node: v.id }));
+    for (const z of zs) {
+      if (vp.some(p => Math.abs(p.q[2]! - z) <= 0.5)) continue;
+      const k = V.findIndex((v, i) => i + 1 < V.length && v.q[2]! < z && z < V[i + 1]!.q[2]!); if (k < 0) continue;
+      const a = V[k]!, b = V[k + 1]!, t = (z - a.q[2]!) / (b.q[2]! - a.q[2]!), q = add(a.q, scale(sub(b.q, a.q), t));
+      const l = [...app.sc.lines.values()].find(l => (l.a === a.id && l.b === b.id) || (l.a === b.id && l.b === a.id));
+      vp.push({ q, lines: l ? [l.id] : [] });
+    }
+    vp.sort((p, q) => p.q[2]! - q.q[2]!);
+  } else {
+    const fid = faceAt(app, s.q); if (!fid) { app.note('Вектор во всю вертикаль бьёт в стену: коснись стены'); return false; }
+    vp = verticalPoints(app.polys(), app.segs(), fid, s.q, zs);
+  }
+  const tg = zs.map(z => vp.findIndex(p => Math.abs(p.q[2]! - z) <= 0.5));
+  if (!tg.some(k => k >= 0)) { app.note('На этих высотах там стены нет'); return false; }
   const axis = app.vecAxis; let gid = '', tcid = '';
   const done = app.recount(() => {
-    const sc = app.sc, pairs: string[] = [], tpts: string[] = [];
-    src.forEach((a, k) => {
-      const t = tg[k]; if (!t) return;
-      const id = app.place({ q: t.q, lines: t.lines }); if (id === a || tpts.includes(id)) return;
-      tpts.push(id); if (app.measured(id, axis) === null) sc.request(id, axis, true);
-      pairs.push(sc.vector(a, id, axis, null));
-    });
+    const sc = app.sc, pairs: string[] = [], ids = vp.map(p => app.place({ q: p.q, node: p.node, lines: p.lines }));
+    const tpts = [...new Set(ids)].filter(id => !c.pts.includes(id));
+    // ждут оси: новая ответная — вся (она для этого замера); стоящая — точки пар
+    for (const [k, id] of ids.entries()) if (!c.pts.includes(id) && (!T || tg.includes(k)) && app.measured(id, axis) === null) sc.request(id, axis, true);
+    src.forEach((a, k) => { const id = tg[k]! >= 0 ? ids[tg[k]!]! : null; if (id && tpts.includes(id)) pairs.push(sc.vector(a, id, axis, null)); });
     if (!pairs.length) return false;
     gid = sc.newId('g'); sc.vcols.set(gid, { id: gid, pairs, head: null, at, seen: [...c.pts] });
     for (const id of pairs) { const m = vecOf(sc, id); if (m) m.grp = gid; }
-    // на одном месте — одна вертикаль (108): там уже стоит (угол меряют с двух сторон) — ответные в неё, по высоте
-    const old = [...sc.cols.values()].find(x => x.id !== cid && x.pts.some(id => tpts.includes(id)));
+    // на одном месте — одна вертикаль (108): там уже стоит (угол меряют с двух сторон) — точки в неё, по высоте
+    const old = T ?? [...sc.cols.values()].find(x => x.id !== cid && x.pts.some(id => tpts.includes(id)));
     if (old) { for (const id of tpts) if (!old.pts.includes(id)) old.pts.push(id); old.pts.sort((p, q) => toView(f, sc.p(p))[2]! - toView(f, sc.p(q))[2]!); tcid = old.id; }
     else { tcid = sc.newId('c'); sc.cols.set(tcid, { id: tcid, pts: tpts, head: [null, null] }); }
   });

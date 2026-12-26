@@ -15,13 +15,17 @@ function normal(P: V3[]): V3 {
   const L = norm(n); return L > 1e-9 ? scale(n, 1 / L) : [0, 0, 0];
 }
 
-/** Прямая вверх через q по плоскости грани face и где она на поверхности этой плоскости: t от низа до верха. */
+/**
+ * Прямая вверх через q по плоскости грани face и где она на поверхности этой плоскости: t от низа до верха. Стена,
+ * погнутая замерами (углы на разных местах), — плоскость по ней в среднем, «на ней» — в пределах её погнутости.
+ */
 function runOf(faces: Poly[], face: string, q: V3): { u: V3; on: (p: V3) => boolean; st: (p: V3) => [number, number]; t0: number; t1: number } | null {
   const F = faces.find(f => f.id === face); if (!F || F.pts.length < 3) return null;
-  const n = normal(F.pts), d = dot(n, F.pts[0]!);
+  const n = normal(F.pts), c = scale(F.pts.reduce((s, p) => add(s, p), [0, 0, 0] as V3), 1 / F.pts.length), d = dot(n, c);
+  const tol = TOL + Math.max(...F.pts.map(p => Math.abs(dot(p, n) - d)));
   const up = sub([0, 0, 1], scale(n, n[2]!)), L = norm(up); if (L < 0.5) return null;
   const u = scale(up, 1 / L), e = cross(n, u);
-  const on = (p: V3) => Math.abs(dot(p, n) - d) <= TOL;
+  const on = (p: V3) => Math.abs(dot(p, n) - d) <= tol;
   const st = (p: V3): [number, number] => [dot(sub(p, q), e), dot(sub(p, q), u)];
   // где прямая s = 0 на гранях этой плоскости (и по их краю — край стены тоже стена): отрезки по t, сросшиеся — одна
   // поверхность. Точки, где прямая встречает край грани (пересекает, проходит через угол, идёт вдоль), делят её на
@@ -65,8 +69,6 @@ function insideOrOn(p: [number, number], P: [number, number][]): boolean {
   }
   return inn;
 }
-/** Линии плоскости, на которых лежит p (линия делится в точке). */
-const linesAt = (segs: Seg[], p: V3): string[] => segs.filter(s => { const w = sub(s.b, s.a), k = Math.max(0, Math.min(1, dot(sub(p, s.a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(s.a, scale(w, k)), p)) <= 0.5; }).map(s => s.id);
 
 /**
  * Точки вертикали через q на грани face, снизу вверх: где (q) и на каких линиях (lines — линия делится в точке).
@@ -83,10 +85,24 @@ export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, 
   ts.sort((x, y) => x - y);
   const out: { q: V3; lines: string[] }[] = [];
   for (const t of ts) {
-    const p = add(q, scale(u, t)); if (out.length && norm(sub(out[out.length - 1]!.q, p)) <= TOL) continue;
-    out.push({ q: p, lines: linesAt(flat, p) });
+    const at = onLines(flat, st, t), p = at?.p ?? add(q, scale(u, t)); if (out.length && norm(sub(out[out.length - 1]!.q, p)) <= TOL) continue;
+    out.push({ q: p, lines: at?.lines ?? [] });
   }
   return out;
+}
+/**
+ * Линии плоскости через место t вертикали (в её координатах s, t — так и на погнутой стене) и точка на самой линии
+ * (её делит точка вертикали).
+ */
+function onLines(flat: Seg[], st: (p: V3) => [number, number], t: number): { p: V3; lines: string[] } | null {
+  let p: V3 | null = null; const ids: string[] = [];
+  for (const s of flat) {
+    const A = st(s.a), B = st(s.b), wx = B[0] - A[0], wy = B[1] - A[1], L2 = wx * wx + wy * wy;
+    const k = L2 > 1e-12 ? Math.max(0, Math.min(1, (-A[0] * wx + (t - A[1]) * wy) / L2)) : 0;
+    if (Math.hypot(A[0] + k * wx, A[1] + k * wy - t) > TOL) continue;
+    ids.push(s.id); p ??= add(s.a, scale(sub(s.b, s.a), k));
+  }
+  return p ? { p, lines: ids } : null;
 }
 
 /**
@@ -96,5 +112,5 @@ export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, 
 export function columnAt(faces: Poly[], segs: Seg[], face: string, q: V3, zs: number[]): ({ q: V3; lines: string[] } | null)[] {
   const r = runOf(faces, face, q); if (!r) return zs.map(() => null);
   const flat = segs.filter(s => r.on(s.a) && r.on(s.b));
-  return zs.map(z => { const t = (z - q[2]!) / r.u[2]!; if (t < r.t0 - TOL || t > r.t1 + TOL) return null; const p = add(q, scale(r.u, t)); return { q: p, lines: linesAt(flat, p) }; });
+  return zs.map(z => { const t = (z - q[2]!) / r.u[2]!; if (t < r.t0 - TOL || t > r.t1 + TOL) return null; const at = onLines(flat, r.st, t); return { q: at?.p ?? add(q, scale(r.u, t)), lines: at?.lines ?? [] }; });
 }

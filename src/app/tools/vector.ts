@@ -61,6 +61,8 @@ export const vectorTool: Tool = {
   click(app: App, x: number, y: number) {
     if (!app.chain) {                                                   // по линии вертикали — вектор во всю вертикаль (100)
       const h = colAt(app, x, y); if (h) { app.startChain({ q: h.q, kind: 'face', guides: [] }); app.chain!.col = h.col; app.chain!.at = h.q[2]; app.render(); return; }
+    } else if (app.chain.col) {                                         // цель — стоящая вертикаль (109): ответная — она
+      const h = colAt(app, x, y); if (h && h.col !== app.chain.col) { if (makeVectorCol(app, app.chain.col, { q: h.q, kind: 'face' }, app.chain.at ?? 0, h.col)) { app.chain = null; app.held.clear(); app.render(); } return; }
     }
     const s = app.chain ? app.stepAt(x, y) : app.placeOf(x, y); if (s) vectorTool.at(app, s); else if (!app.chain) app.note('Вектор начинается от точки, линии или стены'); },
   at(app: App, s0: Snap) {
@@ -71,7 +73,10 @@ export const vectorTool: Tool = {
       if (!s.node && !s.lines?.length && !app.onFace(s.q)) { app.note('Вектор начинается от точки, линии или стены'); return; }
       app.startChain(s); return;
     }
-    if (app.chain.col) { const c = app.chain.col, at = app.chain.at ?? 0; if (makeVectorCol(app, c, s, at)) { app.chain = null; app.held.clear(); app.render(); } return; }
+    if (app.chain.col) {                                                // в точку вертикали — в эту вертикаль (109)
+      const c = app.chain.col, at = app.chain.at ?? 0, tc = s.node ? [...app.sc.cols.values()].find(x => x.id !== c && x.pts.includes(s.node!))?.id : undefined;
+      if (makeVectorCol(app, c, s, at, tc)) { app.chain = null; app.held.clear(); app.render(); } return;
+    }
     const from0 = app.chain.node; if (s.node && s.node === from0) { app.endChain(); return; }
     // цель — во что упёрся: точка, линия, стена; в воздух вектор не ставится (091), кроме набранной длины
     if (s.kind !== 'held' && !app.touches(s)) { app.note('Цель — точка, линия или стена: в воздух вектор не ставится'); return; }
