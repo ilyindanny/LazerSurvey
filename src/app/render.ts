@@ -141,7 +141,10 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     if (!seen(q.get(n.id)!)) continue; const p = P(q.get(n.id)!);
     if (st.grips.has(n.id)) continue;
     ctx.globalAlpha = front([p.d]) ? 0.3 : 1;
-    if (st.sel.has(`n:${n.id}`)) { ctx.fillStyle = c.selectHalo!; ctx.beginPath(); ctx.arc(p.x, p.y, 7 * st.mark, 0, Math.PI * 2); ctx.fill(); }
+    if (st.sel.has(`n:${n.id}`)) {                                    // выбрана: мягкий круг и кольцо цвета выбора — видно сразу
+      const al = ctx.globalAlpha; ctx.fillStyle = c.selectHalo!; ctx.globalAlpha = al * 0.35; ctx.beginPath(); ctx.arc(p.x, p.y, 13 * st.mark, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = al; ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 2.5 * st.mark; ctx.beginPath(); ctx.arc(p.x, p.y, 10 * st.mark, 0, Math.PI * 2); ctx.stroke();
+    }
     const mb = meas.get(n.id) ?? 0, rb = sc.req.get(n.id) ?? 0, axes = [0, 1, 2].filter(a => ((mb | rb) >> a) & 1);
     const span = (2 * Math.PI) / Math.max(1, axes.length), R = 6.5 * st.mark;
     axes.forEach((a, k) => {

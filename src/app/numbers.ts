@@ -68,8 +68,9 @@ export class Numbers {
   applyEdit(): boolean {
     const f = this.field(this.app.edit.key);
     if (!f) { this.app.edit.close(); return false; }
-    // не трогал — нечего записывать; но число точки от поля, набранное то же самое, — замер: совпало — тоже факт (068)
-    if (!this.app.edit.dirty && (this.app.edit.sel || f.state !== 'field')) return true;
+    // не трогал — нечего записывать; но набранное в незаписанное число (серое: от поля или ждёт замера) то же самое —
+    // замер: совпало — тоже факт (068, 096)
+    if (!this.app.edit.dirty && (this.app.edit.sel || (f.state !== 'field' && f.state !== 'wait'))) return true;
     if (this.app.edit.input === '') {                                  // стёр число: снять замер (068); где нечего снимать — вернуть
       if (!f.clear) { this.app.edit.revert(); return true; }
       this.app.notice = ''; const err = f.clear(); if (err) { this.app.note(err); return false; }

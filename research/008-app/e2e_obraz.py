@@ -120,6 +120,15 @@ with sync_playwright() as p:
     S(f"window.__app.sc.req.set('{cn}', 4); window.__app.sel = new Set(['n:{cn}']); window.__app.render()"); pg.click('button[data-act="delete"]')
     check(S(f"window.__app.sc.nodes.has('{cn}')") and not req(cn, 2), 'угол стены: запрос снят, угол стоит')
 
+    # число, совпавшее с серым (точка ждёт замера), — тоже замер (096)
+    S("window.__app.sel.clear(); window.__app.render()")
+    pg.click('button[data-tool="pb"]'); click([-400, -2000, 0], 3, -2); r2 = sel1()
+    shown = S("window.__app.edit.input"); check(S("window.__app.edit.key") == 'm0' and shown != '', f'точка ждёт синего, в поле серое: {shown}')
+    for ch in shown.replace('−', '-'): pg.keyboard.press(ch)
+    pg.keyboard.press('Enter')
+    check(S(f"window.__app.measured('{r2}', 0)") is not None, f'набрал то же, что серое, — замер записан: {S(f"window.__app.measured(\'{r2}\', 0)")}')
+    pg.keyboard.press('Escape'); S("window.__app.setTool(null); window.__app.render()")
+
     check(not errors, f'без ошибок на странице: {errors[:2]}')
     b.close()
 print(f'{sum(ok)} из {len(ok)}')
