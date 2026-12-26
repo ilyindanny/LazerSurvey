@@ -48,16 +48,24 @@ with sync_playwright() as p:
     check(all(S(f"window.__app.sc.requested('{n}', 1)") for n in c['pts']), 'все ждут зелёного')
     check(S("[...window.__app.sel]") == [f"c:{c['id']}"] and 'Вертикаль · точек 4' in menu(), 'выбрана вертикаль, её меню')
     top = c['pts'][-1]
-    check(S("window.__app.edit.key") == f'cc:{top}', f'курсор — в верхней ячейке: {S("window.__app.edit.key")}')
+    check(S("window.__app.edit.key") == f'cc:{top}:1', f'курсор — в верхней ячейке зелёного столбца: {S("window.__app.edit.key")}')
+    heads = S("[...document.querySelectorAll('.cgrid .ch')].map(e => e.innerText.trim())")
+    check(heads == ['синий', 'зелёный', 'высота'] and S("document.querySelectorAll('.cgrid button.cell').length") == 2 + 3 * 4, f'как у точки, только столбцами: {heads}')
+    check(S("document.querySelector('.cgrid .ch button.rq .dot').className").find('field') >= 0 and 'wait' in S("document.querySelectorAll('.cgrid .ch button.rq .dot')[1].className"), 'кружки: синий не ждёт, зелёный ждёт у всей вертикали')
+    # синий кружок — ждёт вся вертикаль; ещё раз — снят
+    pg.click('.cgrid .ch:nth-child(1) button.rq')
+    check(all(S(f"window.__app.sc.requested('{n}', 0)") for n in c['pts']), 'синий кружок — синего ждёт вся вертикаль')
+    pg.click('.cgrid .ch:nth-child(1) button.rq')
+    check(not any(S(f"window.__app.sc.requested('{n}', 0)") for n in c['pts']), 'ещё раз — снят у всей')
 
     # шапка: 300 по зелёной — всем точкам; ячейки серые «шапка»
-    pg.click('button.fld[data-key="ch"]'); typ('300')
+    pg.click('button.fld[data-key="ch1"]'); typ('300')
     g = [abs(V(n)[0] - 0) for n in c['pts']]
     green = [abs(S(f"window.__app.sc.p('{n}')[1]")) for n in c['pts']]
     check(all(abs(v - 300) < 0.01 for v in green), f'шапка 300 — у всех: {green}')
-    check(menu().count('шапка') >= 4, 'ячейки — от шапки')
+    check(S("document.querySelectorAll('.cgrid button.cell.head').length") == 4, 'зелёные ячейки — от шапки')
     # ячейку перебил — эта точка своя, вертикаль ломается
-    mid = c['pts'][2]; pg.click(f'button.fld[data-key="cc:{mid}"]'); typ('320')
+    mid = c['pts'][2]; pg.click(f'button.fld[data-key="cc:{mid}:1"]'); typ('320')
     check(abs(abs(S(f"window.__app.sc.p('{mid}')[1]")) - 320) < 0.01 and abs(abs(S(f"window.__app.sc.p('{top}')[1]")) - 300) < 0.01, 'ячейка 320 — только у неё, остальные 300')
     S(f"window.__app.render()"); pg.screenshot(path=f'{OUT}/vertical.png')
 

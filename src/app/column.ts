@@ -52,13 +52,13 @@ export function makeVertical(app: App, s: Snap, axis: 0 | 1 | 2): boolean {
     cid = sc.newId('c'); sc.cols.set(cid, { id: cid, pts: ids, head: [null, null] });
   });
   if (!app.sc.cols.has(cid)) return false;
-  openCol(app, cid, axis === 2 ? app.colAxis : axis);
+  openCol(app, cid);
   return true;
 }
 
-/** Выбрать вертикаль: ось её меню, курсор — в верхней ждущей ячейке, если такая есть. */
-export function openCol(app: App, cid: string, axis: 0 | 1): void {
-  app.sel = new Set([`c:${cid}`]); app.colAxis = axis; app.snap = null; app.notice = '';
+/** Выбрать вертикаль: курсор — в первой ждущей ячейке (сверху по столбцу оси), если такая есть. */
+export function openCol(app: App, cid: string): void {
+  app.sel = new Set([`c:${cid}`]); app.snap = null; app.notice = '';
   const f = colFields(app).find(x => x.state === 'wait');
   if (f) app.numbers.focusField(f.key); else app.render();
 }
@@ -100,21 +100,29 @@ function stateOf(sc: Scene, id: string, a: 0 | 1 | 2): { m: number | null; head:
 }
 
 /**
- * Поля выбранной вертикали: шапка выбранной оси (одно число всем; пусто — у каждой своё) и ячейки точек сверху вниз —
- * своё число (перебивает шапку), от шапки (серое «шапка»), от поля или ждёт; ось даёт вектор — ячейки нет.
+ * Поля выбранной вертикали — как у одной точки, только столбцами (синий, зелёный, высота): шапка синего и зелёного
+ * (одно число всем; пусто — у каждой своё) и ячейки точек сверху вниз — своё число (перебивает шапку), от шапки, от
+ * поля или ждёт; ось даёт вектор — ячейки нет. По столбцам: Enter идёт вниз по оси.
  */
 export function colFields(app: App): Field[] {
   const cid = app.selCol(); if (!cid) return [];
-  const sc = app.sc, c = sc.cols.get(cid)!, a = app.colAxis, out: Field[] = [];
-  out.push({ key: 'ch', label: 'шапка', value: c.head[a], set: v => app.setHead(cid, a, v), clear: c.head[a] === null ? undefined : () => app.setHead(cid, a, null) });
-  for (const id of [...c.pts].reverse()) {
+  const sc = app.sc, c = sc.cols.get(cid)!, out: Field[] = [], rows = [...c.pts].reverse();
+  for (const a of [0, 1] as const) out.push({ key: `ch${a}`, label: 'шапка', value: c.head[a], set: v => app.setHead(cid, a, v), clear: c.head[a] === null ? undefined : () => app.setHead(cid, a, null) });
+  for (const a of [0, 1, 2] as const) for (const id of rows) {
     if (vectorInto(sc, id, a)) continue;
-    const { m, head } = stateOf(sc, id, a), z = toView(app.frame(), sc.p(id))[2]!;
-    out.push({ key: `cc:${id}`, label: `${Math.round(z)}`, axis: a, node: id, value: Math.abs(m ?? sc.p(id)[a]!),
+    const { m, head } = stateOf(sc, id, a);
+    out.push({ key: `cc:${id}:${a}`, label: ['синий', 'зелёный', 'высота'][a]!, axis: a, value: Math.abs(m ?? sc.p(id)[a]!),
       state: m !== null ? (head ? 'head' : 'meas') : sc.requested(id, a) ? 'wait' : 'field',
       set: v => app.measure(id, a, v), clear: m !== null && !head ? () => app.unmeasure(id, a) : undefined });
   }
   return out;
+}
+
+/** Кружок оси над столбцом: ждёт ли вся вертикаль этой оси (как запрос у одной точки, 014). */
+export function colReq(app: App, cid: string, a: 0 | 1 | 2): 'meas' | 'wait' | 'field' {
+  const sc = app.sc, pts = sc.cols.get(cid)?.pts ?? [];
+  if (pts.length && pts.every(id => app.measured(id, a) !== null || !!vectorInto(sc, id, a))) return 'meas';
+  return pts.some(id => sc.requested(id, a)) ? 'wait' : 'field';
 }
 
 /** Высоты у кнопок точек: три поля; пусто — высоты нет. */

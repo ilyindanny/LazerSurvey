@@ -76,8 +76,7 @@ export class Input {
     else if (a === 'view3d') this.app.views.go3d();
     else if (a === 'ortho') this.app.views.ortho();
     else if (a === 'focus') this.app.numbers.focusField(b.dataset.key!);
-    else if (a === 'req') { this.app.numbers.commitPending(); this.app.toggleRequest(b.dataset.node ? [b.dataset.node] : this.app.selIds('n'), Number(b.dataset.axis) as 0 | 1 | 2); }
-    else if (a === 'caxis') { this.app.numbers.commitPending(); this.app.colAxis = Number(b.dataset.axis) as 0 | 1; this.app.render(); }   // ось меню вертикали (099)
+    else if (a === 'req') { this.app.numbers.commitPending(); const c = this.app.selCol(); this.app.toggleRequest(c ? this.app.sc.cols.get(c)!.pts : this.app.selIds('n'), Number(b.dataset.axis) as 0 | 1 | 2); }   // у вертикали — всей (099)
     else if (a === 'vert') { this.app.vert.on = !this.app.vert.on; saveVert(this.app.vert); this.app.render(); }
     else if (a === 'vhon') { const h = this.app.vert.hs[Number(b.dataset.i)]; if (h) { h.on = !h.on; saveVert(this.app.vert); this.app.render(); } }
     else if (a === 'nextreq') this.app.nextWaiting();

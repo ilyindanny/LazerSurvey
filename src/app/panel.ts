@@ -9,6 +9,7 @@ import type { Field } from './numbers.ts';
 import { LASER_KEY } from './snap.ts';
 import { toolsOf } from './tools/index.ts';
 import { isPointTool } from './tools/point.ts';
+import { colReq } from './column.ts';
 import { selVector, vectorAxes, vectorInto, vectorState } from './tools/vector.ts';
 
 const mm = (v: number) => String(Math.round(v));
@@ -69,10 +70,13 @@ export class Panel {
     }
     const cid = this.app.selCol();                                 // вертикаль (099): ось, шапка, столбик сверху вниз
     if (cid) {
-      const c = this.app.sc.cols.get(cid)!, a = this.app.colAxis; hdr(`Вертикаль · точек ${c.pts.length}`);
-      props.push(`<div class="vrow"><span class="lbl">ось</span><span class="seg">${AXIS_LABEL.filter(([x]) => x < 2).map(([x, t]) => `<button class="ax${x === a ? ' on' : ''}" data-act="caxis" data-axis="${x}">${t}</button>`).join('')}</span></div>`);
-      props.push(`<div class="prow"><span></span>${fld('ch')}</div>`);
-      for (const f of fields) if (f.key.startsWith('cc:')) props.push(this.fieldHtml(f));
+      // как у одной точки, только столбцами: кружки осей (ждёт вся вертикаль), шапка, точки сверху вниз
+      const c = this.app.sc.cols.get(cid)!; hdr(`Вертикаль · точек ${c.pts.length}`);
+      const cell = (k: string) => (byKey.has(k) ? this.cellHtml(byKey.get(k)!) : '<span class="cell vec">вектор</span>');
+      const g = [...AXIS_LABEL.map(([a, t]) => `<span class="ch">${this.reqHtml(a, colReq(this.app, cid, a))}<span class="lbl">${t}</span></span>`),
+        cell('ch0'), cell('ch1'), '<span class="cell none"></span>',
+        ...[...c.pts].reverse().flatMap(id => [0, 1, 2].map(a => cell(`cc:${id}:${a}`)))];
+      props.push(`<div class="cgrid">${g.join('')}</div>`);
     }
     if (isPointTool(this.app.tool) && !this.app.chain) {           // у кнопок точек: «Вертикаль» и три высоты (099)
       const v = this.app.vert;
@@ -155,14 +159,22 @@ export class Panel {
     const held = !!x.step && this.app.held.has(x.key);              // число шага держит шаг (055)
     const by = !on && (x.state === 'field' || x.state === 'head') ? `<small class="by">${x.state === 'head' ? 'шапка' : 'поле'}</small>` : '';
     const row = `<button class="vrow fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
-    return x.axis !== undefined && x.state ? `<div class="prow">${this.reqHtml(x.axis, x.state, x.node)}${row}</div>` : row;
+    return x.axis !== undefined && x.state ? `<div class="prow">${this.reqHtml(x.axis, x.state)}${row}</div>` : row;
   }
   /**
    * Кружок числа точки (034) — он же галочка запроса (014): касание ставит или снимает «эту ось мерю». Язык — как у
    * значка на чертеже (089): залит ярко — ждёт замера; тонкое яркое кольцо — замерено; серое кольцо — число даёт поле.
    */
-  reqHtml(axis: 0 | 1 | 2, state: 'meas' | 'wait' | 'field' | 'head', node?: string): string {
-    return `<button class="rq" data-act="req" data-axis="${axis}"${node ? ` data-node="${node}"` : ''} title="Запрос: эту ось мерю (касание — поставить или снять)"><i class="dot a${axis} ${state === 'head' ? 'meas' : state}"></i></button>`;
+  reqHtml(axis: 0 | 1 | 2, state: 'meas' | 'wait' | 'field' | 'head'): string {
+    return `<button class="rq" data-act="req" data-axis="${axis}" title="Запрос: эту ось мерю (касание — поставить или снять)"><i class="dot a${axis} ${state === 'head' ? 'meas' : state}"></i></button>`;
+  }
+  /** Ячейка вертикали (099): число; своё — чёрное, от шапки и от поля — серое, ждёт — серое в рамке; набор — как в поле. */
+  cellHtml(x: Field): string {
+    const on = this.app.edit.key === x.key && !this.app.calc.on; let v = x.value === null ? '' : fmtNum(x.value);
+    if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
+    else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
+    else if (!on && x.value === null && x.key.startsWith('ch')) v = '<small class="by">шапка</small>';   // пустая шапка — подписана
+    return `<button class="fld cell${on ? ' on' : ''}${x.state ? ` ${x.state}` : ''}${x.key.startsWith('ch') ? ' head0' : ''}" data-act="focus" data-key="${x.key}"><span class="pv">${v}</span></button>`;
   }
   /** Ждут замера (014): сколько осей с запросом без своего числа; касание — к следующей такой точке. В образмерке. */
   waitHtml(): string {

@@ -86,7 +86,6 @@ export class App {
   stalkOffer: { id: string; to: string } | null = null;
   /** «Вертикаль» и три высоты у кнопок точек (099); ось, которую показывает меню выбранной вертикали. */
   vert: VertSet = loadVert();
-  colAxis: 0 | 1 = 0;
   snap: Snap | null = null;
   /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
   refs: string[] = [];

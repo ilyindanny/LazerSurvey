@@ -16,7 +16,7 @@ const FLASH_MS = 160;
  * откуда число — замер, ждёт замера (запрос, 014) или поле. clear — что значит стёртое число (068: снять замер); нет —
  * стёртое возвращается. end — Enter записывает и выходит из поля (одно число: длина вектора), а не идёт к следующему.
  */
-export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; node?: string; state?: 'meas' | 'wait' | 'field' | 'head'; clear?: () => string | void; end?: boolean }
+export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'wait' | 'field' | 'head'; clear?: () => string | void; end?: boolean }
 
 export class Numbers {
   /** Нажатая кнопка калькулятора — подсвечена мгновение: меню перерисовывается, и без этого нажатия не видно. */
