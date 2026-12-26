@@ -135,6 +135,12 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
   // замерено — тонкая дуга
   const meas = new Map<string, number>(); for (const m of sc.meas) if (m.kind === 'coord') meas.set(m.node, (meas.get(m.node) ?? 0) | (1 << m.axis));
   const vec = new Set(sc.meas.flatMap(m => (m.kind === 'vector' ? [m.from, m.to] : [])));
+  for (const col of sc.cols.values()) {                               // вертикаль (099): пунктир через её точки — ломаный, если разъехались
+    const V = col.pts.map(id => q.get(id)); if (V.length < 2 || V.some(v => !v || !seen(v))) continue;
+    const S = V.map(v => P(v!)), path = () => { ctx.beginPath(); S.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); };
+    if (st.sel.has(`c:${col.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * st.mark; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; path(); ctx.stroke(); }
+    ctx.strokeStyle = c.archLine!; ctx.globalAlpha = 0.65; ctx.lineWidth = 1.3 * st.mark; ctx.setLineDash([5 * st.mark, 4 * st.mark]); path(); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
   for (const [k, m] of sc.stalks) {                                    // ножка (093): тонкая черта от соседки к точке
     const a = q.get(k), b = q.get(m); if (!a || !b || !seen(a) || !seen(b)) continue; const pa = P(a), pb = P(b);
     ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.2 * st.mark; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(pb.x, pb.y); ctx.lineTo(pa.x, pa.y); ctx.stroke();

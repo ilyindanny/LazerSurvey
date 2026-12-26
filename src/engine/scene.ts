@@ -50,7 +50,7 @@ export type Relation = { kind: 'on'; a: string; from: string; to: string; d: num
 
 /** Замеры автора. */
 export type Meas =
-  | { kind: 'coord'; id: string; node: string; axis: Axis; value: number }
+  | { kind: 'coord'; id: string; node: string; axis: Axis; value: number; col?: string }   // col — число от шапки вертикали (099)
   | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean };
 
 /**
@@ -69,6 +69,13 @@ interface ZeroOld { node: string; dir?: string; angle?: number }
 export interface Laser { turn: number }
 
 /** Чертёж в виде данных — для хранения и отмены. */
+/**
+ * Вертикаль (099): точки одна над другой, снизу вверх (касание точкой по стене ставит их от пола до верха), и шапка —
+ * одно число на синюю и зелёную оси для всех её точек. Точки — обычные точки стены и линий: свои числа ломают вертикаль
+ * в ломаную, она так и рисуется.
+ */
+export interface Col { id: string; pts: string[]; head: [number | null, number | null] }
+
 export interface SceneData {
   format: 'laser-survey-scene'; version: 1; seq: number;
   nodes: ([string, V3] | [string, V3, V3])[]; lines: Line[]; faces: Face[]; objs: Obj[]; rels: Relation[]; meas: Meas[]; zero?: Zero | ZeroOld; laser?: Laser;
@@ -76,6 +83,8 @@ export interface SceneData {
   req?: [string, number][];
   /** Точки на ножке: точка → соседка, у которой она стоит (093). */
   stalks?: [string, string][];
+  /** Вертикали (099). */
+  cols?: Col[];
 }
 
 export class Scene {
@@ -95,6 +104,8 @@ export class Scene {
    * не держит и не тянет (не точка грани), в DXF — на своём слое с ножкой.
    */
   stalks = new Map<string, string>();
+  /** Вертикали (099): id → точки снизу вверх и шапка. */
+  cols = new Map<string, Col>();
   zero?: Zero;
   laser: Laser = { turn: 0 };
   private seq = 0;
@@ -110,6 +121,7 @@ export class Scene {
     s.rels = this.rels.map(r => ({ ...r })); s.meas = this.meas.map(m => ({ ...m }));
     for (const [k, m] of this.req) if (this.nodes.has(k)) s.req.set(k, m);
     for (const [k, m] of this.stalks) if (this.nodes.has(k) && this.nodes.has(m)) s.stalks.set(k, m);
+    for (const c of this.cols.values()) s.cols.set(c.id, { id: c.id, pts: [...c.pts], head: [...c.head] as Col['head'] });
     if (this.zero) s.zero = { at: [...this.zero.at] as V3, angle: this.zero.angle };
     s.laser = { ...this.laser }; s.seq = this.seq;
     return s;
@@ -118,7 +130,7 @@ export class Scene {
   toJSON(): SceneData {
     const c = this.clone();
     return { format: 'laser-survey-scene', version: 1, seq: c.seq, nodes: [...c.nodes.values()].map(n => (n.side ? [n.id, n.p, n.side] : [n.id, n.p])), lines: [...c.lines.values()],
-      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser, ...(c.req.size ? { req: [...c.req] } : {}), ...(c.stalks.size ? { stalks: [...c.stalks] } : {}) };
+      faces: [...c.faces.values()], objs: [...c.objs.values()], rels: c.rels, meas: c.meas, zero: c.zero, laser: c.laser, ...(c.req.size ? { req: [...c.req] } : {}), ...(c.stalks.size ? { stalks: [...c.stalks] } : {}), ...(c.cols.size ? { cols: [...c.cols.values()] } : {}) };
   }
 
   static fromJSON(d: SceneData): Scene {
@@ -132,6 +144,7 @@ export class Scene {
     s.rels = d.rels.filter(r => r.kind === 'on').map(r => ({ ...r })); s.meas = d.meas.map(m => ({ ...m })); s.seq = d.seq;
     for (const [k, m] of d.req ?? []) if (s.nodes.has(k) && m) s.req.set(k, m);
     for (const [k, m] of d.stalks ?? []) if (s.nodes.has(k) && s.nodes.has(m)) s.stalks.set(k, m);
+    for (const c of d.cols ?? []) { const pts = c.pts.filter(id => s.nodes.has(id)); if (pts.length) s.cols.set(c.id, { id: c.id, pts, head: [c.head[0] ?? null, c.head[1] ?? null] }); }
     if (d.zero && 'at' in d.zero) s.zero = { at: [d.zero.at[0], d.zero.at[1], d.zero.at[2]], angle: d.zero.angle };
     else if (d.zero) {                                                   // до 069 ноль был узлом: знак встаёт туда же, узел остаётся узлом
       const z = d.zero, o = s.nodes.get(z.node)?.p ?? [0, 0, 0], q = z.dir && z.dir !== z.node ? s.nodes.get(z.dir)?.p : undefined;
@@ -293,6 +306,30 @@ export class Scene {
    * У точки есть своё (014, 069, 091, 098): число, запрос или вектор. Такая точка не пустая: уход вектора её не уносит,
    * линия под ней сама не срастается, в DXF она идёт.
    */
+  /**
+   * Шапка вертикали (099) — одно число многим: у каждой её точки без своего числа по этой оси и без вектора в эту ось —
+   * число от шапки (`col`), со стороной точки от луча; своё число точки главнее шапки. Ушедших точек в вертикали нет,
+   * пустая вертикаль уходит. Вызывается перед пересчётом и после каждой правки.
+   */
+  syncCols(): void {
+    for (const c of [...this.cols.values()]) { c.pts = c.pts.filter(id => this.nodes.has(id)); if (!c.pts.length) this.cols.delete(c.id); }
+    const want = new Map<string, { col: string; value: number }>();
+    for (const c of this.cols.values()) for (const a of [0, 1] as const) {
+      const h = c.head[a]; if (h === null) continue;
+      for (const id of c.pts) {
+        if (this.meas.some(m => (m.kind === 'coord' ? m.node === id && m.axis === a && !m.col : m.to === id && m.axis === a))) continue;
+        want.set(`${id}|${a}`, { col: c.id, value: (sideOf(this.nodes.get(id)!, a) || 1) * h });
+      }
+    }
+    this.meas = this.meas.filter(m => !(m.kind === 'coord' && m.col && !want.has(`${m.node}|${m.axis}`)));
+    for (const [k, w] of want) {
+      const [id, ax] = k.split('|') as [string, string], a = Number(ax) as Axis;
+      const m = this.meas.find(x => x.kind === 'coord' && x.node === id && x.axis === a);
+      if (m && m.kind === 'coord') { m.value = w.value; m.col = w.col; } else this.meas.push({ kind: 'coord', id: this.newId('m'), node: id, axis: a, value: w.value, col: w.col });
+    }
+  }
+  /** Вертикаль, в которой точка (099). */
+  colOf(id: string): Col | undefined { return [...this.cols.values()].find(c => c.pts.includes(id)); }
   own(id: string): boolean { return this.req.has(id) || this.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id)); }
   /** Поставить или снять запрос оси. */
   request(id: string, axis: Axis, on: boolean): void {

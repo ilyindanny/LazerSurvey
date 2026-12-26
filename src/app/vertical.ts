@@ -1,0 +1,62 @@
+// Вертикаль по стене (решение 099, автор 2026-12-26): касание точкой по стене — через это место вверх и вниз по её
+// плоскости, по соседним граням той же плоскости, пока поверхность не кончится (под балкой — конец). Точки: низ, верх,
+// все пересечения с линиями на этой плоскости (кубик на стене — по его контуру), и высоты из меню точки — от пола
+// чертежа (высота вида), где бы ни стоял лазер. Чистая геометрия в координатах вида, без приложения.
+import { add, cross, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
+import type { Poly, Seg } from './snap.ts';
+
+/** Сколько миллиметров — ещё та же плоскость и то же место (рисунок, не замер). */
+const TOL = 1;
+
+/** Нормаль многоугольника (Ньюэлл), единичная. */
+function normal(P: V3[]): V3 {
+  let n: V3 = [0, 0, 0];
+  for (let i = 0; i < P.length; i++) { const a = P[i]!, b = P[(i + 1) % P.length]!; n = add(n, cross(a, b)); }
+  const L = norm(n); return L > 1e-9 ? scale(n, 1 / L) : [0, 0, 0];
+}
+
+/**
+ * Точки вертикали через q на грани face, снизу вверх: где (q) и на каких линиях (lines — линия делится в точке).
+ * Пусто — грань лежит (пол, потолок): вертикали по ней нет.
+ */
+export function verticalPoints(faces: Poly[], segs: Seg[], face: string, q: V3, hs: number[]): { q: V3; lines: string[] }[] {
+  const F = faces.find(f => f.id === face); if (!F || F.pts.length < 3) return [];
+  const n = normal(F.pts), d = dot(n, F.pts[0]!);
+  const up = sub([0, 0, 1], scale(n, n[2]!)), L = norm(up); if (L < 0.5) return [];
+  const u = scale(up, 1 / L), e = cross(n, u);
+  const on = (p: V3) => Math.abs(dot(p, n) - d) <= TOL;
+  const st = (p: V3): [number, number] => [dot(sub(p, q), e), dot(sub(p, q), u)];
+  // где прямая s = 0 внутри граней этой плоскости: отрезки по t, сросшиеся — одна поверхность
+  const iv: [number, number][] = [];
+  for (const f of faces) {
+    if (f.id !== face && !f.pts.every(on)) continue;
+    const ts: number[] = [];
+    f.pts.forEach((a, i) => {
+      const b = f.pts[(i + 1) % f.pts.length]!, [sa, ta] = st(a), [sb, tb] = st(b);
+      if ((sa >= 0) !== (sb >= 0)) ts.push(ta + (tb - ta) * (sa / (sa - sb)));
+    });
+    ts.sort((x, y) => x - y); for (let k = 0; k + 1 < ts.length; k += 2) iv.push([ts[k]!, ts[k + 1]!]);
+  }
+  iv.sort((x, y) => x[0] - y[0]);
+  const run: [number, number][] = [];
+  for (const r of iv) { const last = run[run.length - 1]; if (last && r[0] <= last[1] + TOL) last[1] = Math.max(last[1], r[1]); else run.push([r[0], r[1]]); }
+  const span = run.find(([a, b]) => a - TOL <= 0 && 0 <= b + TOL); if (!span) return [];
+  const [t0, t1] = span, inside = (t: number) => t > t0 + TOL && t < t1 - TOL;
+  // низ, верх, пересечения с линиями этой плоскости (вдоль самой вертикали — не пересечение), высоты от пола
+  const ts: number[] = [t0, t1];
+  const flat = segs.filter(s => on(s.a) && on(s.b));
+  for (const s of flat) {
+    const [sa, ta] = st(s.a), [sb, tb] = st(s.b);
+    if (Math.abs(sa) < TOL && Math.abs(sb) < TOL) continue;
+    if ((sa >= 0) !== (sb >= 0)) { const t = ta + (tb - ta) * (sa / (sa - sb)); if (inside(t)) ts.push(t); }
+  }
+  for (const h of hs) { const t = (h - q[2]!) / u[2]!; if (inside(t)) ts.push(t); }
+  ts.sort((x, y) => x - y);
+  const out: { q: V3; lines: string[] }[] = [];
+  for (const t of ts) {
+    const p = add(q, scale(u, t)); if (out.length && norm(sub(out[out.length - 1]!.q, p)) <= TOL) continue;
+    const lines = flat.filter(s => { const w = sub(s.b, s.a), k = Math.max(0, Math.min(1, dot(sub(p, s.a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(s.a, scale(w, k)), p)) <= 0.5; }).map(s => s.id);
+    out.push({ q: p, lines });
+  }
+  return out;
+}

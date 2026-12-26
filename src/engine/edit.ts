@@ -230,6 +230,7 @@ export function mergeNodes(sc: Scene, keep: string, drop: string): boolean {
   sc.meas = sc.meas.map(m => (m.kind === 'coord' ? { ...m, node: re(m.node) } : { ...m, from: re(m.from), to: re(m.to) }));
   const rq = (sc.req.get(keep) ?? 0) | (sc.req.get(drop) ?? 0); if (rq) sc.req.set(keep, rq); sc.req.delete(drop);   // запросы — вместе
   sc.stalks.delete(drop); for (const [k, m] of [...sc.stalks]) if (m === drop) { if (k === keep) sc.stalks.delete(k); else sc.stalks.set(k, keep); }
+  for (const c of sc.cols.values()) c.pts = [...new Set(c.pts.map(re))];                 // вертикаль — с оставшимся (099)
   if (sc.stalks.get(keep) === keep) sc.stalks.delete(keep);
   sc.nodes.delete(drop);
   return true;

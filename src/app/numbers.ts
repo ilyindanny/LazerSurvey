@@ -1,5 +1,6 @@
 // Числа в меню (решения 027, 029, 042): поля, правка в поле, запись, Enter и Tab по полям, кнопки калькулятора.
 import type { App } from './app.ts';
+import { colFields, vertFields } from './column.ts';
 import { fmtNum } from './field.ts';
 import { toolsOf } from './tools/index.ts';
 import { vectorInto } from './tools/vector.ts';
@@ -15,7 +16,7 @@ const FLASH_MS = 160;
  * откуда число — замер, ждёт замера (запрос, 014) или поле. clear — что значит стёртое число (068: снять замер); нет —
  * стёртое возвращается. end — Enter записывает и выходит из поля (одно число: длина вектора), а не идёт к следующему.
  */
-export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; state?: 'meas' | 'wait' | 'field'; clear?: () => string | void; end?: boolean }
+export interface Field { key: string; label: string; value: number | null; set: (v: number) => string | void; step?: boolean; axis?: 0 | 1 | 2; node?: string; state?: 'meas' | 'wait' | 'field' | 'head'; clear?: () => string | void; end?: boolean }
 
 export class Numbers {
   /** Нажатая кнопка калькулятора — подсвечена мгновение: меню перерисовывается, и без этого нажатия не видно. */
@@ -37,11 +38,13 @@ export class Numbers {
       const id = pts[0]!;
       for (const [axis, label] of [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const) {
         if (vectorInto(app.sc, id, axis)) continue;                      // ось даёт вектор — в меню точки «по вектору», не поле
-        const m = app.measured(id, axis);
-        out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m !== null ? 'meas' : app.sc.requested(id, axis) ? 'wait' : 'field', set: v => app.measure(id, axis, v),
-          clear: m === null ? undefined : () => app.unmeasure(id, axis) });
+        const m = app.measured(id, axis), head = app.sc.meas.some(x => x.kind === 'coord' && x.node === id && x.axis === axis && !!x.col);   // от шапки вертикали (099)
+        out.push({ key: `m${axis}`, label, axis, value: Math.abs(m ?? app.sc.p(id)[axis]!), state: m !== null ? (head ? 'head' : 'meas') : app.sc.requested(id, axis) ? 'wait' : 'field', set: v => app.measure(id, axis, v),
+          clear: m === null || head ? undefined : () => app.unmeasure(id, axis) });
       }
     }
+    out.push(...colFields(app));                                        // выбранная вертикаль: шапка и столбик (099)
+    if (isPointTool(app.tool) && !app.chain) out.push(...vertFields(app));   // высоты у кнопок точек (099)
     // меню вида (086): когда ничего не выбрано и ничего не рисуешь — перспектива в 3D (057); в меню точек и прочего её нет
     if (!app.look && !app.anim && !app.sel.size && !app.tool && !app.chain) out.push({ key: 'fov', label: 'Перспектива', value: app.fov3d, set: v => app.setFov(v) });
     return out;
@@ -70,7 +73,7 @@ export class Numbers {
     if (!f) { this.app.edit.close(); return false; }
     // не трогал — нечего записывать; но набранное в незаписанное число (серое: от поля или ждёт замера) то же самое —
     // замер: совпало — тоже факт (068, 096)
-    if (!this.app.edit.dirty && (this.app.edit.sel || (f.state !== 'field' && f.state !== 'wait'))) return true;
+    if (!this.app.edit.dirty && (this.app.edit.sel || (f.state !== 'field' && f.state !== 'wait' && f.state !== 'head'))) return true;
     if (this.app.edit.input === '') {                                  // стёр число: снять замер (068); где нечего снимать — вернуть
       if (!f.clear) { this.app.edit.revert(); return true; }
       this.app.notice = ''; const err = f.clear(); if (err) { this.app.note(err); return false; }

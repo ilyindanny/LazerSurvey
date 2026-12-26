@@ -17,6 +17,7 @@ import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
+import { colHits, loadVert, type VertSet } from './column.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
@@ -83,6 +84,9 @@ export class App {
   retarget: string | null = null;
   /** Подвёл точку вплотную к другой (093): на этот момент в меню — «На ножку»; следующее действие предложение снимает. */
   stalkOffer: { id: string; to: string } | null = null;
+  /** «Вертикаль» и три высоты у кнопок точек (099); ось, которую показывает меню выбранной вертикали. */
+  vert: VertSet = loadVert();
+  colAxis: 0 | 1 = 0;
   snap: Snap | null = null;
   /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
   refs: string[] = [];
@@ -133,6 +137,7 @@ export class App {
     if (ch?.node && !this.sc.nodes.has(ch.node)) { ch.node = near(pn); if (!ch.node) this.chain = null; }
     if (ch?.first && !this.sc.nodes.has(ch.first)) ch.first = near(pf);
     holdOnFaces(this.sc);                                              // точка, оказавшаяся на грани, держится за неё (066)
+    this.sc.syncCols();                                                // вертикали без ушедших точек, шапки — их точкам (099)
     this.z.walls = pruneWalls(this.sc, this.z.walls);
   }
 
@@ -207,7 +212,14 @@ export class App {
 
   frame(): ViewFrame { return viewFrame(this.sc); }
   B(): Basis { return basis(this.cam); }
-  exists(k: string): boolean { if (k === LASER_KEY) return true; const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : k[0] === 'v' ? !!vecOf(this.sc, id) : this.sc.faces.has(id); }
+  exists(k: string): boolean { if (k === LASER_KEY) return true; const id = k.slice(2); return k[0] === 'n' ? this.sc.nodes.has(id) : k[0] === 'l' ? this.sc.lines.has(id) : k[0] === 'v' ? !!vecOf(this.sc, id) : k[0] === 'c' ? this.sc.cols.has(id) : this.sc.faces.has(id); }
+  /** Одна выбранная вертикаль (099). */
+  selCol(): string | undefined { const k = [...this.sel]; return k.length === 1 && k[0]!.startsWith('c:') && this.sc.cols.has(k[0]!.slice(2)) ? k[0]!.slice(2) : undefined; }
+  /** Шапка вертикали по оси (099): одно число всем её точкам без своего; null — стереть. Пересчёт — шаг отмены. */
+  setHead(cid: string, a: 0 | 1, v: number | null): string | void {
+    if (v !== null && v < 0) return 'Число без знака: сторона — та, где точка стоит от луча';
+    this.recount(() => { const c = this.sc.cols.get(cid); if (!c) return false; c.head[a] = v; });
+  }
   /** Точки выбранного в координатах вида: узлы, концы линий, углы граней (лазер — не чертёж: по нему ни плоскость рисования, ни «Орто»). */
   selPts(): V3[] { const fr = this.frame(); return [...this.parts().nodes].map(id => toView(fr, this.sc.p(id))); }
   /** Плоскости граней (нормаль и точка) — среди них «Орто» ищет плоскость выбранной линии. */
@@ -441,7 +453,7 @@ export class App {
   /** Поменять замеры и пересчитать — один шаг отмены; сообщения пересчёта — в меню. edit вернула false — отказ. */
   recount(edit: () => boolean | void): boolean {
     let problems: string[] = [];
-    const done = this.change(() => { if (edit() === false) return false; const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
+    const done = this.change(() => { if (edit() === false) return false; this.sc.syncCols(); const r = solve(this.sc); this.z.sc = r.scene; problems = r.report.problems; });
     if (problems.length) { const t = problems.join('; '); this.note(t[0]!.toUpperCase() + t.slice(1)); }
     return done;
   }
@@ -595,7 +607,7 @@ export class App {
     const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B) });
     // образмерка (030, 066): берутся точки — их числа — и плоскость, стена целиком, чтобы открыть на неё «Орто»; контур
     // не правится, линии и лазер не берутся
-    if (!this.arch) return [...list.filter(h => h.kind === 'node'), ...this.vectorHits(x, y), ...list.filter(h => h.kind === 'face')];
+    if (!this.arch) return [...list.filter(h => h.kind === 'node'), ...this.vectorHits(x, y), ...colHits(this, x, y), ...list.filter(h => h.kind === 'face')];
     return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
   /** Векторы под курсором (образмерка): стрелка ближе касания к линии, ближние на экране — первыми. */
@@ -709,7 +721,7 @@ export class App {
 
   /** Есть что удалить: в архитектуре — что-то выбрано, кроме лазера; в образмерке — векторы, точки образмерки, своё у узлов. */
   deletable(): boolean {
-    if (!this.arch) return [...this.sel].some(k => k.startsWith('v:') && this.exists(k)) || this.selIds('n').some(id => !!carrierOf(this.sc, id) || this.sc.own(id));
+    if (!this.arch) return [...this.sel].some(k => (k.startsWith('v:') || k.startsWith('c:')) && this.exists(k)) || this.selIds('n').some(id => !!carrierOf(this.sc, id) || this.sc.own(id));
     return [...this.sel].some(k => this.exists(k) && k !== LASER_KEY);
   }
 
@@ -722,18 +734,21 @@ export class App {
   deleteSelected(): void {
     if (!this.sel.size) return;
     if (!this.arch) {
-      const sc = this.sc, vs = [...this.sel].filter(k => k.startsWith('v:') && this.exists(k)).map(k => k.slice(2)), ps = this.selIds('n');
+      const sc = this.sc, vs = [...this.sel].filter(k => k.startsWith('v:') && this.exists(k)).map(k => k.slice(2));
+      const cs = [...this.sel].filter(k => k.startsWith('c:') && this.exists(k)).map(k => k.slice(2));          // вертикаль — её точки (099)
+      const ps = [...new Set([...this.selIds('n'), ...cs.flatMap(c => sc.cols.get(c)!.pts)])];
       const own = ps.filter(id => !!carrierOf(sc, id)), rest = ps.filter(id => !own.includes(id));          // точки образмерки и узлы чертежа (098)
       const has = (m: Meas) => vs.includes(m.id) || (m.kind === 'coord' ? ps.includes(m.node) : ps.includes(m.from) || ps.includes(m.to));
       const nm = sc.meas.filter(has).length, nr = rest.filter(id => sc.req.has(id)).length, nv = sc.meas.filter(m => m.kind === 'vector' && has(m)).length;
       // концы уходящих векторов, в которых ничего своего (ни чисел, ни запроса, ни другого вектора), уходят с ними (091, 095)
       const ends = [...new Set(sc.meas.filter(m => m.kind === 'vector' && has(m)).flatMap(m => (m.kind === 'vector' ? [m.from, m.to] : [])))].filter(n => !ps.includes(n));
       let dropped = 0;
-      if (!own.length && !nm && !nr) { this.note(ps.length ? 'У выбранного ни чисел, ни запросов; чертёж удаляется в «Архитектуре»' : 'В образмерке «Удалить» — точки и векторы; чертёж удаляется в «Архитектуре»'); return; }
+      if (!own.length && !nm && !nr && !cs.length) { this.note(ps.length ? 'У выбранного ни чисел, ни запросов; чертёж удаляется в «Архитектуре»' : 'В образмерке «Удалить» — точки и векторы; чертёж удаляется в «Архитектуре»'); return; }
       this.sel.clear(); this.notice = '';
       this.recount(() => {
         sc.meas = sc.meas.filter(m => !has(m)); for (const id of rest) sc.req.delete(id);
         for (const id of own) removePoint(sc, id);
+        for (const c of cs) sc.cols.delete(c);
         for (const id of ends) if (this.dropEmpty(id)) dropped++;
       });
       const np = own.length + dropped, said = [np ? `точек ${np}` : '', nv ? `векторов ${nv}` : '', nm - nv > 0 ? `замеров ${nm - nv}` : '', nr ? `запросов ${nr}` : ''].filter(Boolean).join(', ');

@@ -102,3 +102,8 @@ button#disp { display: block; width: 100%; height: 52px; border: 0; border-radiu
 #keys .enter { grid-row: span 2; background: var(--snapGuide); font-size: 22px; }
 #keys .zero { grid-column: span 2; }
 @media (max-width: 760px) { #hist { display: none; } #keys button { min-height: 38px; } }
+/* вертикаль (099): «Вертикаль» и высоты у кнопок точек; отжатая высота — бледная */
+.seg.vert { margin: 6px 0 2px; }
+button.rq .dot.vt { background: transparent; box-shadow: inset 0 0 0 1.5px var(--textMuted); }
+button.rq .dot.vt.on { background: var(--textPrimary); box-shadow: none; }
+.prow.off .vrow { opacity: .45; }

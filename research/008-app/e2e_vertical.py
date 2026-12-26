@@ -1,0 +1,91 @@
+"""Вертикаль (решение 099). Сервер на 5173, затем python3 e2e_vertical.py [папка]. Автор 2026-12-26: у кнопки точки в
+меню — три поля высот, каждое нажимается и отжимается; низ, верх и все пересечения — сами; высоты — от пола чертежа.
+Вертикаль — линия через точки (ломается, когда числа разводят точки), выбирается, у неё шапка и столбик ячеек; ячейку
+можно перебить, несмотря на шапку."""
+import sys, json
+from playwright.sync_api import sync_playwright
+OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+ok = []
+def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
+INSTALL = open(__file__.replace('e2e_vertical.py', 'e2e_lines.py')).read().split('INSTALL = """')[1].split('"""')[0]
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1366, 'height': 900}); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+    S = lambda js: pg.evaluate(js)
+    pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
+    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    at = lambda q: S(f"window.__scr({json.dumps(q)})")
+    def center(q, s): S(f"(() => {{ const a = window.__app; a.cam.s = {s}; const B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = a.cam.px - a.cam.s*d(q, B.r); a.cam.cy = a.cam.py + a.cam.s*d(q, B.u); a.render(); }})()")
+    def click(q, dx=0, dy=0): x, y = at(q); pg.mouse.click(x + dx, y + dy)
+    V = lambda nid: S(f"window.__v('{nid}')")
+    menu = lambda: S("document.getElementById('menu').innerText")
+    cols = lambda: S("[...window.__app.sc.cols.values()].map(c => ({ id: c.id, pts: c.pts, head: c.head }))")
+    def typ(t):
+        for ch in t: pg.keyboard.press(ch)
+        pg.keyboard.press('Enter')
+
+    # две стены, образмерка, спереди; рабочая плоскость — у выбранного (как в e2e_obraz)
+    pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)
+    for q in ([-1500, 0, 0], [-1500, -2000, 0], [1500, -2000, 0]): click(q)
+    pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")
+    pg.click('button[data-act="arch"]'); S("window.__app.show('front'); window.__app.finishAnim()"); center([0, -2000, 1200], 0.15)
+    H = S("window.__app.z.walls[0].height")
+    pg.click('button[data-tool="pb"]'); click([1300, -2000, 0], 3, -2); pg.keyboard.press('Escape')
+
+    # у зелёной кнопки — «Вертикаль» и три высоты (900, 1500, пусто)
+    pg.click('button[data-tool="pg"]')
+    check(S("!!document.querySelector('button[data-act=\"vert\"]')") and S("document.querySelectorAll('button[data-act=\"vhon\"]').length") == 3, 'у кнопки точки: «Вертикаль» и три высоты')
+    vals = S("['vh0','vh1','vh2'].map(k => document.querySelector(`button.fld[data-key=\"${k}\"] .pv`)?.textContent.trim())")
+    check(vals[0].startswith('900') and vals[1].startswith('1500') and vals[2] == '', f'высоты 900, 1500, пусто: {vals}')
+    pg.click('button[data-act="vert"]'); check(S("window.__app.vert.on"), '«Вертикаль» нажата')
+
+    # касание по стене — точки от пола до верха: низ, 900, 1500, верх; все ждут зелёного; выбрана вертикаль
+    S("window.__app.sel = new Set(['n:' + [...window.__app.sc.nodes.keys()].slice(-1)[0]])")
+    click([-600, -2000, 1200])
+    cs = cols(); c = cs[0] if cs else {'id': '', 'pts': []}
+    zs = [round(V(n)[2]) for n in c['pts']]
+    check(len(cs) == 1 and zs == [0, 900, 1500, round(H)], f'вертикаль: точки на {zs} (стена {H})')
+    check(all(abs(V(n)[0] + 600) < 1 and abs(V(n)[1] + 2000) < 1e-6 for n in c['pts']), 'все на месте касания, на стене')
+    check(all(S(f"window.__app.sc.requested('{n}', 1)") for n in c['pts']), 'все ждут зелёного')
+    check(S("[...window.__app.sel]") == [f"c:{c['id']}"] and 'Вертикаль · точек 4' in menu(), 'выбрана вертикаль, её меню')
+    top = c['pts'][-1]
+    check(S("window.__app.edit.key") == f'cc:{top}', f'курсор — в верхней ячейке: {S("window.__app.edit.key")}')
+
+    # шапка: 300 по зелёной — всем точкам; ячейки серые «шапка»
+    pg.click('button.fld[data-key="ch"]'); typ('300')
+    g = [abs(V(n)[0] - 0) for n in c['pts']]
+    green = [abs(S(f"window.__app.sc.p('{n}')[1]")) for n in c['pts']]
+    check(all(abs(v - 300) < 0.01 for v in green), f'шапка 300 — у всех: {green}')
+    check(menu().count('шапка') >= 4, 'ячейки — от шапки')
+    # ячейку перебил — эта точка своя, вертикаль ломается
+    mid = c['pts'][2]; pg.click(f'button.fld[data-key="cc:{mid}"]'); typ('320')
+    check(abs(abs(S(f"window.__app.sc.p('{mid}')[1]")) - 320) < 0.01 and abs(abs(S(f"window.__app.sc.p('{top}')[1]")) - 300) < 0.01, 'ячейка 320 — только у неё, остальные 300')
+    S(f"window.__app.render()"); pg.screenshot(path=f'{OUT}/vertical.png')
+
+    # отжал 1500 — следующая вертикаль без неё
+    pg.keyboard.press('Escape'); pg.click('button[data-tool="pg"]') if S("window.__app.tool") != 'pg' else None
+    pg.click('button[data-act="vhon"][data-i="1"]')
+    S(f"window.__app.sel = new Set(['n:{top}'])"); click([600, -2000, 1200])
+    c2 = [x for x in cols() if x['id'] != c['id']]
+    z2 = [round(V(n)[2]) for n in c2[0]['pts']] if c2 else []
+    check(z2 == [0, 900, round(H)], f'1500 отжата — нет её: {z2}')
+
+    # кнопкой по линии вертикали — новая точка в ней на своём месте
+    n0 = len(c2[0]['pts']) if c2 else 0
+    click([600, -2000, 1300])
+    c2b = [x for x in cols() if c2 and x['id'] == c2[0]['id']]
+    z3 = [round(V(n)[2]) for n in c2b[0]['pts']] if c2b else []
+    check(len(z3) == n0 + 1 and z3 == sorted(z3) and any(abs(z - 1300) < 40 for z in z3), f'по линии — точка в вертикали по порядку: {z3}')
+
+    # удалить вертикаль — её точки уходят; Ctrl+Z — вернулись
+    pg.keyboard.press('Escape'); S("window.__app.setTool(null)")
+    S(f"window.__app.sel = new Set(['c:{c2[0]['id'] if c2 else ''}']); window.__app.render()"); pg.click('button[data-act="delete"]')
+    check(len(cols()) == 1 and all(not S(f"window.__app.sc.nodes.has('{n}')") for n in (c2b[0]['pts'] if c2b else ['x'])), 'удалил вертикаль — её точки ушли')
+    pg.keyboard.press('Control+z'); check(len(cols()) == 2, 'Ctrl+Z — вернулась')
+
+    # касание по линии вертикали без инструмента — выбрана она
+    S("window.__app.sel.clear(); window.__app.render()"); pa, pb = V(c['pts'][0]), V(c['pts'][1]); click([(pa[k] + pb[k]) / 2 for k in range(3)])
+    check(S("[...window.__app.sel]") == [f"c:{c['id']}"], f'касание по линии — выбрана вертикаль: {S("[...window.__app.sel]")}')
+
+    check(not errors, f'без ошибок на странице: {errors[:2]}')
+    b.close()
+print(f'{sum(ok)} из {len(ok)}')
