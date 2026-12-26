@@ -151,6 +151,17 @@ export function splitLine(sc: Scene, id: string, p: V3): string | null {
   if (t * L <= SAME_MM || (1 - t) * L <= SAME_MM) return null;            // у конца — это уже конец
   const q = add(A, scale(sub(B, A), t)), a = l.a, b = l.b;
   const n = sc.newId('n'); sc.nodes.set(n, { id: n, p: q });
+  cutAt(sc, id, n);
+  const dn = dist(A, q);
+  sc.rels.push(dn <= L / 2 ? { kind: 'on', a: n, from: a, to: b, d: dn } : { kind: 'on', a: n, from: b, to: a, d: L - dn });
+  return n;
+}
+/**
+ * Разрезать линию id в узле n, что лежит на ней (общее у splitLine и seatOnLines): линия a–b — a–n (прежний id) и
+ * n–b; грани с ребром a–b получают n в обход между a и b; связи «на линии» — на ту половину, где их точка.
+ */
+function cutAt(sc: Scene, id: string, n: string): void {
+  const l = sc.lines.get(id)!, a = l.a, b = l.b, A = sc.p(a), L = dist(A, sc.p(b)), dn = dist(A, sc.p(n));
   l.b = n; sc.line(n, b);
   for (const f of sc.faces.values()) {
     if (f.obj) continue;
@@ -159,14 +170,42 @@ export function splitLine(sc: Scene, id: string, p: V3): string | null {
       if ((u === a && v === b) || (u === b && v === a)) { f.loop.splice(i + 1, 0, n); break; }
     }
   }
-  const dn = dist(A, q);
   for (const r of sc.rels) {
-    if (r.kind !== 'on' || !((r.from === a && r.to === b) || (r.from === b && r.to === a))) continue;
-    const fromA = r.from === a, d0 = fromA ? dn : L - dn;                      // от «своего» конца до новой точки
+    if (r.kind !== 'on' || r.a === n || !((r.from === a && r.to === b) || (r.from === b && r.to === a))) continue;
+    const fromA = r.from === a, d0 = fromA ? dn : L - dn;                      // от «своего» конца до узла
     if (r.d <= d0) r.to = n; else { r.from = n; r.d -= d0; }
   }
-  sc.rels.push(dn <= L / 2 ? { kind: 'on', a: n, from: a, to: b, d: dn } : { kind: 'on', a: n, from: b, to: a, d: L - dn });
-  return n;
+}
+
+/**
+ * Узел на ребре — в ребре (106): узел чертежа (у него свои линии), лежащий внутри линии, которая — ребро грани (стены),
+ * делит её — как брошенный на линию (059); грани с этим ребром получают его в обход, так стена с каждой стороны ребра
+ * знает, где на нём кончилась линия (балка у угла, у верха). Совпавшие после этого линии — одна. Свободные линии (не
+ * рёбра) не трогает: короткая, нарисованная на длинной, остаётся своей. Точки образмерки (без своих линий) и ровные
+ * объекты — тоже. Ответ — сколько разрезов и какие линии слились в какие (выбор переходит на оставшуюся).
+ */
+export function seatOnLines(sc: Scene): { cuts: number; merged: Map<string, string> } {
+  const objL = new Set([...sc.objs.values()].flatMap(o => o.lines)), objN = new Set([...sc.objs.values()].flatMap(o => o.nodes));
+  let cuts = 0;
+  for (let guard = 0; guard < 500; guard++) {
+    const deg = new Map<string, number>(); for (const l of sc.lines.values()) for (const k of [l.a, l.b]) deg.set(k, (deg.get(k) ?? 0) + 1);
+    const edge = new Set<string>(); for (const f of sc.faces.values()) if (!f.obj) f.loop.forEach((k, i) => edge.add([k, f.loop[(i + 1) % f.loop.length]!].sort().join('|')));
+    let hit: [string, string] | null = null;
+    search: for (const l of sc.lines.values()) {
+      if (objL.has(l.id) || !edge.has([l.a, l.b].sort().join('|'))) continue;
+      const A = sc.p(l.a), u = sub(sc.p(l.b), A), L2 = dot(u, u), L = Math.sqrt(L2); if (L < 4 * SAME_MM) continue;
+      for (const [id, nd] of sc.nodes) {
+        if (id === l.a || id === l.b || !deg.get(id) || objN.has(id)) continue;
+        const t = dot(sub(nd.p, A), u) / L2; if (t * L <= SAME_MM || (1 - t) * L <= SAME_MM) continue;
+        if (dist(nd.p, add(A, scale(u, t))) <= SAME_MM) { hit = [l.id, id]; break search; }
+      }
+    }
+    if (!hit) break;
+    cutAt(sc, hit[0], hit[1]); cuts++;
+  }
+  const seen = new Map<string, string>(), merged = new Map<string, string>();
+  if (cuts) for (const l of [...sc.lines.values()]) { const k = [l.a, l.b].sort().join('|'), was = seen.get(k); if (was) { sc.lines.delete(l.id); merged.set(l.id, was); } else seen.set(k, l.id); }
+  return { cuts, merged };
 }
 
 /**

@@ -53,7 +53,9 @@ with sync_playwright() as p:
     check(sn and sn['kind'] == 'proj', f'спереди на 2100 узел задней кромки — только проекция (пунктирное кольцо): {sn and sn["kind"]}')
     click([0, 0, 2100]); click([1200, 0, 2100]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
     check(node_at([0, 0, 2100]) and node_at([1200, 0, 2100]), 'передняя кромка легла в плоскость фронта, не ушла по диагонали к задней')
-    check(lines_at(node_at([0, -600, 2100])) == 1, 'с задней кромкой не соединилась')
+    bk, fr = node_at([0, -600, 2100]), node_at([0, 0, 2100])
+    check(not S(f"[...window.__app.sc.lines.values()].some(l => (l.a === '{bk}' && l.b === '{fr}') || (l.a === '{fr}' && l.b === '{bk}'))"), 'с задней кромкой не соединилась')
+    check(lines_at(bk) == 3, f'задняя кромка кончилась на ребре угла ниши — ребро разделилось в её узле, стенки его знают (106): {lines_at(bk)}')
     pg.screenshot(path=f'{OUT}/l_front.png')
 
     # --- ручка: выбрана линия у угла стенки — тянешь её конец, стенка стоит ---

@@ -34,7 +34,9 @@ with sync_playwright() as p:
     S(f"window.__app.sel = new Set(['f:{wf}']); window.__app.render()")
     pg.click(f'button.fld[data-key="wall:{S("window.__app.z.walls[0].id")}"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
     check(twins() == 0, 'верх стены лёг на концы линии — двух точек в одном месте нет')
-    check(S("window.__app.sc.nodes.size") == n0 - 2 and S("window.__app.sc.lines.size") == l0 - 1, 'узлов на два меньше, линия-двойник ушла')
+    # итог: стена 2400 — четыре угла и четыре ребра, верх лёг на линию; концы линии лежали на рёбрах стены — рёбра их
+    # знали сразу (106), поэтому считаем итог, а не разницу
+    check(S("window.__app.sc.nodes.size") == 4 and S("window.__app.sc.lines.size") == 4, f'итог — четыре угла и четыре ребра, двойников нет: {S("window.__app.sc.nodes.size")}, {S("window.__app.sc.lines.size")}')
     pg.keyboard.press('Meta+z'); check(S("window.__app.sc.nodes.size") == n0, 'отмена — как было')
     pg.keyboard.press('Meta+Shift+z')
 

@@ -5,7 +5,7 @@ import { basis, type Cam } from '../src/app/camera.ts';
 import { project } from '../src/app/camera.ts';
 import { pieces, snap3d } from '../src/app/snap.ts';
 import { fillLoop, flatCells } from '../src/app/tools/ops.ts';
-import { detachNode, mergeNodes, weldNodes } from '../src/engine/edit.ts';
+import { detachNode, mergeNodes, seatOnLines, weldNodes } from '../src/engine/edit.ts';
 import { SAME_MM, flatness, Scene } from '../src/engine/scene.ts';
 import type { V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
@@ -131,4 +131,20 @@ test('неплоская грань рисуется и выбирается т�
   assert.equal(pieces(flat).length, 1);
   const bentL: V3[] = [[0, 0, 0], [2000, 0, 0], [2000, 500, 0], [2000, 500, 300], [0, 500, 300], [0, 500, 0]];
   const t = pieces(bentL); assert.equal(t.length, 4); assert.ok(t.every(x => x.length === 3));
+});
+
+test('узел на чужой линии — в линии (106): ребро, проведённое поверх узла, делится в нём; стены по обе стороны его знают; двойная линия — одна', () => {
+  const sc = new Scene();
+  // две стены углом: передняя (y = 0) и правая (x = 1000), высота 1000; ребро угла у каждой — своя линия (как нарисовано заново)
+  const p0 = sc.node([0, 0, 0]), p1 = sc.node([1000, 0, 0]), p2 = sc.node([1000, 0, 1000]), p3 = sc.node([0, 0, 1000]);
+  const r1 = sc.node([1000, 800, 0]), r2 = sc.node([1000, 800, 1000]);
+  sc.line(p0, p1); sc.line(p1, p2); sc.line(p2, p3); sc.line(p3, p0); sc.line(p1, r1); sc.line(r1, r2); sc.line(r2, p2);
+  sc.faces.set('F', { id: 'F', loop: [p0, p1, p2, p3], inner: [] }); sc.faces.set('R', { id: 'R', loop: [p1, r1, r2, p2], inner: [] });
+  // балка: узел на ребре угла (на 700) и линия от него по правой стене — ребро угла не разрезано
+  const b = sc.node([1000, 0, 700]), c = sc.node([1000, 100, 700]); sc.line(b, c);
+  assert.equal(seatOnLines(sc).cuts, 1);
+  assert.ok(sc.faces.get('F')!.loop.includes(b) && sc.faces.get('R')!.loop.includes(b), 'и передняя, и правая стена получили узел');
+  const keys = [...sc.lines.values()].map(l => [l.a, l.b].sort().join('|')); assert.equal(new Set(keys).size, keys.length, 'двойных линий нет');
+  // точка образмерки (без своих линий) на линии — не трогает
+  const m = sc.node([500, 0, 0]); const before = sc.lines.size; assert.equal(seatOnLines(sc).cuts, 0); assert.equal(sc.lines.size, before); void m;
 });

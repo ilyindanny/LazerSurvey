@@ -5,7 +5,7 @@ import appCfg from '../config/app.json' with { type: 'json' };
 import sceneCfg from '../config/scene.json' with { type: 'json' };
 import theme from '../config/theme.json' with { type: 'json' };
 import { exportDxf3d } from '../engine/dxf3d.ts';
-import { carrierOf, deleteFace, deleteLine, deleteNode, healNode, leaveLine, mergeNodes, rayTri, removePoint, splitLine, weldNodes } from '../engine/edit.ts';
+import { carrierOf, deleteFace, deleteLine, deleteNode, healNode, leaveLine, mergeNodes, rayTri, removePoint, seatOnLines, splitLine, weldNodes } from '../engine/edit.ts';
 import { plan as solvePlan, solve } from '../engine/solve.ts';
 import { beamPrints, laserGeom, laserPose } from '../engine/laser.ts';
 import { SAME_MM, faceFrame, flatness, inPolygon, sideOf, to2, type Meas, type Scene } from '../engine/scene.ts';
@@ -131,7 +131,10 @@ export class App {
     // узлы начатой цепочки могли свестись с совпавшими — цепочка идёт дальше от того узла, что остался на их месте;
     // нарисованное удалили — продолжать не от чего, цепочка кончается
     const ch = this.chain, at = (id: string | null) => (id && this.sc.nodes.has(id) ? this.sc.p(id) : null), pn = at(ch?.node ?? null), pf = at(ch?.first ?? null);
-    weldNodes(this.sc); for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
+    weldNodes(this.sc);
+    const { merged } = seatOnLines(this.sc);                           // узел на ребре — в ребре; слившаяся линия — выбор на оставшуюся (106)
+    for (const [r, k] of merged) { if (this.sel.delete(`l:${r}`)) this.sel.add(`l:${k}`); if (ch) ch.lines = ch.lines.map(x => (x === r ? k : x)); }
+    for (const k of [...this.sel]) if (!this.exists(k)) this.sel.delete(k);
     const near = (p: V3 | null) => (p ? [...this.sc.nodes.values()].find(n => norm(sub(n.p, p)) <= SAME_MM)?.id ?? null : null);
     if (ch?.node && !this.sc.nodes.has(ch.node)) { ch.node = near(pn); if (!ch.node) this.chain = null; }
     if (ch?.first && !this.sc.nodes.has(ch.first)) ch.first = near(pf);
