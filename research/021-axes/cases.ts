@@ -208,6 +208,26 @@ for (const kind of ['одна стена', 'с боковой', 'закрыта�
   row('15. угол стены на 0,1 мм — стена неплоская', 'отход угла минус 0,1, мм', 1e-9, Math.abs(dev - 0.1));
   row('15. … и это больше «одного места»', 'одно место минус отход, мм (≤ 0 — видно)', 0, SAME_MM - dev);
 }
+// 16. поправки туда-сюда (автор 2026-12-26): ниша и точки на почти ровной стене, 10 серий по 40 поправок углов, точки
+//     на стене и точки на ребре по глубине в пределах ±10 мм — ниша не скачет и не уходит от «те же числа разом»
+{
+  const draw = () => { const s = zoneFromText(JSON.parse(readFileSync(new URL('./author-2026-12-26-niche-tilt.json', import.meta.url), 'utf8')).object.zones[0].doc)!.sc;
+    for (const n of s.nodes.values()) n.p[0] = 100; s.meas = []; s.pointOnFaceAt('f283', [100, 750, 100], 'pc'); s.splitEdge('n280', 'n279', 0.5, 'pe'); return s; };
+  const keys = ['n275', 'n276', 'n280', 'n279', 'pc', 'pe'], ids = ['n285', 'n286', 'n288', 'n290'];
+  const rng = (seed: number) => { let t = seed >>> 0; return () => { t = (t + 0x6d2b79f5) >>> 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; };
+  let worst = 0, jump = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const R = rng(seed); let s = draw(); const vals = new Map<string, number>(); let prev = 0;
+    for (let k = 0; k < 40; k++) {
+      const c = keys[Math.floor(R() * keys.length)]!, v = Math.round((100 + (R() * 2 - 1) * 10) * 10) / 10; vals.set(c, v); s.coord(c, 0, v);
+      const P = solve(s), t = s.clone(); for (const [id, p] of P) t.nodes.get(id)!.p.splice(0, 3, ...p); s = t;
+      const ref = draw(); for (const [n, x] of vals) ref.coord(n, 0, x); const Q = solve(ref);
+      const dv = Math.max(...ids.map(id => Math.abs(s.p(id)[0] - Q.get(id)![0]))); worst = Math.max(worst, dv); jump = Math.max(jump, dv - prev); prev = dv;
+    }
+  }
+  row('16. поправки туда-сюда ±10 мм: ниша от «те же числа разом»', 'наибольшее отличие, мм', 3, worst);
+  row('16. … скачок за одну поправку', 'наибольший, мм', 2, jump);
+}
 // 9. случайные комнаты: оси не мешают друг другу; повторный пересчёт ничего не меняет; за луч — никто
 {
   let cross = 0, again = 0, mix = 0, ms = 0; const n = 100;
