@@ -715,8 +715,9 @@ export class App {
   screenOf(q: V3): [number, number] { const p = project(this.cam, this.B(), q); return [p.x, p.y]; }
   /** Рамка выбора по экранным точкам (snap.ts, boxPick). */
   boxHits(x0: number, y0: number, x1: number, y1: number): Hit[] {
-    // в образмерке рамка берёт точки (запросы одним жестом многим, 072); стены и лазер — нет
-    if (!this.arch) return boxPick(this.cam, this.B(), [], [], x0, y0, x1, y1, this.pts());
+    // в образмерке рамка берёт поставленные точки (запросы одним жестом многим, 072): точки образмерки и узлы, у которых
+    // есть своё (число, запрос, вектор); углы чертежа без своего, стены и лазер — нет (102)
+    if (!this.arch) return boxPick(this.cam, this.B(), [], [], x0, y0, x1, y1, this.pts().filter(p => !!carrierOf(this.sc, p.id) || this.sc.own(p.id)));
     const free = this.pts().filter(p => this.orphan(p.id));                  // свободные точки рамка тоже берёт (069)
     return boxPick(this.cam, this.B(), this.segs(), this.polys(), x0, y0, x1, y1, free);
   }

@@ -67,8 +67,6 @@ button.fld { border: 0; background: transparent; padding: 0; width: 100%; text-a
 /* кружок числа точки — он же галочка запроса (014, 034): пустой яркий — ждёт замера */
 .dot.wait { opacity: 1; background: transparent; }
 .dot.wait.a0 { box-shadow: inset 0 0 0 2px var(--blueAxis); } .dot.wait.a1 { box-shadow: inset 0 0 0 2px var(--greenAxis); } .dot.wait.a2 { box-shadow: inset 0 0 0 2px var(--heightTriangle); }
-.prow { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; }
-.prow .vrow { grid-template-columns: 64px minmax(0, 1fr); }
 button.rq { border: 0; background: transparent; padding: 0; height: 30px; cursor: pointer; touch-action: manipulation; }
 button.rq .dot { width: 12px; height: 12px; margin: 0; opacity: 1; }
 /* кружок числа — тот же язык, что значок на чертеже (089): ждёт замера — залит, замерено — тонкое кольцо, от поля — серое кольцо */
@@ -106,11 +104,8 @@ button#disp { display: block; width: 100%; height: 52px; border: 0; border-radiu
 .seg.vert { margin: 6px 0 2px; }
 button.rq .dot.vt { background: transparent; box-shadow: inset 0 0 0 1.5px var(--textMuted); }
 button.rq .dot.vt.on { background: var(--textPrimary); box-shadow: none; }
-.prow.off .vrow { opacity: .45; }
 /* меню вертикали (099): как у точки, только столбцами — синий, зелёный, высота */
 .cgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center; }
-.cgrid .ch { display: flex; align-items: center; gap: 6px; }
-.cgrid .ch .lbl { font-size: 12px; color: var(--textMuted); }
 .cgrid .pv { display: block; padding: 0 8px; }
 .cgrid .pv .by { float: none; }
 .cgrid .fld.head .pv { color: var(--textMuted); font-weight: 500; }
@@ -125,3 +120,11 @@ button.rq .dot.vt.on { background: var(--textPrimary); box-shadow: none; }
 .card.tool .finish { margin: 6px 0 0; }
 .card.sel { box-shadow: inset 3px 0 0 var(--selectHalo); background: var(--cellBg); }
 .card.sel .hdr { margin-top: 0; }
+/* строка с кружком (102): кружок и подпись — одна кнопка, справа число; попадать легче */
+.trow { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px; align-items: center; }
+.trow .tog { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; height: 30px; padding: 0 4px 0 2px; border-radius: 8px; text-align: left; }
+.trow .tog .lbl, .cgrid .tog .lbl { font-size: 12px; color: var(--textMuted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trow button.tog:active, .cgrid button.tog:active { background: var(--keyBg); }
+.trow.off > .fld { opacity: .45; }
+.trow > .fld .pv, .trow > .pv { display: block; }
+.cgrid button.tog { display: flex; align-items: center; gap: 6px; width: 100%; }

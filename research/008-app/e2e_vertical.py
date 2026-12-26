@@ -51,11 +51,11 @@ with sync_playwright() as p:
     check(S("window.__app.edit.key") == f'cc:{top}:1', f'курсор — в верхней ячейке зелёного столбца: {S("window.__app.edit.key")}')
     heads = S("[...document.querySelectorAll('.cgrid .ch')].map(e => e.innerText.trim())")
     check(heads == ['синий', 'зелёный', 'высота'] and S("document.querySelectorAll('.cgrid button.cell').length") == 2 + 3 * 4, f'как у точки, только столбцами: {heads}')
-    check(S("document.querySelector('.cgrid .ch button.rq .dot').className").find('field') >= 0 and 'wait' in S("document.querySelectorAll('.cgrid .ch button.rq .dot')[1].className"), 'кружки: синий не ждёт, зелёный ждёт у всей вертикали')
+    check(S("document.querySelector('.cgrid button.ch .dot').className").find('field') >= 0 and 'wait' in S("document.querySelectorAll('.cgrid button.ch .dot')[1].className"), 'кружки: синий не ждёт, зелёный ждёт у всей вертикали')
     # синий кружок — ждёт вся вертикаль; ещё раз — снят
-    pg.click('.cgrid .ch:nth-child(1) button.rq')
-    check(all(S(f"window.__app.sc.requested('{n}', 0)") for n in c['pts']), 'синий кружок — синего ждёт вся вертикаль')
-    pg.click('.cgrid .ch:nth-child(1) button.rq')
+    pg.click('.cgrid button.ch:nth-child(1) .lbl')                       # по подписи «синий» — то же, что по кружку (102)
+    check(all(S(f"window.__app.sc.requested('{n}', 0)") for n in c['pts']), 'касание по «синий» — синего ждёт вся вертикаль')
+    pg.click('.cgrid button.ch:nth-child(1) .dot')
     check(not any(S(f"window.__app.sc.requested('{n}', 0)") for n in c['pts']), 'ещё раз — снят у всей')
 
     # шапка: 300 по зелёной — всем точкам; ячейки серые «шапка»

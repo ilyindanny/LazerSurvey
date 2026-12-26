@@ -67,16 +67,16 @@ export class Panel {
     for (const [axis, label] of AXIS_LABEL) {                       // числа точки (066); ось, которую даёт вектор, — «по вектору»
       if (byKey.has(`m${axis}`)) { props.push(fld(`m${axis}`)); continue; }
       const v = !this.app.arch && one && nodes.length ? vectorInto(this.app.sc, nodes[0]!, axis) : undefined; if (!v) continue;
-      props.push(`<div class="prow"><span></span><button class="vrow fld" data-act="selvec" data-id="${v.id}" title="Ось даёт вектор — касание выбирает его"><span class="lbl">${label}</span><span class="pv"><small class="by">по вектору</small>${fmtNum(Math.abs(this.app.sc.p(nodes[0]!)[axis]!))}</span></button></div>`);
+      props.push(`<div class="trow"><span class="tog"><span class="lbl">${label}</span></span><button class="fld" data-act="selvec" data-id="${v.id}" title="Ось даёт вектор — касание выбирает его"><span class="pv"><small class="by">по вектору</small>${fmtNum(Math.abs(this.app.sc.p(nodes[0]!)[axis]!))}</span></button></div>`);
     }
     const gid = selVCol(this.app);                                 // вектор во всю вертикаль (100): ось, шапка, длины сверху вниз
     if (gid) {
       const sc = this.app.sc, g = sc.vcols.get(gid)!, ax = vecOf(sc, g.pairs[0]!)?.axis ?? 0; hdr(`Вектор во всю вертикаль · длин ${g.pairs.length}`);
       props.push(`<div class="seg">${AXIS_LABEL.map(([a, t]) => `<button class="ax${a === ax ? ' on' : ''}" data-act="gaxis" data-axis="${a}" title="Ось: что задаёт длина">${t}</button>`).join('')}</div>`);
-      if (byKey.has('gh')) props.push(`<div class="prow"><span></span>${fld('gh')}</div>`);
+      if (byKey.has('gh')) props.push(`<div class="trow"><span class="tog"><span class="lbl">шапка</span></span>${this.valHtml(byKey.get('gh')!)}</div>`);
       for (const f of fields) if (f.key.startsWith('gl:')) {
         const vid = f.key.slice(3), dot = f.state === 'meas' || f.state === 'head' ? 'meas' : f.state === 'wait' ? 'wait' : 'field';
-        props.push(`<div class="prow"><button class="rq" data-act="greq" data-id="${vid}" title="Ждёт ли эту длину (касание — поставить или снять)"><i class="dot a${ax} ${dot}"></i></button>${this.fieldHtml(f)}</div>`);
+        props.push(this.togRow(`data-act="greq" data-id="${vid}" title="Ждёт ли эту длину (касание — поставить или снять)"`, `<i class="dot a${ax} ${dot}"></i>`, f.label, this.valHtml(f)));
       }
       props.push('<button class="finish" data-act="gdel">Убрать вектор</button>');
     }
@@ -85,7 +85,7 @@ export class Panel {
       // как у одной точки, только столбцами: кружки осей (ждёт вся вертикаль), шапка, точки сверху вниз
       const c = this.app.sc.cols.get(cid)!; hdr(`Вертикаль · точек ${c.pts.length}`);
       const cell = (k: string) => (byKey.has(k) ? this.cellHtml(byKey.get(k)!) : '<span class="cell vec">вектор</span>');
-      const g = [...AXIS_LABEL.map(([a, t]) => `<span class="ch">${this.reqHtml(a, colReq(this.app, cid, a))}<span class="lbl">${t}</span></span>`),
+      const g = [...AXIS_LABEL.map(([a, t]) => `<button class="rq tog ch" data-act="req" data-axis="${a}" title="Ждёт ли эту ось вся вертикаль (касание — поставить или снять)">${this.dotHtml(a, colReq(this.app, cid, a))}<span class="lbl">${t}</span></button>`),
         cell('ch0'), cell('ch1'), '<span class="cell none"></span>',
         ...[...c.pts].reverse().flatMap(id => [0, 1, 2].map(a => cell(`cc:${id}:${a}`)))];
       props.push(`<div class="cgrid">${g.join('')}</div>`);
@@ -93,7 +93,7 @@ export class Panel {
     if (isPointTool(this.app.tool) && !this.app.chain) {           // у кнопок точек: «Вертикаль» и три высоты (099)
       const v = this.app.vert;
       toolItems.push(`<div class="seg vert"><button class="ax${v.on ? ' on' : ''}" data-act="vert" title="Нажата — касание по стене ставит точки от пола до верха: низ, верх, пересечения и высоты">Вертикаль</button></div>`);
-      v.hs.forEach((h, i) => toolItems.push(`<div class="prow${v.on ? '' : ' off'}"><button class="rq" data-act="vhon" data-i="${i}" title="Нажата — высота работает"><i class="dot vt${h.on ? ' on' : ''}"></i></button>${fld(`vh${i}`)}</div>`));
+      v.hs.forEach((h, i) => toolItems.push(this.togRow(`data-act="vhon" data-i="${i}" title="Нажата — высота работает"`, `<i class="dot vt${h.on ? ' on' : ''}"></i>`, 'высота', this.valHtml(byKey.get(`vh${i}`)!), !v.on)));
     }
     const vec = selVector(this.app);
     if (vec) props.push(...this.vectorHtml(vec.id, byKey.has('vlen') ? fld('vlen') : ''));
@@ -101,7 +101,7 @@ export class Panel {
       hdr(`Точки: ${nodes.length}`);
       for (const [axis, label] of AXIS_LABEL) {
         const k = nodes.filter(id => this.app.sc.requested(id, axis)).length, m = nodes.filter(id => this.app.measured(id, axis) !== null).length;
-        props.push(`<div class="prow">${this.reqHtml(axis, k ? 'wait' : 'field')}<div class="vrow"><span class="lbl">${label}</span><span class="pv m">запрос: ${k === nodes.length ? 'у всех' : k ? `у ${k} из ${nodes.length}` : 'нет'}${m ? ` · замерено ${m}` : ''}</span></div></div>`);
+        props.push(this.togRow(`data-act="req" data-axis="${axis}"`, this.dotHtml(axis, k ? 'wait' : 'field'), label, `<span class="pv m">запрос: ${k === nodes.length ? 'у всех' : k ? `у ${k} из ${nodes.length}` : 'нет'}${m ? ` · замерено ${m}` : ''}</span>`));
       }
     }
     if (one && lines.length) hdr('Линия');
@@ -173,16 +173,26 @@ export class Panel {
     else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
     const held = !!x.step && this.app.held.has(x.key);              // число шага держит шаг (055)
     const by = !on && (x.state === 'field' || x.state === 'head') ? `<small class="by">${x.state === 'head' ? 'шапка' : 'поле'}</small>` : '';
-    const row = `<button class="vrow fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
-    return x.axis !== undefined && x.state ? `<div class="prow">${this.reqHtml(x.axis, x.state)}${row}</div>` : row;
+    const cls = `fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}`;
+    if (x.axis !== undefined && x.state) return this.togRow(`data-act="req" data-axis="${x.axis}" title="Запрос: эту ось мерю (касание — поставить или снять)"`, this.dotHtml(x.axis, x.state), x.label,
+      `<button class="${cls}" data-act="focus" data-key="${x.key}"><span class="pv">${by}${v}</span></button>`);
+    return `<button class="vrow ${cls}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
+  }
+  /** Только число поля, без подписи (справа в строке с кружком). */
+  valHtml(x: Field): string { const h = this.fieldHtml({ ...x, axis: undefined }); return h.replace(/<span class="lbl">[\s\S]*?<\/span>(?=<span class="pv">)/, '').replace('class="vrow ', 'class="'); }
+  /**
+   * Строка с кружком (102): кружок и подпись — одна кнопка (касание по слову «зелёный» — то же, что по кружку: попадать
+   * легче), справа — число или сведения.
+   */
+  togRow(attrs: string, dot: string, label: string, right: string, off = false): string {
+    return `<div class="trow${off ? ' off' : ''}"><button class="rq tog" ${attrs}>${dot}<span class="lbl">${label}</span></button>${right}</div>`;
   }
   /**
-   * Кружок числа точки (034) — он же галочка запроса (014): касание ставит или снимает «эту ось мерю». Язык — как у
+   * Кружок числа точки (034) — он же галочка запроса (014): касание (по нему и по подписи, 102) ставит или снимает «эту ось мерю». Язык — как у
    * значка на чертеже (089): залит ярко — ждёт замера; тонкое яркое кольцо — замерено; серое кольцо — число даёт поле.
    */
-  reqHtml(axis: 0 | 1 | 2, state: 'meas' | 'wait' | 'field' | 'head'): string {
-    return `<button class="rq" data-act="req" data-axis="${axis}" title="Запрос: эту ось мерю (касание — поставить или снять)"><i class="dot a${axis} ${state === 'head' ? 'meas' : state}"></i></button>`;
-  }
+  dotHtml(axis: 0 | 1 | 2, state: 'meas' | 'wait' | 'field' | 'head'): string { return `<i class="dot a${axis} ${state === 'head' ? 'meas' : state}"></i>`; }
+
   /** Ячейка вертикали (099): число; своё — чёрное, от шапки и от поля — серое, ждёт — серое в рамке; набор — как в поле. */
   cellHtml(x: Field): string {
     const on = this.app.edit.key === x.key && !this.app.calc.on; let v = x.value === null ? '' : fmtNum(x.value);

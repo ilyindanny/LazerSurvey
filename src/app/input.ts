@@ -173,6 +173,8 @@ export class Input {
       return;
     }
     if (e.button === 1 || e.button === 2) { this.gesture = { kind: 'pan', x, y, moved: false }; return; }
+    // Shift (⌘) — выбор: повёл — рамка, с инструментом и без, что бы ни было под пальцем; коснулся — добавить или убрать (102)
+    if (e.shiftKey || e.metaKey) { this.gesture = { kind: 'press', x, y, moved: false, shift: true }; return; }
     const st = app.tool ? app.chainStart() : null;               // начало цепочки до первого отрезка — прицел (кольцо)
     if (st) { const p = project(app.cam, app.B(), st); if (Math.hypot(p.x - x, p.y - y) <= app.snapPx(appCfg.snapNodePx)) { this.gesture = { kind: 'start', x, y, moved: false, from: st }; return; } }
     const ve = app.vectorEnd();                                     // конец выбранного вектора — прицел: повёл — цель заново
@@ -218,10 +220,10 @@ export class Input {
     // сдвинулся — уже не касание: 4 экранных пункта (на телефоне раскладка уменьшена — в её точках это втрое больше)
     if (g && !g.moved && Math.hypot(x - g.x, y - g.y) > (app.touch ? 4 / app.screenK() : 4)) {
       g.moved = true;
-      if (g.kind === 'press' && !app.tool) {                        // повёл без инструмента: в плоском виде и с Shift — рамка, в 3D — поворот
-        if (app.look || g.shift) { g.kind = 'box'; g.x0 = g.x; g.y0 = g.y; } else { g.kind = 'orbit'; g.pivot = app.views.pivot(); }
-        app.snap = null;
-      } else if (g.kind === 'press' && !app.look) { g.kind = 'orbit'; g.pivot = app.views.pivot(); app.snap = null; }   // с инструментом в 3D — поворот
+      // повёл: с Shift (нажатым и до, и уже на ходу) — рамка всегда; без него — в плоском виде рамка, в 3D — поворот;
+      // с инструментом в плоском виде — прицел
+      if (g.kind === 'press' && (g.shift || e.shiftKey || e.metaKey || (app.look && !app.tool))) { g.kind = 'box'; g.x0 = g.x; g.y0 = g.y; app.snap = null; }
+      else if (g.kind === 'press' && !app.look) { g.kind = 'orbit'; g.pivot = app.views.pivot(); app.snap = null; }
     }
     if (!g) { this.hover(x, y); return; }
     if (g.kind === 'pan') { app.cam.cx += x - g.x; app.cam.cy += y - g.y; g.x = x; g.y = y; app.render(); return; }
