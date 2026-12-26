@@ -150,6 +150,10 @@ with sync_playwright() as p:
     pg.click('button[data-act="vdel"]'); t5 = v4b['to']
     check(not S(f"window.__app.sc.nodes.has('{t5}')") and len(vecs()) == 3, '«Убрать вектор» — его пустая цель ушла с ним')
     pg.keyboard.press('Control+z'); check(S(f"window.__app.sc.nodes.has('{t5}')") and len(vecs()) == 4, 'Ctrl+Z — вектор и цель вернулись')
+    # «Удалить» у выбранного вектора — то же самое (095): пустые концы уходят с ним
+    S(f"window.__app.sel = new Set(['v:{v4['id']}']); window.__app.render()"); pg.click('button[data-act="delete"]')
+    check(not S(f"window.__app.sc.nodes.has('{t5}')") and len(vecs()) == 3, '«Удалить» у вектора — пустая цель ушла с ним')
+    pg.keyboard.press('Control+z'); check(S(f"window.__app.sc.nodes.has('{t5}')") and len(vecs()) == 4, 'Ctrl+Z — вернулись')
     pg.keyboard.press('Control+Shift+z'); pg.keyboard.press('Escape')
     corner = S(f"window.__app.sc.nodes.has('{L}')")
     S(f"window.__app.sel = new Set(['n:{RB}']); window.__app.render()"); pg.click('button[data-act="delete"]') if S("!document.querySelector('button[data-act=\"delete\"]').disabled") else None

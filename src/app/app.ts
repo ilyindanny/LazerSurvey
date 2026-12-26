@@ -476,15 +476,8 @@ export class App {
     });
     this.sel = new Set([`n:${o.id}`]); this.render();
   }
-  /** Убрать вектор (091, было 002): уходит он и его концы, в которых ничего своего нет; пересчёт. */
-  removeVector(id: string): void {
-    this.sel.delete(`v:${id}`);
-    this.recount(() => {
-      const m = vecOf(this.sc, id); this.sc.meas = this.sc.meas.filter(x => x.id !== id);
-      // его концы, в которых ничего своего (ни чисел, ни запроса, ни другого вектора), — уходят с ним (089)
-      if (m) for (const n of [m.from, m.to]) this.dropEmpty(n);
-    });
-  }
+  /** Убрать вектор (091, было 002) — то же, что «Удалить» у выбранного вектора (095): уходит он и его пустые концы. */
+  removeVector(id: string): void { this.sel = new Set([`v:${id}`]); this.deleteSelected(); }
   /**
    * Запрос (014): галочка «эту ось мерю я» у точек ids — одним жестом всем: у всех уже стоит — снять, иначе поставить.
    * Пересчёт его не читает; шаг отмены — как у любой правки.
@@ -559,7 +552,8 @@ export class App {
    */
   dropEmpty(id: string): boolean {
     const sc = this.sc; if (!sc.nodes.has(id) || sc.req.has(id) || sc.meas.some(m => (m.kind === 'coord' ? m.node === id : m.from === id || m.to === id))) return false;
-    return this.orphan(id) ? deleteNode(sc, id).ok : healNode(sc, id);
+    if (!this.ownPoint(id)) return false;                                // узел чертежа стоит
+    return this.orphan(id) ? deleteNode(sc, id).ok : healNode(sc, id, true);
   }
 
   /** Начало цепочки: выбор сбрасывается — дальше выбрано то, что рисуешь. */
@@ -741,13 +735,17 @@ export class App {
       const own = ps.filter(id => this.ownPoint(id)), rest = ps.filter(id => !own.includes(id));
       const has = (m: Meas) => vs.includes(m.id) || (m.kind === 'coord' ? ps.includes(m.node) : ps.includes(m.from) || ps.includes(m.to));
       const nm = sc.meas.filter(has).length, nr = rest.filter(id => sc.req.has(id)).length, nv = sc.meas.filter(m => m.kind === 'vector' && has(m)).length;
+      // концы уходящих векторов, в которых ничего своего (ни чисел, ни запроса, ни другого вектора), уходят с ними (091, 095)
+      const ends = [...new Set(sc.meas.filter(m => m.kind === 'vector' && has(m)).flatMap(m => (m.kind === 'vector' ? [m.from, m.to] : [])))].filter(n => !ps.includes(n));
+      let dropped = 0;
       if (!own.length && !nm && !nr) { this.note(ps.length ? 'У выбранного ни чисел, ни запросов; чертёж удаляется в «Архитектуре»' : 'В образмерке «Удалить» — точки и векторы; чертёж удаляется в «Архитектуре»'); return; }
       this.sel.clear(); this.notice = '';
       this.recount(() => {
         sc.meas = sc.meas.filter(m => !has(m)); for (const id of rest) sc.req.delete(id);
         for (const id of own) { if (this.orphan(id)) deleteNode(sc, id); else healNode(sc, id, true); }
+        for (const id of ends) if (this.dropEmpty(id)) dropped++;
       });
-      const said = [own.length ? `точек ${own.length}` : '', nv ? `векторов ${nv}` : '', nm - nv > 0 ? `замеров ${nm - nv}` : '', nr ? `запросов ${nr}` : ''].filter(Boolean).join(', ');
+      const np = own.length + dropped, said = [np ? `точек ${np}` : '', nv ? `векторов ${nv}` : '', nm - nv > 0 ? `замеров ${nm - nv}` : '', nr ? `запросов ${nr}` : ''].filter(Boolean).join(', ');
       if (!this.notice) this.note(`Удалено: ${said}. Ctrl+Z — вернуть`);
       return;
     }
