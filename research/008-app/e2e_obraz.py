@@ -76,11 +76,26 @@ with sync_playwright() as p:
     # вектор от линии: касание у верхней линии — начало там, цель — точка на стене; на пятке встала точка
     S("window.__app.sel.clear(); window.__app.render()"); n1 = count('nodes')
     H = S("window.__app.z.walls[0].height")
-    pg.click('button[data-tool="vector"]'); click([-1000, -2000, H], 2, 3)
+    q0 = V(w); pg.click('button[data-tool="vector"]'); click([-1000, -2000, H], 2, 3)
     check(S("!!window.__app.chain"), 'касание у линии — вектор начат')
     click(V(w)); vs = S("window.__app.sc.meas.filter(m => m.kind === 'vector').map(m => [m.from, m.to])")
     src = vs[0][0] if vs else None; ps = V(src) if src else [0, 0, 0]
     check(len(vs) == 1 and vs[0][1] == w and count('nodes') == n1 + 1 and abs(ps[2] - H) < 1e-6, f'вектор от линии к точке стены, пятка на линии: {ps}')
+
+    # высотой (088): длина 2000 — цель встаёт по высоте, поперёк остаётся, как нарисовано
+    import math
+    pg.click('button[data-act="vaxis"][data-axis="2"]'); pg.click('button.fld[data-key="vlen"]'); pg.keyboard.type('2000'); pg.keyboard.press('Enter')
+    LEN = lambda: S(f"Math.hypot(...[0, 1, 2].map(k => window.__app.sc.p('{w}')[k] - window.__app.sc.p('{src}')[k]))")
+    pw2, ps2 = V(w), V(src)
+    check(abs(LEN() - 2000) < 0.01 and abs(pw2[0] - q0[0]) < 1e-6 and abs(pw2[2] - (H - math.sqrt(2000 ** 2 - (q0[0] - ps2[0]) ** 2))) < 0.2,
+          f'вектор высоты 2000: цель на своей вертикали, по длине: {pw2}')
+    # цель тянешь по стене — идёт по окружности вокруг пятки, длина держится; отпустил — пересчёт, длина та же
+    S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
+    x0, y0 = at(pw2); x1, y1 = at([0, -2000, pw2[2]]); pg.mouse.move(x0, y0); pg.mouse.down()
+    for k in range(1, 9): pg.mouse.move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8)
+    mid, lm = V(w), LEN(); pg.mouse.up(); fin, lf = V(w), LEN()
+    check(abs(lm - 2000) < 0.01 and mid[2] > pw2[2] + 50, f'тянешь — по окружности (длина {lm:.3f}, выше: {mid[2]:.0f})')
+    check(abs(lf - 2000) < 0.01 and abs(fin[0]) < 3 and inner(w), f'отпустил — на стене, длина {lf:.3f}: {fin}')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
 
     # меню вида: в 3D касание по пустому месту — ничего не выбрано, «Вид» и перспектива

@@ -12,6 +12,8 @@ import { selVector, vectorInto, vectorState } from './tools/vector.ts';
 
 const mm = (v: number) => String(Math.round(v));
 const AXIS_LABEL = [[0, 'синий'], [1, 'зелёный'], [2, 'высота']] as const;
+/** Стрелка вектора на кнопке (088): цвет — ось, которую вектор задаёт. */
+const ARROW = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 12h14M12.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export class Panel {
@@ -24,6 +26,7 @@ export class Panel {
     this.app.top.innerHTML = tb(`${esc(w.object.name)} · ${esc(w.zone.name)}`, this.app.files, 'files', 'title="Объекты и зоны, сохранить и открыть файл"') + '<span class="sep"></span>' +
       tb('Архитектура', this.app.arch, 'arch', 'title="Нажата — стены, линии и лазер; отжата — образмерка"') +
       toolsOf(this.app.arch).map(t => (t.dot !== undefined ? `<button class="tb dotb a${t.dot}${this.app.tool === t.id ? ' on' : ''}" data-act="tool" data-tool="${t.id}" title="${t.name}" aria-label="${t.name}"></button>`
+        : t.id === 'vector' ? AXIS_LABEL.map(([a, n]) => `<button class="tb arrb a${a}${this.app.tool === t.id && this.app.vecAxis === a ? ' on' : ''}" data-act="tool" data-tool="vector" data-axis="${a}" title="Вектор: ${n}" aria-label="Вектор: ${n}">${ARROW}</button>`).join('')
         : tb(t.name, this.app.tool === t.id, 'tool', `data-tool="${t.id}"`))).join('') + '<span class="sep"></span>' +
       tb('Орто', !!this.app.views.shown(), 'ortho', 'title="Выбрано — прямо на выбранное, с той стороны, откуда выбрал; иначе — ближайший прямой вид"') + tb('3D', !this.app.views.shown(), 'view3d') +
       '<span class="sep"></span>' + tb('Выгрузить DXF', false, 'dxf');
@@ -119,10 +122,12 @@ export class Panel {
     const sc = this.app.sc, m = sc.meas.find(x => x.id === id); if (!m || m.kind !== 'vector') return [];
     const st = vectorState(sc, id), out: string[] = [];
     out.push(`<div class="hdr"><span class="lbl">Вектор${m.length === null ? ' — ждёт длину' : st.setter ? '' : ' — проверка'}</span></div>`);
-    out.push(`<div class="vrow"><span class="lbl">ось цели</span><span class="seg">${([[0, 'синий'], [1, 'зелёный']] as const).map(([a, t]) =>
+    out.push(`<div class="vrow"><span class="lbl">ось цели</span><span class="seg">${AXIS_LABEL.map(([a, t]) =>
       `<button class="ax${m.axis === a ? ' on' : ''}" data-act="vaxis" data-axis="${a}"><i class="dot meas a${a}"></i>${t}</button>`).join('')}</span></div>`);
     if (st.canSet || st.setter) out.push(`<button class="vrow fld chk${st.setter ? ' yes' : ''}" data-act="vset" title="Задаёт ось цели; снята — вектор только проверяет"><span class="lbl">задаёт</span><span class="pv">${st.setter ? '✓ задаёт' : 'проверка'}</span></button>`);
-    else out.push('<div class="m">Задавать не может: замкнулось бы кольцо — только проверка</div>');
+    else out.push(`<div class="m">${st.held === 'vector' ? 'Ось цели задаёт другой вектор — этот проверяет. Сними «задаёт» у того — тогда можно здесь'
+      : st.held === 'number' ? 'Ось цели задана числом у точки — вектор проверяет. Убери число — тогда вектор задаст'
+      : 'Задавать не может: замкнулось бы кольцо — только проверка'}</div>`);
     if (len) out.push(len);
     if (m.length !== null && !st.setter) out.push(`<div class="m">вышло ${fmtNum(st.actual)} · расхождение ${st.diff! > 0 ? '+' : ''}${fmtNum(st.diff!)}</div>`);
     out.push('<button class="finish" data-act="vdel">Убрать вектор</button>');

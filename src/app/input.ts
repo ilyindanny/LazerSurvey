@@ -12,6 +12,7 @@ import { followOf } from '../engine/surface.ts';
 import { releaseIfLeft, releaseOutside, seat, seatsOnFaces, wallSeats, zoneToText, type Seat } from './doc.ts';
 import { alongRay, hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';
+import { vectorInto } from './tools/vector.ts';
 
 export class Input {
   constructor(private app: App) {}
@@ -69,7 +70,7 @@ export class Input {
   act(b: HTMLElement | null): void {
     if (!b) return; const a = b.dataset.act;
     if (a === 'arch') this.app.setArch(!this.app.arch);
-    else if (a === 'tool') this.app.setTool(b.dataset.tool!);
+    else if (a === 'tool') this.app.setTool(b.dataset.tool!, b.dataset.axis === undefined ? undefined : (Number(b.dataset.axis) as 0 | 1 | 2));
     else if (a === 'view3d') this.app.views.go3d();
     else if (a === 'ortho') this.app.views.ortho();
     else if (a === 'focus') this.app.numbers.focusField(b.dataset.key!);
@@ -90,7 +91,7 @@ export class Input {
     else if (a === 'selvec') { this.app.numbers.commitPending(); this.app.sel = new Set([`v:${b.dataset.id}`]); this.app.notice = ''; this.app.render(); }
     else if (a === 'vaxis' || a === 'vset' || a === 'vdel') {           // меню выбранного вектора
       this.app.numbers.commitPending(); const k = [...this.app.sel].find(x => x.startsWith('v:')); if (!k) return; const id = k.slice(2);
-      if (a === 'vaxis') this.app.setVector(id, { axis: Number(b.dataset.axis) as 0 | 1 }); else if (a === 'vset') this.app.toggleSetter(id); else this.app.removeVector(id);
+      if (a === 'vaxis') this.app.setVector(id, { axis: Number(b.dataset.axis) as 0 | 1 | 2 }); else if (a === 'vset') this.app.toggleSetter(id); else this.app.removeVector(id);
     }
     else if (a === 'savefile') void this.app.saveFile();
     else if (a === 'openfile') (this.app.menu.querySelector('#openFile') as HTMLInputElement | null)?.click();
@@ -283,7 +284,8 @@ export class Input {
 
   /**
    * Точка образмерки едет по тому, на чём стоит (087): на линии — по своей прямой (между её концами), на стене — по
-   * стене, не за край. Замеренная ось держит (068): по линии, где она меняется, точка не едет.
+   * стене, не за край. Замеренная ось держит (068): по линии, где она меняется, точка не едет. Цель вектора с длиной
+   * едет по окружности вокруг источника (088): ось вектора у неё — по длине, где носитель идёт вдоль этой оси.
    */
   slide(g: NonNullable<Input['gesture']>, x: number, y: number): void {
     const app = this.app, sc = app.sc, id = g.id!, f = app.frame(), B = app.B(), cur = sc.p(id), rel = sc.rels.find(r => r.a === id);
@@ -298,6 +300,23 @@ export class Input {
       const P = face.loop.map(n => toView(f, sc.p(n))), fr = faceFrame(P), q = rayPlane(app.cam, B, x, y, fr.n, dot(fr.n, fr.o));
       if (!q || !inPolygon(to2(fr, q), P.map(v => to2(fr, v)))) return;   // за край стены точку не уводим
       T = fromView(f, q);
+    }
+    for (const a of [0, 1, 2] as const) {
+      const v = vectorInto(sc, id, a); if (!v || v.length === null) continue;
+      let dir: V3;
+      if (rel) { const u = sub(sc.p(rel.to), sc.p(rel.from)), L = norm(u); if (Math.abs(u[a]!) < Math.SQRT1_2 * L) continue; dir = scale(u, 1 / L); }
+      else {
+        const face = [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id))!, n = faceFrame(face.loop.map(k => sc.p(k))).n;
+        if (Math.abs(n[a]!) >= Math.SQRT1_2) continue;                       // стена поперёк оси — её подвинет пересчёт
+        const e: V3 = [0, 0, 0]; e[a] = 1; const pr = sub(e, scale(n, n[a]!)); dir = scale(pr, 1 / norm(pr));
+      }
+      const D = sub(T, sc.p(v.from)), h = dot(D, dir), disc = h * h - dot(D, D) + v.length * v.length;
+      if (disc < 0) continue;                                                // не дотянется — решит пересчёт
+      const t = [-h - Math.sqrt(disc), -h + Math.sqrt(disc)].sort((p, q) => Math.abs(p) - Math.abs(q))[0]!, Q = add(T, scale(dir, t));
+      if (rel) { const A = sc.p(rel.from), u = sub(sc.p(rel.to), A), k = dot(sub(Q, A), u) / dot(u, u); if (k <= 0 || k >= 1) continue; }
+      else { const face = [...sc.faces.values()].find(F => !F.obj && F.inner.includes(id))!, fr = faceFrame(face.loop.map(k => sc.p(k)));
+        if (!inPolygon(to2(fr, Q), face.loop.map(k => to2(fr, sc.p(k))))) continue; }
+      T = Q;
     }
     sc.moveNode(id, T, true); if (rel) rel.d = dist(sc.p(rel.from), sc.p(id));
     g.held = dist(sc.p(id), T) > SAME_MM; app.sel = new Set([`n:${id}`]); app.render();

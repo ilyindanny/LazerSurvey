@@ -55,9 +55,9 @@ export interface DrawState {
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
   laser: LaserDraw;
   /** Векторы (этап 5): откуда, куда, ось (цвет), задаёт ли (проверка — пунктиром), длина (нет — «?»). */
-  vectors: { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null }[];
+  vectors: { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[];
   /** Ставишь вектор: резинка — стрелкой в цвете оси, которую он даст (догадка или выбранная рукой). */
-  rubberAxis?: 0 | 1;
+  rubberAxis?: 0 | 1 | 2;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
@@ -234,14 +234,15 @@ function vectors(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x
   const { c } = st, m = st.mark;
   for (const v of st.vectors) {
     if (st.sel.has(`v:${v.id}`)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = 7 * m; ctx.lineCap = 'round'; line(v.a, v.b); }
-    ctx.strokeStyle = c[BEAM_COLOR[v.axis]]!; ctx.lineWidth = 2 * m; ctx.lineCap = 'round';
+    const col = v.bad ? c.warnLine! : c[BEAM_COLOR[v.axis]]!;
+    ctx.strokeStyle = col; ctx.lineWidth = 2 * m; ctx.lineCap = 'round';
     if (!v.setter) ctx.setLineDash([5 * m, 4 * m]); line(v.a, v.b); ctx.setLineDash([]); head(ctx, P, v.a, v.b, 11 * m);
     if (!seen(v.a) || !seen(v.b)) continue;
     const p = P(v.a), q = P(v.b), dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy); if (d < 12) continue;
-    const t = v.length === null ? '?' : fmtNum(v.length), nx = -dy / d, ny = dx / d, o = 10 * m;
+    const t = fmtNum(v.length ?? v.actual), nx = -dy / d, ny = dx / d, o = 10 * m;          // без длины — расстояние по чертежу, серым (088)
     ctx.font = `600 ${Math.round(12 * m)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const x = (p.x + q.x) / 2 + nx * o, y = (p.y + q.y) / 2 + ny * o;
-    ctx.lineWidth = 3; ctx.strokeStyle = c.canvasBg!; ctx.strokeText(t, x, y); ctx.fillStyle = c[BEAM_COLOR[v.axis]]!; ctx.fillText(t, x, y);
+    ctx.lineWidth = 3; ctx.strokeStyle = c.canvasBg!; ctx.strokeText(t, x, y); ctx.fillStyle = v.length === null ? c.textMuted! : col; ctx.fillText(t, x, y);
   }
 }
 

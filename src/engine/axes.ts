@@ -1,4 +1,4 @@
-// Растяжка по осям — поле приложения (решения 074, 083; модель, стенд и вопросы — research/021-axes).
+// Растяжка по осям — поле приложения (решения 074, 083, 088; модель, стенд и вопросы — research/021-axes).
 //
 // Лазер неподвижен: чертёж живёт в системе лазера, экран — тоже. Каждое число — расстояние от луча по одной оси,
 // и каждая ось считается отдельно, линейно: Δ_a(узел) — насколько узел сдвинется по оси a. Число по ширине меняет
@@ -24,7 +24,9 @@
 //    доли по углам полосы грани между соседними срезами (луч — тоже срез; у грани поперёк оси — весь обход), и грань
 //    не держит. Остальное у куска, стоящего на грани (перед кубика, дно ниши), едет за этими точками по тем же
 //    правилам. Кусок со своими числами едет по ним, грань не трогает;
-//  - ровный объект — одно тело: по каждой оси едет целиком (его повороты и приклейка — этап 7).
+//  - ровный объект — одно тело: по каждой оси едет целиком (его повороты и приклейка — этап 7);
+//  - вектор (088) — связь концов: по своей оси цель встаёт от источника как число, поперёк конец, который может
+//    скользить, идёт за другим; ведущий ведомым не тянется (решается без него и стоит). Подробно — у solveAxes.
 import { SAME_MM, faceFrame, inPolygon, sideOf, to2, type Axis, type Scene } from './scene.ts';
 import { mvc, triangulate } from './surface.ts';
 import type { V3 } from './vec.ts';
@@ -50,17 +52,24 @@ function graphOf(sc: Scene) {
   return { verts, nodeVert, faces, freeLines };
 }
 
-/** Вектор для растяжки: от узла к узлу, ось, длина; level — порядок (источник задан векторами младших уровней). */
-export interface AxesVector { id: string; from: string; to: string; axis: Axis; length: number; level: number }
+/** Вектор для растяжки: от узла к узлу, ось, длина. */
+export interface AxesVector { id: string; from: string; to: string; axis: Axis; length: number }
+
+/** Связь конца вектора по одной оси (088): ведомый = ведущий + c. pull — встаёт как число и тянет своё (цель по оси
+ *  вектора; конец без числа, уступивший недолёту); иначе скользит по своей стене или линии, не держа их; ведущий
+ *  ведомым не тянется. */
+type Link = { lead: number; c: number; pull: boolean };
 
 /**
  * Решение по осям: новые положения узлов (сцена не меняется). setters — какие координаты задают (по умолчанию все; у
- * одной оси точки — первая); vectors — задающие векторы (этап 5): вектор даёт цели одну ось — от источника, по длине и
- * двум другим осям, с той стороны, где цель стоит (как координату); источник при этом стоит — цель его не тянет.
- * Другие оси нужны вектору готовыми, поэтому оси решаются по кругу, пока не сойдутся (у прямого вектора — сразу).
- * stops — узлы, остановленные на луче (067); short — векторы короче расстояния по двум другим осям.
+ * одной оси точки — первая); vectors — задающие векторы (088). Вектор по своей оси ставит цель от источника — циркулем:
+ * по длине и двум другим осям, с той стороны, где цель нарисована; цель встаёт как число, источник ею не тянется. По
+ * двум другим осям держит нарисованное направление там, где конец может скользить (по стене вдоль, по линии вдоль, точка
+ * без опор): цель идёт за источником, а если она стоит (угол, ребро поперёк, число) — источник за ней; стоят оба —
+ * бьёт как есть, чуть косо. Не дотягивается — уступает пустая координата (без числа), хоть до слипания; мешают только
+ * числа — вектор не дотянулся (bad). Оси решаются по кругу, пока не сойдутся. stops — узлы, остановленные на луче (067).
  */
-export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>, vectors: AxesVector[] = []): { p: Map<string, V3>; report: { stops: { node: string; beam: Axis }[]; short: string[] } } {
+export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>, vectors: AxesVector[] = []): { p: Map<string, V3>; report: { stops: { node: string; beam: Axis }[]; bad: string[] } } {
   const g = graphOf(sc), N = g.verts.length, p0 = (i: number) => g.verts[i]!.p0, side = (i: number, a: Axis) => sideOf(sc.nodes.get(g.verts[i]!.node)!, a);
   const coords = [0, 1, 2].map(() => new Map<number, number>());
   for (const m of sc.meas) if (m.kind === 'coord' && (setters ? setters.has(m.id) : true)) { const i = g.nodeVert.get(m.node); if (i !== undefined && (setters || !coords[m.axis]!.has(i))) coords[m.axis]!.set(i, m.value); }
@@ -75,8 +84,10 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
   for (const f of g.faces) for (const i of f.inner) if (tf(i) !== tf(f.loop[0]!) && [...Array(N).keys()].some(j => j !== i && tf(j) === tf(i))) things.add(tf(i));
   const thing = (i: number) => things.has(tf(i));
 
-  /** Одна ось с закреплёнными узлами pin (узел → координата): сдвиги узлов и кто упёрся в луч. */
-  const solveAxis = (a: Axis, pin: Map<number, number>): { d: number[]; stops: number[] } => {
+  /** Одна ось с закреплёнными узлами pin (узел → координата) и скользящими концами векторов (ведомый → ведущий + c):
+   *  сдвиги узлов и кто упёрся в луч. */
+  const solveAxis = (a: Axis, pin: Map<number, number>, links: Map<number, Link> = new Map()): { d: number[]; stops: number[] } => {
+    const slide = new Set(links.keys());
     // точки срезов на рёбрах граней — номера N… (срезы — в заголовке файла)
     const Q: { p: V3; i: number; j: number }[] = [];
     const at = (i: number): V3 => (i < N ? p0(i) : Q[i - N]!.p);
@@ -121,7 +132,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     });
     const NN = N + Q.length;
     const split = new Map<string, number[]>();
-    for (const [x, o] of on) { const k = `${o.from}|${o.to}`; if (!split.has(k)) split.set(k, []); split.get(k)!.push(x); }
+    for (const [x, o] of on) { if (slide.has(x)) continue; const k = `${o.from}|${o.to}`; if (!split.has(k)) split.set(k, []); split.get(k)!.push(x); }
     /** Ребро с точками на нём (точки на линии, срезы) — цепочкой. */
     const onEdge = (i: number, j: number) => {
       const pts = [...(split.get(`${i}|${j}`) ?? []), ...(split.get(`${j}|${i}`) ?? []), ...(cuts.get(ek(i, j)) ?? [])];
@@ -167,8 +178,20 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
         fol.set(i, who.map((v, k) => [v, w[k]!] as [number, number])); folFace.set(i, inFace);
       }
     }
-    // ведомая точка стену не держит: её рёбра внутри своей грани — не пружины
-    for (let k = E.length - 1; k >= 0; k--) { const e = E[k]!; if (folFace.get(e.i)?.has(e.j) || folFace.get(e.j)?.has(e.i)) E.splice(k, 1); }
+    // ведомая точка стену не держит: её рёбра внутри своей грани — не пружины; скользящий конец вектора — ничего
+    const gone = new Map<number, number[]>();
+    for (let k = E.length - 1; k >= 0; k--) {
+      const e = E[k]!; if (!(folFace.get(e.i)?.has(e.j) || folFace.get(e.j)?.has(e.i) || slide.has(e.i) || slide.has(e.j))) continue;
+      E.splice(k, 1); for (const [x, y] of [[e.i, e.j], [e.j, e.i]] as const) if (slide.has(x) && !slide.has(y)) { if (!gone.has(x)) gone.set(x, []); gone.get(x)!.push(y); }
+    }
+    // скользящая точка на линии: линия под ней не рвётся — её соседи по линии связаны напрямую
+    for (const [i, nb] of gone) {
+      const o = on.get(i); if (!o) continue;
+      const u = [0, 1, 2].map(q => p0(o.to)[q]! - p0(o.from)[q]!), lu = Math.hypot(u[0]!, u[1]!, u[2]!), t = (x: number) => [0, 1, 2].reduce((z, q) => z + (at(x)[q]! - at(i)[q]!) * u[q]! / lu, 0);
+      const off = (x: number) => Math.sqrt(Math.max(0, [0, 1, 2].reduce((z, q) => z + (at(x)[q]! - at(i)[q]!) ** 2, 0) - t(x) ** 2));
+      const ln = nb.filter(x => off(x) < 1), lo = ln.filter(x => t(x) < 0).sort((x, y) => t(y) - t(x))[0], hi = ln.filter(x => t(x) > 0).sort((x, y) => t(x) - t(y))[0];
+      if (lo !== undefined && hi !== undefined) { seen.delete(lo < hi ? `${lo}|${hi}` : `${hi}|${lo}`); edge(lo, hi); }
+    }
     // жёсткие куски: связанное рёбрами поперёк оси. Кусок, у которого числа (и луч) не тянут в разные стороны, —
     // одно неизвестное: едет целиком ровно, без долей миллиметра. Иначе он гнётся между числами, но его вертикали
     // (по b и g), не растянутые числами, — тоже одно неизвестное: стена стоит прямо
@@ -214,13 +237,17 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
         for (const vs of parts.values()) {
           if (phase === 1 && !vs.some(isThingVar)) continue;
           // закреплено: числа, точки на луче; во втором проходе — оболочка, как решена; у куска без своих чисел —
-          // ещё его точки на гранях (едут за гранью)
+          // ещё его точки на гранях (едут за гранью); скользящий конец вектора — за своим ведущим всегда
           const fx = new Map<number, number>(); let own = false;
           for (const u of vs) {
             if (phase === 1 && !isThingVar(u)) { fx.set(u, X[u]); continue; }
             for (const i of nodesOf.get(u)!) { const v = fixedOf(i); if (v !== undefined) { fx.set(u, v); if (pinned(i) !== undefined) own = true; } }
           }
-          if (!own) for (const u of vs) { if (fx.has(u)) continue; const ts = nodesOf.get(u)!.filter(i => fol.has(i)).map(target); if (ts.length) fx.set(u, ts.reduce((x, y) => x + y, 0) / ts.length); }
+          for (const u of vs) {
+            if (fx.has(u)) continue; const ns = nodesOf.get(u)!, sl = ns.find(i => slide.has(i));
+            if (sl !== undefined) { const l = links.get(sl)!; fx.set(u, X[varOf[l.lead]!] + l.c - (at(sl)[a]! - at(l.lead)[a]!)); continue; }
+            if (own) continue; const ts = ns.filter(i => fol.has(i)).map(target); if (ts.length) fx.set(u, ts.reduce((x, y) => x + y, 0) / ts.length);
+          }
           const free = vs.filter(u => !fx.has(u)), col = new Map(free.map((u, k) => [u, k])), n = free.length;
           for (const [u, v] of fx) X[u] = v;
           if (!n) continue;
@@ -242,38 +269,96 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       }
     }
     const add: number[] = [];
-    for (let i = 0; i < N; i++) { const sd = side(i, a); if (pinned(i) === undefined && !stops.has(i) && sd !== 0 && sd * (p0(i)[a]! + d[i]!) < 0) add.push(i); }
+    for (let i = 0; i < N; i++) { const sd = side(i, a); if (pinned(i) === undefined && !slide.has(i) && !stops.has(i) && sd !== 0 && sd * (p0(i)[a]! + d[i]!) < 0) add.push(i); }
     if (!add.length) break;
     for (const i of add) stops.add(i); d.fill(0);
     }
     return { d: d.slice(0, N), stops: [...stops] };
   };
 
-  // оси по кругу: вектор берёт у цели свою ось по длине и двум другим осям, какие они вышли; источник решён без цели
-  // (младшие уровни раньше) и стоит; у прямых векторов (поперёк — ноль) хватает одного круга
-  const P = g.verts.map(v => [...v.p0] as V3), stopsBy = [0, 1, 2].map(() => [] as number[]), short = new Set<string>();
+  // концы векторов: что может скользить по оси b — точка без числа по b (и не на луче), не угол и не конец линии: на
+  // стене вдоль b (не плита по b), на линии вдоль b, точка без опор
   const vecs = vectors.map(v => ({ ...v, s: g.nodeVert.get(v.from)!, t: g.nodeVert.get(v.to)! })).filter(v => v.s !== undefined && v.t !== undefined);
-  for (let round = 0; round < (vecs.length ? 4 : 1); round++) {
-    short.clear();
-    for (const a of [2, 0, 1] as Axis[]) {
-      const pin = new Map(coords[a]!), mine = vecs.filter(v => v.axis === a).sort((x, y) => x.level - y.level);
-      for (const lv of [...new Set(mine.map(v => v.level))]) {
-        const { d } = solveAxis(a, pin);
-        for (const v of mine.filter(x => x.level === lv)) {
-          const S = P[v.s]!, T = P[v.t]!, xs = p0(v.s)[a]! + d[v.s]!;
-          let rad = v.length * v.length; for (const b of [0, 1, 2]) if (b !== a) rad -= (T[b]! - S[b]!) ** 2;
-          if (rad < 0) { short.add(v.id); continue; }
-          const sg = p0(v.t)[a]! - p0(v.s)[a]! < 0 ? -1 : 1;
-          pin.set(v.s, xs); pin.set(v.t, xs + sg * Math.sqrt(rad));
-        }
+  const numbered = (i: number, b: Axis) => coords[b]!.has(i) || vecs.some(v => v.axis === b && v.t === i) || (Math.abs(p0(i)[b]!) < SAME_MM && side(i, b) === 0);
+  const bound = new Set<number>(), deg = new Map<number, number>();
+  for (const l of sc.lines.values()) for (const n of [l.a, l.b]) { const i = g.nodeVert.get(n); if (i !== undefined) deg.set(i, (deg.get(i) ?? 0) + 1); }
+  for (const [i, k] of deg) if (!on.has(i) || k > 2) bound.add(i);                  // точка на линии — не угол, пока к ней не пришло своё
+  for (const f of g.faces) if (!f.obj) for (const i of f.loop) if (!on.has(i)) bound.add(i);
+  for (const o of sc.objs.values()) for (const n of o.nodes) { const i = g.nodeVert.get(n); if (i !== undefined) bound.add(i); }
+  const slides = (i: number, b: Axis): boolean => {
+    if (bound.has(i) || numbered(i, b)) return false;
+    const o = on.get(i); if (o) { const u = [0, 1, 2].map(q => p0(o.to)[q]! - p0(o.from)[q]!); return Math.abs(u[b]!) >= Math.SQRT1_2 * Math.hypot(u[0]!, u[1]!, u[2]!); }
+    return g.faces.every(f => f.obj || !f.inner.includes(i) || Math.abs(f.fr.n[b]!) < Math.SQRT1_2);
+  };
+  // оси по кругу: вектору нужны две другие оси готовыми
+  const P = g.verts.map(v => [...v.p0] as V3), stopsBy = [0, 1, 2].map(() => [] as number[]), bad = new Set<string>(), nat = new Map<string, number>();
+  for (let round = 0; round < (vecs.length ? 8 : 1); round++) {
+    bad.clear();
+    const links = [0, 1, 2].map(() => new Map<number, Link>());
+    for (const v of vecs) {
+      const a = v.axis, cr = ([0, 1, 2] as Axis[]).filter(b => b !== a), L2 = v.length * v.length;
+      const who = cr.map(b => (slides(v.t, b) && !links[b]!.has(v.t) ? v.t : slides(v.s, b) && !links[b]!.has(v.s) ? v.s : null));
+      // поперёк: у скользящего — как нарисовано; у стоящих — как вышло (уступившая — как вышла до того, как уступила)
+      const cross = cr.map((b, k) => (who[k] !== null ? p0(v.t)[b]! - p0(v.s)[b]! : nat.get(`${v.id}:${b}`) ?? P[v.t]![b]! - P[v.s]![b]!));
+      const give = cr.map((b, k) => who[k] !== null || !numbered(v.t, b) || !numbered(v.s, b));
+      const fixed = cross.reduce((t, x, k) => t + (give[k] ? 0 : x * x), 0), loose = cross.reduce((t, x, k) => t + (give[k] ? x * x : 0), 0);
+      // не дотягивается — уступают пустые координаты, сначала самая большая, сколько нужно (хоть до слипания): лишние не
+      // трогаются; мешают числа — не дотянулся, цель как можно ближе
+      const w = [...cross]; let rad = L2 - fixed - loose;
+      if (rad < 0) {
+        if (fixed <= L2) {
+          let need = -rad;
+          for (const k of [0, 1].filter(q => give[q]).sort((p, q) => Math.abs(cross[q]!) - Math.abs(cross[p]!))) {
+            if (need <= 0) break; const c2 = cross[k]! ** 2;
+            w[k] = c2 > need ? Math.sign(cross[k]!) * Math.sqrt(c2 - need) : 0; need -= c2;
+            if (who[k] === null) nat.set(`${v.id}:${cr[k]}`, cross[k]!);
+          }
+        } else bad.add(v.id);
+        rad = 0;
       }
-      const r = solveAxis(a, pin); stopsBy[a] = r.stops;
-      g.verts.forEach((_, i) => { P[i]![a] = p0(i)[a]! + r.d[i]!; });
+      cr.forEach((b, k) => {
+        let f = who[k];
+        if (f === null && w[k] !== cross[k]) f = !numbered(v.t, b) ? v.t : v.s;          // стоит, но без числа — уступает, тянет своё
+        if (f === null || links[b]!.has(f)) return;
+        const lead = f === v.t ? v.s : v.t;
+        for (let x: number | undefined = lead, n = 0; x !== undefined && n < 64; x = links[b]!.get(x)?.lead, n++) if (x === f) return;   // по кругу не водят
+        links[b]!.set(f, { lead, c: f === v.t ? w[k]! : -w[k]!, pull: who[k] === null });
+      });
+      links[a]!.set(v.t, { lead: v.s, c: (p0(v.t)[a]! - p0(v.s)[a]! < 0 ? -1 : 1) * Math.sqrt(rad), pull: true });
     }
+    let change = 0;
+    for (const a of [2, 0, 1] as Axis[]) {
+      // ведущий ведомым не тянется: ведущий без числа решается без своих ведомых (и их ведомых) и стоит там; ведомый,
+      // который тянет, — число от ведущего; скользящий едет за ведущим
+      const lk = links[a]!, kids = new Map<number, number[]>();
+      for (const [f, l] of lk) { if (!kids.has(l.lead)) kids.set(l.lead, []); kids.get(l.lead)!.push(f); }
+      const desc = (n: number, out = new Set<number>()): Set<number> => { for (const f of kids.get(n) ?? []) if (!out.has(f)) { out.add(f); desc(f, out); } return out; };
+      const roots = [...kids.keys()].filter(n => !coords[a]!.has(n) && !lk.has(n) && [...desc(n)].some(f => lk.get(f)!.pull));
+      const at0 = new Map<number, number>();
+      const value = (n: number, seen = 0): number => {
+        const c = coords[a]!.get(n); if (c !== undefined) return c;
+        const l = lk.get(n); if (l && seen < 64) return value(l.lead, seen + 1) + l.c;
+        return at0.get(n) ?? P[n]![a]!;
+      };
+      const pins = (skip: Set<number>) => {
+        const pin = new Map(coords[a]!);
+        for (const n of roots) if (!skip.has(n)) pin.set(n, value(n));
+        for (const [f, l] of lk) if (l.pull && !skip.has(f)) pin.set(f, value(f));
+        return pin;
+      };
+      const only = (skip: Set<number>) => new Map([...lk].filter(([f, l]) => !l.pull && !skip.has(f)));
+      for (const n of roots) {
+        const sk = desc(n); sk.add(n);
+        at0.set(n, p0(n)[a]! + solveAxis(a, pins(sk), only(sk)).d[n]!);
+      }
+      const r = solveAxis(a, pins(new Set()), only(new Set())); stopsBy[a] = r.stops;
+      g.verts.forEach((_, i) => { const x = p0(i)[a]! + r.d[i]!; change = Math.max(change, Math.abs(x - P[i]![a]!)); P[i]![a] = x; });
+    }
+    if (round > 0 && change < 1e-9) break;
   }
   const out = new Map<string, V3>(); g.verts.forEach((v, i) => out.set(v.node, P[i]!));
   const stops = ([0, 1, 2] as Axis[]).flatMap(a => stopsBy[a]!.map(i => ({ node: g.verts[i]!.node, beam: a })));
-  return { p: out, report: { stops, short: [...short] } };
+  return { p: out, report: { stops, bad: [...bad] } };
 }
 
 function dense(A: number[], b: number[], n: number): number[] {

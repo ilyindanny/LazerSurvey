@@ -1,7 +1,9 @@
 """Инструмент «Вектор» (этап 5, решения 001, 003, 019, 078–080). Сервер на 5173, затем python3 e2e_vector.py [папка].
-Образмерка: «Вектор» — касание по точке (источник), касание по цели; вектор сразу выбран, курсор — в его длине; Enter —
-пересчёт: цель встаёт по длине. Цвет — по направлению, кнопки переключают; «задаёт» снимается — вектор проверяет, видно
-расхождение; второй вектор в ту же ось — проверка; у точки цели ось «по вектору»; стрелка выбирается касанием; «Убрать
+Образмерка: три стрелки вектора (088) — нажатая стрелка и есть ось цели; касание по точке (источник), касание по цели;
+вектор сразу выбран, курсор — в его длине, без длины серым расстояние по чертежу («поле»); Enter — пересчёт: цель встаёт
+по длине. В меню вектора ось переключается — горит другая стрелка; «задаёт» снимается — вектор проверяет, видно
+расхождение; второй вектор в ту же ось — проверка, галочки нет, пока держит первый; у точки цели ось «по вектору»;
+стрелка выбирается касанием; «Убрать
 вектор» — уходит только вектор; длина, набранная до цели, откладывает цель от источника. Конец только что поставленного
 вектора — прицел: повёл — цель встала заново, пустая прежняя ушла. Точка без линий в образмерке удаляется. На плане
 гнутая стена, срезанная плоскостью точки, — линия: цель прилипает к её поверхности на высоте источника."""
@@ -23,6 +25,7 @@ with sync_playwright() as p:
     v_of = lambda nid: S(f"window.__v('{nid}')")
     vecs = lambda: S("window.__app.sc.meas.filter(m => m.kind === 'vector')")
     menu = lambda: S("document.querySelector('#menu').innerText")
+    VEC1 = 'button[data-tool="vector"][data-axis="1"]'                        # зелёная стрелка
 
     # три стены на плане: фронт — 2000 вглубь, от −1500 до 1500
     pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)
@@ -34,8 +37,14 @@ with sync_playwright() as p:
     # образмерка: инструменты — её («Вектор»), архитектуры не видно
     pg.click('button[data-act="arch"]')
     tools = S("[...document.querySelectorAll('#top button[data-tool]')].map(b => b.dataset.tool)")
-    check(tools == ['pb', 'pg', 'ph', 'vector'], f'в образмерке инструменты — три точки и «Вектор»: {tools}')
-    pg.click('button[data-tool="vector"]')
+    check(tools == ['pb', 'pg', 'ph', 'vector', 'vector', 'vector'], f'в образмерке инструменты — три точки и три стрелки: {tools}')
+    axes = S("[...document.querySelectorAll('#top button.arrb')].map(b => b.dataset.axis)")
+    check(axes == ['0', '1', '2'], f'стрелки — синяя, зелёная, высота: {axes}')
+    pg.click(VEC1)
+    check(S("window.__app.tool") == 'vector' and S("window.__app.vecAxis") == 1 and S("document.querySelector('#top button.arrb.on')?.dataset.axis") == '1', 'нажата зелёная стрелка — горит она')
+    pg.click('button[data-tool="vector"][data-axis="2"]')
+    check(S("window.__app.tool") == 'vector' and S("window.__app.vecAxis") == 2, 'другая стрелка — инструмент тот же, ось другая (не отжат)')
+    pg.click(VEC1)
     check('откуда прострел' in menu(), 'подсказка: касание по точке — откуда прострел')
     click([0, -1000, 0])                                                       # мимо точек — не начало
     check(not S("window.__app.chain") and 'начинается от точки' in menu(), 'касание не по точке — вектор не начат, сказано почему')
@@ -48,9 +57,13 @@ with sync_playwright() as p:
     pg.mouse.click(x, y)
     vs = vecs(); v1 = vs[0]['id'] if vs else None
     check(len(vs) == 1 and vs[0]['from'] == L and vs[0]['to'] == R and vs[0]['length'] is None, f'вектор поставлен, без длины: {vs}')
-    check(vs and vs[0]['axis'] == 1, 'вдоль фронта — зелёная ось (по направлению, 45°)')
+    check(vs and vs[0]['axis'] == 1, 'ось вектора — нажатая стрелка (зелёная)')
     check(S("[...window.__app.sel]") == [f'v:{v1}'] and S("window.__app.edit.key") == 'vlen', 'сразу выбран, курсор калькулятора — в длине')
     check('Вектор — ждёт длину' in menu(), 'в меню: вектор ждёт длину')
+    fl = S("(() => { const b = document.querySelector('button.fld[data-key=\"vlen\"]'); return b ? [b.classList.contains('field'), b.innerText] : null; })()")
+    check(fl and fl[0] and '3 000' in fl[1].replace('\u00a0', ' ').replace('\u202f', ' ') or (fl and fl[0] and '3000' in fl[1]), f'без длины в поле серым — расстояние по чертежу: {fl}')
+    shot0 = S("window.__app.vectorsDraw().map(v => [v.length, Math.round(v.actual)])")
+    check(shot0 == [[None, 3000]], f'на чертеже у вектора без длины — то же расстояние: {shot0}')
     pg.keyboard.type('3200'); pg.keyboard.press('Enter')
     check(abs(v_of(R)[0] - 1700) < 0.5 and abs(v_of(R)[1] + 2000) < 0.5, f'Enter — пересчёт: цель на 3200 от источника вдоль: {v_of(R)}')
     check(abs(v_of(RB)[0] - 1700) < 0.5, f'правая стена переехала с углом: {v_of(RB)}')
@@ -60,8 +73,9 @@ with sync_playwright() as p:
 
     # ось — кнопками; синяя и обратно (правая точка — одна и та же длина 3200: по синей она так же на месте)
     pg.click('button[data-act="vaxis"][data-axis="0"]')
-    check(vecs()[0]['axis'] == 0, 'кнопка «синий» — вектор даёт синюю ось')
-    pg.click('button[data-act="vaxis"][data-axis="1"]'); check(vecs()[0]['axis'] == 1, 'и обратно — зелёную')
+    check(vecs()[0]['axis'] == 0 and S("window.__app.vecAxis") == 0 and S("document.querySelector('#top button.arrb.on')?.dataset.axis") == '0', f'кнопка «синий» — вектор даёт синюю ось, горит синяя стрелка: {vecs()[0]["axis"]} {S("window.__app.vecAxis")} {S("window.__app.tool")} {S("document.querySelector(\'#top button.arrb.on\')?.dataset.axis")}')
+    pg.click('button[data-act="vaxis"][data-axis="2"]'); check(vecs()[0]['axis'] == 2, 'кнопка «высота» — вектор даёт высоту')
+    pg.click('button[data-act="vaxis"][data-axis="1"]'); check(vecs()[0]['axis'] == 1 and abs(v_of(R)[0] - 1700) < 0.5, 'и обратно — зелёную, цель на месте')
 
     # «задаёт» снял — проверка: расхождение видно
     pg.click('button[data-act="vset"]')
@@ -81,10 +95,11 @@ with sync_playwright() as p:
     check(S("[...window.__app.sel]") == [f'v:{v1}'], f'касание по стрелке — вектор выбран: {S("[...window.__app.sel]")}')
 
     # второй вектор в ту же ось той же точки — проверка, с расхождением
-    pg.click('button[data-tool="vector"]'); click([-1500, -2000, 0]); click([1700, -2000, 0])
+    pg.click(VEC1); click([-1500, -2000, 0]); click([1700, -2000, 0])
     v2 = [v for v in vecs() if v['id'] != v1][0]['id']
     pg.keyboard.type('3205'); pg.keyboard.press('Enter')
     check('Вектор — проверка' in menu() and 'расхождение +5' in menu(), f'второй вектор в ту же ось — проверка, расхождение +5: {menu()[-160:]}')
+    check(S("!document.querySelector('button[data-act=\"vset\"]')") and 'задаёт другой вектор' in menu(), 'галочки «задаёт» нет — держит первый, сказано')
     check(abs(v_of(R)[0] - 1700) < 0.5, 'проверка цель не двигает')
 
     # «Убрать вектор» — уходит только он; Ctrl+Z — вернуть
@@ -95,7 +110,7 @@ with sync_playwright() as p:
 
     # длина до цели: откладывает цель от источника — на стене встаёт точка
     pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")
-    if not S("window.__app.tool"): pg.click('button[data-tool="vector"]')
+    if not S("window.__app.tool"): pg.click(VEC1)
     click([-1500, -2000, 0]); pg.keyboard.type('600')
     x, y = at([0, -2000, 0]); pg.mouse.move(x - 20, y); pg.mouse.move(x, y); pg.mouse.click(x, y)
     v3 = [v for v in vecs() if v['id'] not in (v1, v2)]
@@ -111,7 +126,7 @@ with sync_playwright() as p:
 
     # конец только что поставленного вектора — прицел: повёл — цель встала заново, прежняя пустая точка ушла (052)
     pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")
-    if not S("window.__app.tool"): pg.click('button[data-tool="vector"]')
+    if not S("window.__app.tool"): pg.click(VEC1)
     click([-1500, -2000, 0]); x, y = at([300, -2000, 0]); pg.mouse.move(x - 20, y); pg.mouse.click(x, y)
     v4 = [v for v in vecs() if v['id'] not in (v1, v2, v3[0]['id'] if v3 else '')][0]; t4 = v4['to']
     check(S("!!window.__app.vectorEnd()"), 'у конца нового вектора — прицел (кольцо)')
@@ -145,7 +160,7 @@ with sync_playwright() as p:
       f" const lf = [...a.sc.faces.values()].find(f => f.loop.includes('{L0}') && f.loop.includes('{B0}')); a.sc.pointOnFaceAt(lf.id, toS([-1500, -1000, 1000])); }}); }})()")
     SRC = node_at([-1500, -1000, 1000]); check(SRC, f'точка на левой стене на высоте 1000: {SRC}')
     front = S(f"[...window.__app.sc.faces.values()].find(f => f.loop.includes('{TR}')).id")
-    pg.click('button[data-act="arch"]'); pg.click('button[data-tool="vector"]')
+    pg.click('button[data-act="arch"]'); pg.click(VEC1)
     click([-1500, -1000, 1000]); check(S("window.__app.chain?.node") == SRC, 'источник — точка на стене на высоте 1000')
     # стена у правого края отклонена: на высоте 1000 её срез идёт наискось; курсор — у среза
     y_at = -2000 - 300 * 1000 / H * (1000 + 1500) / 3000                # оценка: срез между низом и отклонённым верхом
@@ -157,6 +172,13 @@ with sync_playwright() as p:
     pg.mouse.click(x, y)
     vt = vecs()[-1]['to'] if vecs() else None
     check(vt and S(f"window.__app.sc.faces.get('{front}').inner.includes('{vt}')") and abs(v_of(vt)[2] - 1000) < 0.5, f'цель — точка гнутой стены на высоте 1000: {v_of(vt) if vt else None}')
+
+    # не дотягивается, и мешают числа (088): вектор красный, в сообщении сказано
+    red = S("""(() => { const a = window.__app; let id = '';
+      a.recount(() => { const s = a.sc, P = s.node([5000, 5000, 500]), Q = s.node([5100, 5300, 500]);
+        s.coord(P, 1, 5000); s.coord(P, 2, 500); s.coord(Q, 1, 5300); s.coord(Q, 2, 500); id = s.vector(P, Q, 0, 100); });
+      const v = a.vectorsDraw().find(x => x.id === id); return [v && v.bad, a.notice]; })()""")
+    check(red[0] and 'не дотягивается' in red[1], f'не дотянулся из-за чисел — вектор красный, сказано: {red}')
     check(not errors, f'ошибок на странице нет: {errors[:2]}')
     b.close()
 print(f'{sum(ok)}/{len(ok)}')

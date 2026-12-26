@@ -4,12 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Scene } from '../src/engine/scene.ts';
 import { solve } from '../src/engine/solve.ts';
-import { axisOf, patchVector, vectorInto, vectorState } from '../src/app/tools/vector.ts';
-
-test('ось по направлению на плане: ближе к синему лучу — синяя, к зелёному — зелёная, порог 45°; высота не в счёт', () => {
-  assert.equal(axisOf([1000, 200, 0]), 0); assert.equal(axisOf([-300, 1000, 0]), 1);
-  assert.equal(axisOf([1000, 1001, 0]), 1); assert.equal(axisOf([1000, -999, 5000]), 0);
-});
+import { patchVector, vectorInto, vectorState } from '../src/app/tools/vector.ts';
 
 test('вектор в пустое место задаёт; второй в ту же ось — проверка с расхождением; «по вектору» — задающий', () => {
   const s = new Scene(); const A = s.node([1000, -500, 0]), B = s.node([1000, 700, 0]);
@@ -18,8 +13,21 @@ test('вектор в пустое место задаёт; второй в ту
   assert.equal(sc.p(B)[1], 1800);
   const st1 = vectorState(sc, v1), st2 = vectorState(sc, v2);
   assert.ok(st1.setter && st1.canSet); assert.ok(Math.abs(st1.diff!) < 1e-9);
-  assert.ok(!st2.setter && st2.canSet); assert.ok(Math.abs(st2.diff! - 5) < 1e-9, `расхождение ${st2.diff}`);
+  assert.ok(!st2.setter && !st2.canSet && st2.held === 'vector'); assert.ok(Math.abs(st2.diff! - 5) < 1e-9, `расхождение ${st2.diff}`);
   assert.equal(vectorInto(sc, B, 1)?.id, v1); assert.equal(vectorInto(sc, B, 0), undefined);
+});
+
+test('второй вектор в ту же ось цели: галочки нет, пока первый держит; первый отпустил — можно (088)', () => {
+  const s = new Scene(); const A = s.node([1000, -500, 0]), B = s.node([1000, 700, 0]);
+  s.coord(A, 1, 500); const v1 = s.vector(A, B, 1, 1300), v2 = s.vector(A, B, 1, 1305);
+  let st2 = vectorState(s, v2); assert.ok(!st2.setter && !st2.canSet && st2.held === 'vector', 'держит первый');
+  patchVector(s, v2, { setter: true }); assert.ok(vectorState(s, v1).setter && !vectorState(s, v2).setter, 'отметка не перехватывает');
+  patchVector(s, v2, { setter: false }); patchVector(s, v1, { setter: false });
+  st2 = vectorState(s, v2); assert.ok(st2.canSet && st2.held === null, 'первый отпустил — второй может');
+  patchVector(s, v2, { setter: true }); assert.ok(vectorState(s, v2).setter);
+  const st1 = vectorState(s, v1); assert.ok(!st1.canSet && st1.held === 'vector', 'теперь держит второй');
+  const C = s.node([0, 0, 0]); s.coord(C, 0, 10); const v3 = s.vector(A, C, 0, 900);
+  const st3 = vectorState(s, v3); assert.ok(!st3.canSet && st3.held === 'number', 'ось держит число');
 });
 
 test('задавать не может, если замкнёт кольцо; без длины — каким будет с длиной', () => {

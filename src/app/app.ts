@@ -24,7 +24,7 @@ import { BOX_FACES, draw, FLOOR_PRINTS, type Colors, type LaserDraw } from './re
 import { alongRay, boxPick, gridStep, hitKey, LASER_KEY, pickList, screenDist, sections, snap3d, snapPoint, type Hit, type Parts, type Poly, type Pt, type Seg, type Snap } from './snap.ts';
 import { toolById } from './tools/index.ts';
 import { flatCells, loopOf, wallSplit } from './tools/ops.ts';
-import { axisOf, patchVector, selVector, vectorState, vecOf } from './tools/vector.ts';
+import { patchVector, selVector, vectorState, vecOf } from './tools/vector.ts';
 import type { Tool } from './tools/tool.ts';
 import { Views } from './views.ts';
 
@@ -77,7 +77,8 @@ export class App {
   chain: { node: string | null; q: V3; on?: string[]; first: string | null; count: number; lines: string[]; wall?: string } | null = null;
   sel = new Set<string>();
   /** Ось, выбранная рукой у вектора (решение 003): держится на следующие векторы, пока инструмент нажат. */
-  vecAxis: 0 | 1 | null = null;
+  /** Ось вектора — нажатая стрелка (088): синяя, зелёная, сиреневая; переключил в меню вектора — горит другая. */
+  vecAxis: 0 | 1 | 2 = 0;
   /** Вектор, чей конец сейчас ведёшь (цель встанет заново). */
   retarget: string | null = null;
   snap: Snap | null = null;
@@ -437,11 +438,11 @@ export class App {
     if (problems.length) { const t = problems.join('; '); this.note(t[0]!.toUpperCase() + t.slice(1)); }
     return done;
   }
-  /** Поменять вектор (длину, ось, «задаёт») и пересчитать; ось, выбранная рукой, держится на следующие векторы. */
-  setVector(id: string, p: { length?: number | null; axis?: 0 | 1; setter?: boolean }): string | void {
+  /** Поменять вектор (длину, ось, «задаёт») и пересчитать; ось, переключённая в меню, — нажатая стрелка дальше (088). */
+  setVector(id: string, p: { length?: number | null; axis?: 0 | 1 | 2; setter?: boolean }): string | void {
     const r: { err?: string } = {};
+    if (p.axis !== undefined && this.tool === 'vector' && vecOf(this.sc, id)) this.vecAxis = p.axis;    // до пересчёта: он рисует стрелки
     this.recount(() => { r.err = patchVector(this.sc, id, p) || undefined; return !r.err; });
-    if (!r.err && p.axis !== undefined && this.tool === 'vector') this.vecAxis = p.axis;
     return r.err;
   }
   /** «Задаёт» у вектора: задаёт — станет проверкой; проверка — станет задавать, если не замкнёт кольцо. */
@@ -481,9 +482,11 @@ export class App {
   /** Нажатый инструмент. */
   current(): Tool | null { return toolById(this.tool); }
   /** Нажать или отжать инструмент: цепочка и поле длины сбрасываются. */
-  setTool(id: string | null): void {
+  setTool(id: string | null, axis?: 0 | 1 | 2): void {
     if (this.sel.delete(LASER_KEY)) this.render();                     // инструмент — конец правки лазера (074), до прицела
-    this.tool = this.tool === id ? null : id; this.chain = null; this.vecAxis = null; this.held.clear(); this.snap = null; this.aim = null; this.unref(); this.notice = ''; this.edit.close();
+    // стрелки вектора (088) — один инструмент, три оси: другая стрелка — та же кнопка с другой осью, не отжатие
+    const same = this.tool === id && (axis === undefined || axis === this.vecAxis);
+    this.tool = same ? null : id; if (axis !== undefined) this.vecAxis = axis; this.chain = null; this.held.clear(); this.snap = null; this.aim = null; this.unref(); this.notice = ''; this.edit.close();
     this.current()?.activate?.(this); this.render();
   }
 
@@ -584,10 +587,14 @@ export class App {
     return out.sort((p, q) => p.d - q.d).map(v => ({ kind: 'vector', id: v.id }));
   }
   /** Векторы для рисования: откуда, куда (координаты вида), ось, задаёт ли, длина. */
-  vectorsDraw(): { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null }[] {
+  vectorsDraw(): { id: string; a: V3; b: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[] {
     const f = this.frame(), set = new Set(solvePlan(this.sc).setters);
-    return this.sc.meas.flatMap(m => (m.kind === 'vector' && m.id !== this.retarget && this.sc.nodes.has(m.from) && this.sc.nodes.has(m.to)
-      ? [{ id: m.id, a: toView(f, this.sc.p(m.from)), b: toView(f, this.sc.p(m.to)), axis: m.axis, setter: m.length !== null && set.has(m.id), length: m.length }] : []));
+    return this.sc.meas.flatMap(m => {
+      if (m.kind !== 'vector' || m.id === this.retarget || !this.sc.nodes.has(m.from) || !this.sc.nodes.has(m.to)) return [];
+      const actual = norm(sub(this.sc.p(m.to), this.sc.p(m.from))), setter = m.length !== null && set.has(m.id);
+      // задающий, а длина не вышла — не дотянулся (заданные числа не пускают): красный (088)
+      return [{ id: m.id, a: toView(f, this.sc.p(m.from)), b: toView(f, this.sc.p(m.to)), axis: m.axis, setter, length: m.length, actual, bad: setter && Math.abs(actual - m.length!) > SAME_MM }];
+    });
   }
 
   /**
@@ -855,7 +862,7 @@ export class App {
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev, laser: this.laserDraw(),
       refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
       refLines: this.tool || (g?.kind === 'node' && g.started) ? this.refLines.flatMap(id => { const l = this.sc.lines.get(id); return l ? [[toView(f, this.sc.p(l.a)), toView(f, this.sc.p(l.b))] as [V3, V3]] : []; }) : [],
-      vectors: this.vectorsDraw(), rubberAxis: this.tool === 'vector' && this.chain?.node && snap ? (this.vecAxis ?? axisOf(sub(fromView(f, snap.q), this.sc.p(this.chain.node)))) : undefined,
+      vectors: this.vectorsDraw(), rubberAxis: this.tool === 'vector' && this.chain && snap ? this.vecAxis : undefined,
       start: this.chainStart() ?? this.vectorEnd()?.at ?? null, cut: this.cutDepth(B), box: this.input.box, grips: !this.arch || (this.tool && !this.chain) ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();
   }
