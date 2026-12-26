@@ -2,7 +2,7 @@
 // меряешь. Касание по точке, у линии или по стене — точка (на линии она делит линию, на стене — точка стены), у неё
 // запрос этой оси («ждёт замера»), курсор — в её числе: набрал — Enter, пересчёт. Не набрал — ждёт; ткнул другим
 // цветом — второе число, точка двухцветная. Кнопка нажата, пока не отожмёшь (как «Вектор»).
-import { addToCol, colAt, makeVertical } from '../column.ts';
+import { addToCol, colAt, makeVertical, openCol } from '../column.ts';
 import { liesOn } from '../doc.ts';
 import type { App } from '../app.ts';
 import type { Snap } from '../snap.ts';
@@ -29,9 +29,10 @@ export const pointTools: Tool[] = AXES.map(({ id, axis, name }) => ({
   id, name: `Точка: ${name}`, mode: 'meas' as const, dot: axis,
   hint: () => `Касание по точке, у линии или по стене — там точка, ждёт замера «${name}», курсор в её числе: набрал — Enter. Другой цвет — другая ось`,
   click(app: App, x: number, y: number) {
-    const h = colAt(app, x, y); if (h) { addToCol(app, h, axis); return; }            // по линии вертикали — точка в неё (099)
+    // по линии вертикали — точка в неё (099); вертикаль видна торцом (вид сверху) — она выбрана: место по высоте не показать
+    const h = colAt(app, x, y); if (h) { if (h.stack) openCol(app, h.col); else addToCol(app, h, axis); return; }
     const s = app.placeOf(x, y); if (!s) { app.note('Точка встаёт на точку, на линию или на стену'); return; }
-    if (app.vert.on && !s.node && makeVertical(app, s, axis)) return;                   // «Вертикаль» — от пола до верха
+    if (app.vert.on && makeVertical(app, s, axis)) return;                              // «Вертикаль» — от пола до верха
     placeAt(app, s, axis);
   },
   at(app: App, s: Snap) { placeAt(app, s, axis); },

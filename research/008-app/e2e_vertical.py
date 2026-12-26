@@ -196,6 +196,36 @@ with sync_playwright() as p:
     ge = S("[...window.__app.sc.vcols.values()].map(g => g.pairs)")
     te = S(f"window.__app.sc.meas.filter(m => {json.dumps(ge[-1] if ge else [])}.includes(m.id)).map(m => window.__v(m.to))")
     check(S("window.__app.sc.vcols.size") == n0 + 1 and te and all(abs(v[0] - xmax) < 1.5 for v in te), f'в край стены — ответные на крае: {[[round(x) for x in v] for v in te]}')
+    # ответные по одной кромке — все на ней (107): кромку делит первая, следующие встают на её кусок, не в стену
+    tids = S(f"window.__app.sc.meas.filter(m => {json.dumps(ge[-1] if ge else [])}.includes(m.id)).map(m => m.to)")
+    onl = [S(f"window.__app.sc.rels.some(r => r.a === '{n}') || [...window.__app.sc.lines.values()].some(l => l.a === '{n}' || l.b === '{n}')") for n in tids]
+    check(onl and all(onl), f'ответные на крае — на его линии, не точки стены: {onl}')
+    # ответную рукой по высоте не тянешь — высота от пары (107): не едет и не прыгает назад
+    mid_t = sorted(tids, key=lambda n: V(n)[2])[len(tids) // 2]; z0 = V(mid_t)[2]; x1, y1 = at(V(mid_t))
+    pg.mouse.move(x1, y1); pg.mouse.down()
+    for k in range(1, 7): pg.mouse.move(x1, y1 - 8 * k)
+    zh = V(mid_t)[2]; pg.mouse.up()
+    check(abs(zh - z0) < 0.5 and abs(V(mid_t)[2] - z0) < 0.5, f'ответная по высоте не едет: {z0} → в руке {zh} → {V(mid_t)[2]}')
+
+    # вид сверху (107): вертикаль в углу, вектор — по вертикали торцом
+    fcs = S("[...window.__app.sc.faces.values()].map(f => f.loop.map(id => window.__v(id)))")
+    cq = min((v for fc in fcs for v in fc if abs(v[1] + 2000) < 1 and abs(v[2]) < 1), key=lambda v: v[0])   # угол стен сейчас (стена ездила)
+    Hn = max(v[2] for fc in fcs for v in fc)
+    S("window.__app.sel.clear(); window.__app.setTool(null); window.__app.show('top'); window.__app.finishAnim()"); center(cq, 0.15)
+    pg.click('button[data-tool="pg"]')
+    if not S("window.__app.vert.on"): pg.click('button[data-act="vert"]')
+    n0 = len(cols()); click(cq)
+    cs = cols(); cc = cs[-1] if len(cs) > n0 else {'id': '', 'pts': []}
+    zs = [round(V(n)[2]) for n in cc['pts']]
+    check(len(cs) == n0 + 1 and zs[:1] == [0] and zs[-1:] == [round(Hn)] and all(abs(V(n)[0] - cq[0]) < 1 and abs(V(n)[1] + 2000) < 1 for n in cc['pts']), f'сверху касание в угол — вертикаль по углу: {zs}')
+    click(cq, 2, 1)
+    check(len(cols()) == n0 + 1 and S("[...window.__app.sel]") == [f"c:{cc['id']}"], 'ещё раз туда же — она же выбрана, второй нет')
+    pg.click('button[data-tool="vector"][data-axis="1"]'); click(cq, 3, -2)
+    ch = S("window.__app.chain && { col: window.__app.chain.col || null, at: window.__app.chain.at }")
+    check(ch and ch['col'] == cc['id'] and abs(ch['at'] - Hn / 2) < 1, f'вектор по вертикали торцом — во всю вертикаль, середина по высоте: {ch}')
+    pg.keyboard.press('Escape'); S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
+    click(cq, -2, 2)
+    check(S("[...window.__app.sel]") == [f"c:{cc['id']}"], 'без кнопки касание по ней сверху — выбрана вертикаль')
     check(not errors, f'без ошибок на странице: {errors[:2]}')
     b.close()
 print(f'{sum(ok)} из {len(ok)}')

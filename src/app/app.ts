@@ -17,7 +17,7 @@ import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
 import { Calc, FieldEdit, fmtNum } from './field.ts';
-import { colHits, loadVert, offView, releaseTarget, syncVCols, vcolDraw, type VertSet } from './column.ts';
+import { colAt, loadVert, offView, releaseTarget, syncVCols, vcolDraw, type VertSet } from './column.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
 import { Panel } from './panel.ts';
@@ -422,8 +422,14 @@ export class App {
   }
   /** Разделить линию в точке q (координаты вида): новый узел или конец, если q у конца; null — линию делить нельзя. */
   cut(lid: string, q: V3): string | null {
-    const l = this.sc.lines.get(lid); if (!l) return null;
+    let l = this.sc.lines.get(lid); if (!l) return null;
     const p = fromView(this.frame(), q), near = (id: string) => norm(sub(p, this.sc.p(id))) <= SAME_MM;
+    // линию уже поделили этим же шагом (точки вертикали, ответные — по одной кромке): берётся её кусок под точкой
+    const along = (m: { a: string; b: string }, x: V3, inside: boolean) => {
+      const A = this.sc.p(m.a), u = sub(this.sc.p(m.b), A), k = dot(sub(x, A), u) / Math.max(dot(u, u), 1e-9);
+      return norm(sub(add(A, scale(u, k)), x)) <= 0.5 && (!inside || (k * norm(u) >= -SAME_MM && (1 - k) * norm(u) >= -SAME_MM));
+    };
+    if (!along(l, p, true)) { const L = l; l = [...this.sc.lines.values()].find(m => along(L, this.sc.p(m.a), false) && along(L, this.sc.p(m.b), false) && along(m, p, true)) ?? l; lid = l.id; }
     return near(l.a) ? l.a : near(l.b) ? l.b : splitLine(this.sc, lid, p);
   }
   /** Ровная стена, на кромке которой линия: отрезок змейки k и кромка — низ, верх или ребро угла. */
@@ -639,7 +645,11 @@ export class App {
     const list = pickList(this.cam, B, this.pts(), this.segs(), this.polys(), x, y, { nodePx: this.hitPx(appCfg.pickNodePx), linePx: this.hitPx(appCfg.pickLinePx), prefer: own ? this.parts() : undefined, cut: this.cutDepth(B) });
     // образмерка (030, 066): берутся точки — их числа — и плоскость, стена целиком, чтобы открыть на неё «Орто»; контур
     // не правится, линии и лазер не берутся
-    if (!this.arch) return [...list.filter(h => h.kind === 'node'), ...this.vectorHits(x, y), ...colHits(this, x, y), ...list.filter(h => h.kind === 'face')];
+    if (!this.arch) {
+      // вертикаль видна торцом (вид сверху) — под пальцем она вся: она первой, её точки — следующими касаниями
+      const ch = colAt(this, x, y), col: Hit[] = ch ? [{ kind: 'column', id: ch.col }] : [], nodes = list.filter(h => h.kind === 'node'), faces = list.filter(h => h.kind === 'face');
+      return ch?.stack ? [...col, ...nodes, ...this.vectorHits(x, y), ...faces] : [...nodes, ...this.vectorHits(x, y), ...col, ...faces];
+    }
     return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
   /** Векторы под курсором (образмерка): как нарисованы (и на рожках, 101); вектор во всю вертикаль — «g:»; ближние на экране — первыми. */

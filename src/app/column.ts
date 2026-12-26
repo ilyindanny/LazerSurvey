@@ -13,7 +13,7 @@ import { fromView, toView, type ViewFrame } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { NEAR_MM, project } from './camera.ts';
 import type { Field } from './numbers.ts';
-import type { Hit, Snap } from './snap.ts';
+import type { Snap } from './snap.ts';
 import { vecOf, vectorInto } from './tools/vector.ts';
 import { columnAt, verticalPoints } from './vertical.ts';
 
@@ -26,13 +26,17 @@ export function loadVert(): VertSet {
 }
 export function saveVert(v: VertSet): void { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* не запомнится — не беда */ } }
 
-/** Грань под местом q (координаты вида): из тех, на которых q лежит (и на крае — край стены тоже стена), — самая лицом к тебе. */
+/**
+ * Стена под местом q (координаты вида): из стоящих граней, на которых q лежит (и на крае — край стены тоже стена), —
+ * самая лицом к тебе. Лежачие (пол, потолок, низ балки) вертикали не несут: на виде сверху под пальцем низ балки, а
+ * вертикаль — по стене под ней.
+ */
 export function faceAt(app: App, q: V3): string | null {
   const sc = app.sc, f = app.frame(), p = fromView(f, q), B = app.B();
   let best: { id: string; c: number } | null = null;
   for (const fc of sc.faces.values()) {
     if (fc.obj) continue;
-    const P = fc.loop.map(id => toView(f, sc.p(id))), fr = faceFrame(P);
+    const P = fc.loop.map(id => toView(f, sc.p(id))), fr = faceFrame(P); if (Math.abs(fr.n[2]!) > Math.sqrt(3) / 2) continue;
     const onEdge = () => Math.abs(dot(sub(q, fr.o), fr.n)) <= 1 && P.some((a, i) => { const b = P[(i + 1) % P.length]!, w = sub(b, a), k = Math.max(0, Math.min(1, dot(sub(q, a), w) / Math.max(dot(w, w), 1e-9))); return norm(sub(add(a, scale(w, k)), q)) <= 1; });
     if (!surfaceTest(sc, fc)(p) && !onEdge()) continue;
     const c = Math.abs(dot(fr.n, B.f)); if (!best || c > best.c) best = { id: fc.id, c };
@@ -42,16 +46,25 @@ export function faceAt(app: App, q: V3): string | null {
 
 /**
  * «Вертикаль» нажата: касание по стене — точки по ней от пола до верха, ждут оси axis, одна вертикаль; выбрана она,
- * курсор — в верхней ждущей ячейке (Enter — вниз по столбику). Не по стене (пол, воздух) — false: ставится одна точка.
+ * курсор — в верхней ждущей ячейке (Enter — вниз по столбику). Коснулся точки (угол на виде сверху, точка на стене) —
+ * вертикаль через неё, она в ней. Вертикаль тут уже стоит — выбрана она, второй нет. Не по стене (пол, воздух) —
+ * false: ставится одна точка.
  */
 export function makeVertical(app: App, s: Snap, axis: 0 | 1 | 2): boolean {
-  const fid = faceAt(app, s.q); if (!fid) return false;
+  const sc = app.sc, f = app.frame(), node = s.node ?? (s.kind === 'proj' && s.of && sc.nodes.has(s.of) ? s.of : null);
+  const q = node ? toView(f, sc.p(node)) : s.q;
+  const fid = faceAt(app, q); if (!fid) return false;
   const hs = app.vert.hs.filter(h => h.on && h.v !== null).map(h => h.v!);
-  const vp = verticalPoints(app.polys(), app.segs(), fid, s.q, hs); if (vp.length < 2) return false;
+  const vp: { q: V3; lines: string[]; node?: string }[] = verticalPoints(app.polys(), app.segs(), fid, q, hs); if (vp.length < 2) return false;
+  if (node && !vp.some(p => norm(sub(p.q, q)) <= 0.5)) { vp.push({ q, lines: [], node }); vp.sort((a, b) => a.q[2]! - b.q[2]!); }
+  const at = (x: V3) => [...sc.nodes.keys()].find(id => norm(sub(toView(f, sc.p(id)), x)) <= 0.5);
+  const lo = at(vp[0]!.q), hi = at(vp[vp.length - 1]!.q);
+  const old = lo && hi ? [...sc.cols.values()].find(c => c.pts.includes(lo) && c.pts.includes(hi)) : undefined;
+  if (old) { openCol(app, old.id); return true; }
   let cid = '';
   app.change(() => {
     const sc = app.sc, ids: string[] = [];
-    for (const p of vp) { const id = app.place({ q: p.q, lines: p.lines }); if (!ids.includes(id)) ids.push(id); }
+    for (const p of vp) { const id = app.place({ q: p.q, node: p.node, lines: p.lines }); if (!ids.includes(id)) ids.push(id); }
     for (const id of ids) if (app.measured(id, axis) === null) sc.request(id, axis, true);
     cid = sc.newId('c'); sc.cols.set(cid, { id: cid, pts: ids, head: [null, null] });
   });
@@ -67,23 +80,34 @@ export function openCol(app: App, cid: string): void {
   if (f) app.numbers.focusField(f.key); else app.render();
 }
 
-/** Линия вертикали под касанием (не у её точки): вертикаль, отрезок k (между k-й и следующей точкой) и место на нём. */
-export function colAt(app: App, x: number, y: number): { col: string; k: number; q: V3 } | null {
+/**
+ * Линия вертикали под касанием (не у её точки): вертикаль, отрезок k (между k-й и следующей точкой) и место на нём.
+ * Под пальцем несколько её точек — она видна торцом (вид сверху): под пальцем вся вертикаль, stack; место — середина
+ * по высоте (там встанет вектор во всю вертикаль).
+ */
+export function colAt(app: App, x: number, y: number): { col: string; k: number; q: V3; stack: boolean } | null {
   const sc = app.sc, B = app.B(), f = app.frame(), r = app.hitPx(appCfg.pickLinePx), np = app.hitPx(appCfg.pickNodePx);
-  let best: { col: string; k: number; q: V3; d: number } | null = null;
+  let best: { col: string; k: number; q: V3; d: number; stack: boolean } | null = null;
   for (const c of sc.cols.values()) {
     const V = c.pts.map(id => toView(f, sc.p(id))), P = V.map(v => project(app.cam, B, v));
-    if (P.some(p => p.z > NEAR_MM && Math.hypot(p.x - x, p.y - y) <= np)) continue;            // у точки — это точка
+    const near = P.map(p => (p.z > NEAR_MM ? Math.hypot(p.x - x, p.y - y) : Infinity)).filter(d => d <= np);
+    if (near.length >= 2) {
+      const d = Math.min(...near), zm = (V[0]![2]! + V[V.length - 1]![2]!) / 2;
+      const k = Math.max(0, V.findIndex((v, i) => i + 1 < V.length && v[2]! <= zm && zm <= V[i + 1]![2]!)), a = V[k]!, b = V[Math.min(k + 1, V.length - 1)]!;
+      const t = Math.abs(b[2]! - a[2]!) > 1e-9 ? (zm - a[2]!) / (b[2]! - a[2]!) : 0;
+      if (!best || d < best.d) best = { col: c.id, k, q: add(a, scale(sub(b, a), t)), d, stack: true };
+      continue;
+    }
+    if (near.length) continue;                                                                  // у точки — это точка
     for (let k = 0; k + 1 < P.length; k++) {
       const a = P[k]!, b = P[k + 1]!; if (a.z <= NEAR_MM || b.z <= NEAR_MM) continue;
       const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy, t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2)) : 0;
       const d = Math.hypot(x - a.x - t * vx, y - a.y - t * vy);
-      if (d <= r && (!best || d < best.d)) best = { col: c.id, k, q: add(V[k]!, scale(sub(V[k + 1]!, V[k]!), t)), d };
+      if (d <= r && (!best || d < best.d)) best = { col: c.id, k, q: add(V[k]!, scale(sub(V[k + 1]!, V[k]!), t)), d, stack: false };
     }
   }
-  return best && { col: best.col, k: best.k, q: best.q };
+  return best && { col: best.col, k: best.k, q: best.q, stack: best.stack };
 }
-export const colHits = (app: App, x: number, y: number): Hit[] => { const h = colAt(app, x, y); return h ? [{ kind: 'column', id: h.col }] : []; };
 
 /** Касание кнопкой точки по линии вертикали — новая точка в ней на своём месте; ждёт оси axis, курсор — в её числе. */
 export function addToCol(app: App, h: { col: string; k: number; q: V3 }, axis: 0 | 1 | 2): void {
