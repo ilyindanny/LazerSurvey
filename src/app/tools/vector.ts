@@ -67,6 +67,8 @@ export const vectorTool: Tool = {
       app.startChain(s); return;
     }
     const from0 = app.chain.node; if (s.node && s.node === from0) { app.endChain(); return; }
+    // цель — во что упёрся: точка, линия, стена; в воздух вектор не ставится (091), кроме набранной длины
+    if (s.kind !== 'held' && !app.touches(s)) { app.note('Цель — точка, линия или стена: в воздух вектор не ставится'); return; }
     const src = { q: app.chain.q, lines: app.chain.on ?? [] };
     if (app.retarget) {                                                // повёл конец выбранного вектора — цель заново
       const id = app.retarget, old = vecOf(app.sc, id)?.to, from = from0!;

@@ -61,10 +61,20 @@ test('3D: по оси от точки — упёрлась в стену у ку
   const wall = { id: 'w', pts: [[0, -2000, 0], [3000, -2000, 0], [3000, -2000, 2500], [0, -2000, 2500]] as V3[] };
   const hit = sc([1000, -2000, 1000]); const s = snap3d(cam, B, [], [wall], hit.x + 2, hit.y + 1, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(s.kind, 'face'); assert.equal(s.axis, 1); nearV(s.q, [1000, -2000, 1000], 1e-6, 'точка, где ось вглубь упёрлась в стену');
-  assert.equal(s.hits?.length, 1); nearV(s.hits![0]!, [1000, -2000, 1000], 1e-6, 'место, где ось проходит стену, — точкой');
+  assert.ok(s.beams?.some(b => b.axis === 1 && Math.hypot(...[0, 1, 2].map(k => b.q[k]! - [1000, -2000, 1000][k]!)) < 1e-6), 'место, где ось проходит стену, — точкой');
   const mid = sc([1000, -1300, 1000]); const m = snap3d(cam, B, [], [wall], mid.x, mid.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
   assert.equal(m.kind, 'axis'); nearV(m.q, [1000, -1300, 1000], 1e-6, 'не у стены — по оси, по шагу');
-  assert.equal(m.hits?.length, 1, 'и курсор не у стены — место, где ось её пройдёт, видно заранее');
+  assert.equal(m.beams?.length, 1, 'и курсор не у стены — место, где ось её пройдёт, видно заранее');
+  assert.equal(m.horizon?.length, 1, 'горизонт точки по стене — виден');
+});
+
+test('3D (091): горизонт предыдущей точки на стене — к нему липнет; цель на той же высоте', () => {
+  const cam: Cam = { yaw: -0.5, pitch: 0.4, s: 0.2, cx: 500, cy: 400 }; const B = basis(cam);
+  const from: V3 = [1000, -500, 1234]; const sc = (q: V3) => project(cam, B, q);
+  const wall = { id: 'w', pts: [[0, -2000, 0], [3000, -2000, 0], [3000, -2000, 2500], [0, -2000, 2500]] as V3[] };
+  const c = sc([2200, -2000, 1250]); const s = snap3d(cam, B, [], [wall], c.x, c.y, { from, refs: [], step: 100, nodePx: 12, axisPx: 10, trackPx: 8 })!;
+  assert.equal(s.kind, 'face'); near(s.q[2], 1234, 1e-6, 'на горизонте точки'); near(s.q[1], -2000, 1e-6, 'на стене');
+  assert.ok(s.hl?.some(h => h.kind === 'on'), 'горизонт под точкой светится');
 });
 
 test('одна точка на одно место: узлы в одной точке сводятся, линии-двойники уходят', () => {

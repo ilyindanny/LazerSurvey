@@ -3,7 +3,7 @@
 import appCfg from '../config/app.json' with { type: 'json' };
 import { laserPose, placeLaser } from '../engine/laser.ts';
 import { faceFrame, inPolygon, SAME_MM, Scene, to2, type SceneData } from '../engine/scene.ts';
-import { followOf } from '../engine/axes.ts';
+import { followOf } from '../engine/solve.ts';
 import { offsetFrom, surfaceTest } from '../engine/surface.ts';
 import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 

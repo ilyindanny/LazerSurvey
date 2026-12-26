@@ -336,12 +336,12 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       cr.forEach((b, k) => {
         let f = who[k];
         if (f === null && w[k] !== cross[k]) f = !numbered(v.t, b) ? v.t : v.s;          // стоит, но без числа — уступает, тянет своё
-        if (f === null || links[b]!.has(f)) return;
+        if (f === null || links[b]!.has(f) || hold.has(f)) return;                     // стоящее рукой вектор не двигает
         const lead = f === v.t ? v.s : v.t;
         for (let x: number | undefined = lead, n = 0; x !== undefined && n < 64; x = links[b]!.get(x)?.lead, n++) if (x === f) return;   // по кругу не водят
         links[b]!.set(f, { lead, c: f === v.t ? w[k]! : -w[k]!, pull: who[k] === null });
       });
-      links[a]!.set(v.t, { lead: v.s, c: (p0(v.t)[a]! - p0(v.s)[a]! < 0 ? -1 : 1) * Math.sqrt(rad), pull: true });
+      if (!hold.has(v.t)) links[a]!.set(v.t, { lead: v.s, c: (p0(v.t)[a]! - p0(v.s)[a]! < 0 ? -1 : 1) * Math.sqrt(rad), pull: true });
     }
     let change = 0;
     for (const a of [2, 0, 1] as Axis[]) {
@@ -388,31 +388,4 @@ function dense(A: number[], b: number[], n: number): number[] {
   }
   for (let c = n - 1; c >= 0; c--) { let s = x[c]!; for (let k = c + 1; k < n; k++) s -= M[c * n + k]! * x[k]!; x[c] = M[c * n + c]! === 0 ? 0 : s / M[c * n + c]!; }
   return x;
-}
-
-/**
- * Рука двигает узлы moving (089): нарисованное на гранях едет за ними тем же расчётом, что и от чисел, — вдоль грани по
- * каждой оси сдвиг и растяжение по одной прямой (вертикали и горизонтали держатся), поперёк — на её плоскости;
- * отведённое от грани (перед кубика, купол) держит свой отступ. Стоит, что рука не двигает: углы граней, концы линий
- * вне граней, объекты. И стоящее, и взятое рукой держат, но стену не режут — режут только числа (числа точек держат, 068). Ответ — «поставить за рукой»: звать после каждого сдвига руки.
- */
-export function followOf(sc: Scene, moving: Iterable<string>): () => void {
-  const start = sc.clone(), M = new Set(moving), objN = new Set([...sc.objs.values()].flatMap(o => o.nodes));
-  // точки на гранях и предметы — куски, касающиеся чужой грани своими точками (контур, кубик), — едут; остальное стоит
-  const up = new Map<string, string>(), find = (x: string): string => { const r = up.get(x); if (r === undefined || r === x) return x; const t = find(r); up.set(x, t); return t; };
-  const join = (a: string, b: string) => { const x = find(a), y = find(b); if (x !== y) up.set(x, y); };
-  for (const f of sc.faces.values()) if (!f.obj) f.loop.forEach((id, k) => join(id, f.loop[(k + 1) % f.loop.length]!));
-  for (const l of sc.lines.values()) join(l.a, l.b);
-  for (const r of sc.rels) if (r.kind === 'on') { join(r.a, r.from); join(r.a, r.to); }
-  const onFace = new Set<string>(), things = new Set<string>();
-  for (const f of sc.faces.values()) if (!f.obj) for (const id of f.inner) { onFace.add(id); if (find(id) !== find(f.loop[0]!)) things.add(find(id)); }
-  const moves = (id: string) => !M.has(id) && !objN.has(id) && (onFace.has(id) || things.has(find(id)));
-  const free = new Set([...sc.nodes.keys()].filter(moves)), held = new Set([...sc.nodes.keys()].filter(id => !free.has(id)));   // рука не мерит — стену не режет
-  return () => {
-    if (!free.size) return;
-    const t = start.clone(); t.meas = start.meas.filter(m => m.kind === 'coord' && free.has(m.node));
-    for (const id of t.nodes.keys()) if (!free.has(id)) for (const a of [0, 1, 2] as Axis[]) t.coord(id, a, sc.p(id)[a]!);
-    const p = solveAxes(t, AXES, undefined, [], held).p;
-    for (const id of free) if (sc.nodes.has(id)) sc.moveNode(id, p.get(id)!, true);
-  };
 }

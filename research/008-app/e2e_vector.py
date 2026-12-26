@@ -3,9 +3,9 @@
 вектор сразу выбран, курсор — в его длине, без длины серым расстояние по чертежу («поле»); Enter — пересчёт: цель встаёт
 по длине. В меню вектора ось переключается — горит другая стрелка; «задаёт» снимается — вектор проверяет, видно
 расхождение; второй вектор в ту же ось — проверка, галочки нет, пока держит первый; у точки цели ось «по вектору»;
-стрелка выбирается касанием; «Убрать
-вектор» — уходит только вектор; длина, набранная до цели, откладывает цель от источника. Конец только что поставленного
-вектора — прицел: повёл — цель встала заново, пустая прежняя ушла. Точка без линий в образмерке удаляется. На плане
+стрелка выбирается касанием; «Убрать вектор» — уходит вектор и его пустые концы (091); длина, набранная до цели,
+откладывает цель от источника. Конец только что поставленного вектора — прицел: повёл — цель встала заново, пустая
+прежняя ушла. На плане
 гнутая стена, срезанная плоскостью точки, — линия: цель прилипает к её поверхности на высоте источника."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
@@ -146,13 +146,11 @@ with sync_playwright() as p:
     check(not S(f"window.__app.sc.nodes.has('{t4}')"), 'прежняя цель была пустой — ушла')
     check(S("[...window.__app.sel]") == [f"v:{v4['id']}"] and len(vecs()) == 4, 'вектор тот же, выбран; новых нет')
 
-    # точка без линий в образмерке удаляется: убрал вектор — его цель стоит (002), выделил — «Удалить»
+    # «Убрать вектор» (091): его пустая цель (ничего своего) уходит с ним; Ctrl+Z — обе вернулись
     pg.click('button[data-act="vdel"]'); t5 = v4b['to']
-    check(S(f"window.__app.sc.nodes.has('{t5}')"), '«Убрать вектор» — цель стоит (002)')
-    pg.keyboard.press('Escape'); S(f"window.__app.sel = new Set(['n:{t5}']); window.__app.render()")
-    check(S("!document.querySelector('button[data-act=\"delete\"]').disabled"), 'у пустой точки «Удалить» доступно')
-    pg.click('button[data-act="delete"]')
-    check(not S(f"window.__app.sc.nodes.has('{t5}')") and 'точек 1' in menu(), f'точка образмерки удалена: {menu()[:80]}')
+    check(not S(f"window.__app.sc.nodes.has('{t5}')") and len(vecs()) == 3, '«Убрать вектор» — его пустая цель ушла с ним')
+    pg.keyboard.press('Control+z'); check(S(f"window.__app.sc.nodes.has('{t5}')") and len(vecs()) == 4, 'Ctrl+Z — вектор и цель вернулись')
+    pg.keyboard.press('Control+Shift+z'); pg.keyboard.press('Escape')
     corner = S(f"window.__app.sc.nodes.has('{L}')")
     S(f"window.__app.sel = new Set(['n:{RB}']); window.__app.render()"); pg.click('button[data-act="delete"]') if S("!document.querySelector('button[data-act=\"delete\"]').disabled") else None
     check(corner and S(f"window.__app.sc.nodes.has('{RB}')"), 'угол стены в образмерке не удаляется — только его замеры')

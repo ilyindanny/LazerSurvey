@@ -8,7 +8,7 @@ import { add, dist, dot, norm, scale, sub, type V3 } from '../engine/vec.ts';
 import { fromView, toView } from '../engine/view.ts';
 import type { App } from './app.ts';
 import { angleDiff, isPlan, project, regauge, wheelPx, wheelZooms, zoomAt } from './camera.ts';
-import { followOf } from '../engine/axes.ts';
+import { followOf } from '../engine/solve.ts';
 import { releaseIfLeft, releaseOutside, seat, seatsOnFaces, wallSeats, zoneToText, type Seat } from './doc.ts';
 import { alongRay, hitKey, LASER_KEY, rayPlane } from './snap.ts';
 import { fillLoop } from './tools/ops.ts';

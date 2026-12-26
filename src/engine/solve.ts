@@ -92,3 +92,33 @@ export function solve(input: Scene, axes: AxesCfg = AXES): { scene: Scene; repor
     .map(m => { const actual = Math.hypot(...[0, 1, 2].map(a => sc.p(m.to)[a]! - sc.p(m.from)[a]!)); return { meas: m.id, expected: m.length!, actual, diff: m.length! - actual }; });
   return { scene: sc, report: { setters: [...pl.setters], problems, stops: r.report.stops, checks, ms: performance.now() - t0 } };
 }
+
+/**
+ * Рука двигает узлы moving (089, 091): нарисованное на гранях едет за ними тем же расчётом, что и от чисел (с векторами), — вдоль грани по
+ * каждой оси сдвиг и растяжение по одной прямой (вертикали и горизонтали держатся), поперёк — на её плоскости;
+ * отведённое от грани (перед кубика, купол) держит свой отступ. Стоит, что рука не двигает: углы граней, концы линий
+ * вне граней, объекты. И стоящее, и взятое рукой держат, но стену не режут — режут только числа (числа точек держат, 068). Ответ — «поставить за рукой»: звать после каждого сдвига руки.
+ */
+export function followOf(sc: Scene, moving: Iterable<string>): () => void {
+  const start = sc.clone(), M = new Set(moving), objN = new Set([...sc.objs.values()].flatMap(o => o.nodes)), pl = plan(sc);
+  // концы векторов, которые могут скользить (точка на стене, точка на линии), едут, как в пересчёте: вектор держит
+  // нарисованное направление и длину (091)
+  const vecEnd = new Set(pl.vectors.flatMap(v => [v.from, v.to]).filter(id => sc.rels.some(r => r.a === id) || [...sc.faces.values()].some(f => f.inner.includes(id))));
+  // точки на гранях и предметы — куски, касающиеся чужой грани своими точками (контур, кубик), — едут; остальное стоит
+  const up = new Map<string, string>(), find = (x: string): string => { const r = up.get(x); if (r === undefined || r === x) return x; const t = find(r); up.set(x, t); return t; };
+  const join = (a: string, b: string) => { const x = find(a), y = find(b); if (x !== y) up.set(x, y); };
+  for (const f of sc.faces.values()) if (!f.obj) f.loop.forEach((id, k) => join(id, f.loop[(k + 1) % f.loop.length]!));
+  for (const l of sc.lines.values()) join(l.a, l.b);
+  for (const r of sc.rels) if (r.kind === 'on') { join(r.a, r.from); join(r.a, r.to); }
+  const onFace = new Set<string>(), things = new Set<string>();
+  for (const f of sc.faces.values()) if (!f.obj) for (const id of f.inner) { onFace.add(id); if (find(id) !== find(f.loop[0]!)) things.add(find(id)); }
+  const moves = (id: string) => !M.has(id) && !objN.has(id) && (onFace.has(id) || things.has(find(id)) || vecEnd.has(id));
+  const free = new Set([...sc.nodes.keys()].filter(moves)), held = new Set([...sc.nodes.keys()].filter(id => !free.has(id)));   // рука не мерит — стену не режет
+  return () => {
+    if (!free.size) return;
+    const t = start.clone(); t.meas = start.meas.filter(m => m.kind === 'coord' && free.has(m.node));
+    for (const id of t.nodes.keys()) if (!free.has(id)) for (const a of [0, 1, 2] as Axis[]) t.coord(id, a, sc.p(id)[a]!);
+    const p = solveAxes(t, AXES, undefined, pl.vectors, held).p;
+    for (const id of free) if (sc.nodes.has(id)) sc.moveNode(id, p.get(id)!, true);
+  };
+}

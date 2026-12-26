@@ -8,7 +8,7 @@ import { holdOnFaces, newScene, releaseIfLeft, seat, seatsOnFaces, setWallHeight
 import { wallSegment } from '../src/app/tools/ops.ts';
 import { solve } from '../src/engine/solve.ts';
 import { faceSurface, surfacePieces } from '../src/engine/surface.ts';
-import { followOf } from '../src/engine/axes.ts';
+import { followOf } from '../src/engine/solve.ts';
 import { dot, sub, type V3 } from '../src/engine/vec.ts';
 import { near, nearV } from './engine_util.ts';
 
@@ -160,4 +160,13 @@ test('угол стены рукой далеко вбок и обратно (а
   rect(s, q, 'окно');
   const w = s.p(q[1]!)[1] - s.p(q[0]!)[1]; assert.ok(w > 400 && s.p(q[1]!)[1] < 2900 - 300, `окно целое и в стене: ${s.p(q[0]!)[1]}…${s.p(q[1]!)[1]}`);
   assert.ok(s.faces.get(W)!.inner.length === 4, 'окно — на стене');
+});
+
+test('рукой — и с векторами, как в пересчёте (091): стену подняли — источник поехал, цель на другой стене держит горизонталь', () => {
+  const s = newScene(); const W1 = s.wall([0, -1000], [1000, -1000], 2700), W2 = s.wall([0, 1000], [1000, 1000], 2700);
+  const S = s.pointOnFaceAt(W1, [500, -1000, 1000]), T = s.pointOnFaceAt(W2, [500, 1000, 1000]); s.vector(S, T, 1, 2000);
+  const tops = s.faces.get(W1)!.loop.filter(id => s.p(id)[2] > 1000);
+  const go = followOf(s, tops); for (const id of tops) s.moveNode(id, [s.p(id)[0], s.p(id)[1], 3200]); go();
+  assert.ok(s.p(S)[2] > 1100, `источник поехал со стеной: ${s.p(S)[2]}`); near(s.p(T)[2], s.p(S)[2], 1e-6, 'цель — на той же высоте (вектор не скосился)');
+  near(s.p(T)[1] - s.p(S)[1], 2000, 1e-6, 'длина держится');
 });

@@ -291,10 +291,9 @@ export class App {
   viewOf(id: string): V3 { return toView(this.frame(), this.sc.p(id)); }
   /** Место q (координаты вида) лежит на какой-нибудь стене (грани). */
   /** Прицел вектора упёрся во что-то — точку, линию, стену (089): конец рисуется заполненной точкой. */
-  vectorTouch(): boolean {
-    const s = this.snap; if (this.tool !== 'vector' || !this.chain || !s) return false;
-    return !!s.node || !!s.lines?.length || !!s.faces?.length || (s.kind === 'proj' && !!s.of) || this.onFace(s.q);
-  }
+  vectorTouch(): boolean { return this.tool === 'vector' && !!this.chain && !!this.snap && this.touches(this.snap); }
+  /** Место упирается во что-то: точка, линия, стена (091: цель вектора в воздухе не ставится). */
+  touches(s: Snap): boolean { return !!s.node || !!s.lines?.length || !!s.faces?.length || (s.kind === 'proj' && !!s.of) || this.onFace(s.q); }
   onFace(q: V3): boolean { const p = fromView(this.frame(), q); return [...this.sc.faces.values()].some(f => !f.obj && surfaceTest(this.sc, f)(p)); }
   pts(): Pt[] { const f = this.frame(); return [...this.sc.nodes.values()].map(n => ({ id: n.id, q: toView(f, n.p) })); }
   segs(): Seg[] { const f = this.frame(); return [...this.sc.lines.values()].map(l => ({ id: l.id, a: toView(f, this.sc.p(l.a)), b: toView(f, this.sc.p(l.b)) })); }
@@ -326,7 +325,7 @@ export class App {
     const dirLines = free.filter(l => around.has(l.id)).map(seg);
     const ctx = { refs: this.refPts(prev, exclude), segs, dirLines, step, nodePx, trackPx: this.snapPx(appCfg.snapTrackPx), linePx, hold: this.snap?.keys };
     if (this.look) { const D = depth ?? this.workDepth(B); return this.ontoFace(snapPoint(this.cam, B, nodes, x, y, D, { ...ctx, prev, grid: true, cuts: sections(this.polys(exclude), B.f, D) }), B); }
-    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { ...ctx, from: prev, axisPx: this.snapPx(appCfg.snapAxisPx) });
+    return snap3d(this.cam, B, nodes, this.polys(exclude), x, y, { ...ctx, from: prev, axisPx: this.snapPx(appCfg.snapAxisPx), solid: this.tool === 'vector' && !!this.chain });
   }
   /** Одна выбранная грань (по ней «Орто» открывает вид, на ней рисуешь), иначе нет. */
   selFace(): string | undefined { const ids = this.selIds('f'); return ids.length === 1 && this.sel.size === 1 ? ids[0] : undefined; }
@@ -462,8 +461,15 @@ export class App {
     if (setter) this.setVector(id, { setter: false }); else if (can) this.setVector(id, { setter: true });
     else this.note('Эту ось цели держит другой вектор или число — этот проверяет');
   }
-  /** Убрать вектор (002): уходит только он, точки остаются; пересчёт. */
-  removeVector(id: string): void { this.sel.delete(`v:${id}`); this.recount(() => { this.sc.meas = this.sc.meas.filter(m => m.id !== id); }); }
+  /** Убрать вектор (091, было 002): уходит он и его концы, в которых ничего своего нет; пересчёт. */
+  removeVector(id: string): void {
+    this.sel.delete(`v:${id}`);
+    this.recount(() => {
+      const m = vecOf(this.sc, id); this.sc.meas = this.sc.meas.filter(x => x.id !== id);
+      // его концы, в которых ничего своего (ни чисел, ни запроса, ни другого вектора), — уходят с ним (089)
+      if (m) for (const n of [m.from, m.to]) this.dropEmpty(n);
+    });
+  }
   /**
    * Запрос (014): галочка «эту ось мерю я» у точек ids — одним жестом всем: у всех уже стоит — снять, иначе поставить.
    * Пересчёт его не читает; шаг отмены — как у любой правки.

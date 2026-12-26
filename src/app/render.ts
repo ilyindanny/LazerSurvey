@@ -173,6 +173,14 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
       ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = (h.kind === 'see' ? 2 : 3) * m; if (h.kind === 'see') ctx.setLineDash([7 * m, 4 * m]);
       line(h.a, h.b); ctx.setLineDash([]);
     }
+    // лазер в предыдущей точке (091): горизонт по стенам — жёлтый пунктир, где её оси проходят стены — точки цвета оси
+    ctx.strokeStyle = c.snapGuide!; ctx.lineWidth = 1.6 * m; ctx.setLineDash([6 * m, 5 * m]);
+    for (const h of st.snap.horizon ?? []) line(h.a, h.b);
+    ctx.setLineDash([]);
+    for (const b of st.snap.beams ?? []) if (seen(b.q)) {
+      const p = P(b.q); ctx.fillStyle = c.canvasBg!; ctx.beginPath(); ctx.arc(p.x, p.y, 5 * m, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = c[AXIS_COLOR[b.axis]]!; ctx.beginPath(); ctx.arc(p.x, p.y, 3.8 * m, 0, Math.PI * 2); ctx.fill();
+    }
     for (const [a, b] of st.snap.guides ?? []) {                     // направляющая — через опорную и точку, навылет в обе стороны
       // цвет оси — только у одной: от предыдущей точки ровно по оси (ты в ортогонали); остальные — жёлтые (089)
       const d = sub(b, a), L = norm(d); if (L < 1e-6) continue;
@@ -198,8 +206,6 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     if (st.snap.axis !== undefined && st.prev) {                    // по оси — след оси в её цвете через всё поле
       const e: V3 = [0, 0, 0]; e[st.snap.axis] = 1e6;                  // далеко в обе стороны — видно до горизонта, за спиной отсечено
       ctx.strokeStyle = c[AXIS_COLOR[st.snap.axis!]]!; ctx.lineWidth = 1.2 * m; ctx.setLineDash([6 * m, 4 * m]); line(add(st.prev, scale(e, -1)), add(st.prev, e)); ctx.setLineDash([]);
-      ctx.fillStyle = c[AXIS_COLOR[st.snap.axis!]]!;                  // где ось проходит стены — точки (089): видно, куда она идёт
-      for (const h of st.snap.hits ?? []) if (seen(h)) { const p = P(h); ctx.beginPath(); ctx.arc(p.x, p.y, 3.5 * m, 0, Math.PI * 2); ctx.fill(); }
     }
     if (st.from) {
       ctx.strokeStyle = st.rubberAxis !== undefined ? c[BEAM_COLOR[st.rubberAxis]]! : c.archLine!; ctx.lineWidth = 1.4 * m; ctx.setLineDash([6 * m, 4 * m]); line(st.from, st.snap.q); ctx.setLineDash([]);
