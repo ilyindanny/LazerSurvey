@@ -9,7 +9,9 @@
 //  - грань ближе к поперечной оси (нормаль ближе к оси, чем к плоскости; как цвет вектора — по тому, к чему ближе) —
 //    плита. Её поверхность — через её числа: между ними натянута через них, как парус (гладко по их охвату, числа
 //    внутри — поправкой), за крайними — едет как край («за крайним замеренным — едет как оно»), наклон, которого числа не дают
-//    (одно число, числа на одной прямой), — как нарисована. Её точки без числа — углы, края примыкающего (балки),
+//    (одно число, числа на одной прямой), — как нарисована. На стене — по вертикалям (116): число говорит о своей
+//    вертикали, наклон по высоте — только у вертикали с двумя числами, между вертикалями — по прямой. Её точки без
+//    числа — углы, края примыкающего (балки),
 //    точки на ней — поверхность не меняют и стоят на ней там, где они сейчас по двум другим осям: стену отвернули и
 //    уточнили — край балки на ней. Плита без чисел — как нарисована: её двигает оболочка, точки на ней едут с ней;
 //  - грань ближе к продольной — срезы: замеренная точка грани (угол, точка на ребре, точка на стене) держит всю
@@ -114,6 +116,35 @@ function sailWeights(P: [number, number][], sh: Sail, q: [number, number]): { w:
     return { w: out, inside };
   }
   return { w: out, inside: false };
+}
+
+/** Стена по вертикалям (116): заданные точки P (по горизонтали стены и по высоте) собраны в вертикали cols (слева
+ *  направо). Число говорит о своей вертикали: по высоте между её числами — по прямой, выше и ниже крайних — как крайнее;
+ *  одно число — вертикаль как нарисована. Между вертикалями — по прямой, за крайними — как крайняя. inside — место, где
+ *  стена задана числами целиком: на вертикали или между двумя вертикалями, в пределах их чисел по высоте. */
+function columnWeights(P: [number, number][], cols: number[][], q: [number, number]): { w: number[]; inside: boolean } {
+  const w = new Array<number>(P.length).fill(0), hs = cols.map(c => c.reduce((t, k) => t + P[k]![0], 0) / c.length), [h, z] = q;
+  const prof = (c: number[], k: number): boolean => {                               // доли по высоте; ответ — между числами
+    const o = [...c].sort((i, j) => P[i]![1] - P[j]![1]), lo = o[0]!, hi = o[o.length - 1]!;
+    if (z <= P[lo]![1] || z >= P[hi]![1]) { w[z <= P[lo]![1] ? lo : hi]! += k; return Math.abs(z - P[z <= P[lo]![1] ? lo : hi]![1]) <= SAME_MM; }
+    for (let m = 0; m + 1 < o.length; m++) { const i = o[m]!, j = o[m + 1]!, zi = P[i]![1], zj = P[j]![1];
+      if (z >= zi && z <= zj && zj - zi > 1e-12) { const s = (z - zi) / (zj - zi); w[i]! += k * (1 - s); w[j]! += k * s; return true; } }
+    w[lo]! += k; return false;
+  };
+  const on = hs.findIndex(x => Math.abs(h - x) <= SAME_MM);
+  if (on >= 0) return { w, inside: prof(cols[on]!, 1) };
+  const last = cols.length - 1;
+  if (h < hs[0]!) { prof(cols[0]!, 1); return { w, inside: false }; }
+  if (h > hs[last]!) { prof(cols[last]!, 1); return { w, inside: false }; }
+  const m = hs.findIndex((x, k) => k < last && h > x && h < hs[k + 1]!), t = (h - hs[m]!) / (hs[m + 1]! - hs[m]!);
+  const a = prof(cols[m]!, 1 - t), b = prof(cols[m + 1]!, t);
+  return { w, inside: a && b };
+}
+/** Вертикали из точек P: одна горизонталь (в пределах 0,01 мм) — одна вертикаль; слева направо. */
+function columnsOf(P: [number, number][]): number[][] {
+  const o = [...P.keys()].sort((i, j) => P[i]![0] - P[j]![0]), cols: number[][] = [];
+  for (const k of o) { const c = cols[cols.length - 1]; if (c && Math.abs(P[k]![0] - P[c[0]!]![0]) <= SAME_MM) c.push(k); else cols.push([k]); }
+  return cols;
 }
 
 /** Ключ ребра между точками i и j (в любом порядке). */
@@ -349,8 +380,9 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       if (!deps.length) continue;
       const P0 = [...base.map(i => two(p0(i))), ...ray.map(r => r.q0)], Pn = [...base.map(i => two(cur(i))), ...ray.map(r => r.qn)], v0 = [...base.map(x0), ...ray.map(() => 0)];
       // поверхность: S = как нарисована (D) + отклонения заданных точек от неё, по их долям; vn — значения сейчас
-      const sh = shapeOf(P0), vn = [...base.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)];
-      const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = sailWeights(Pt, sh, q); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
+      // на стене — по вертикалям (116: число говорит о своей вертикали); пол и потолок — парусом через числа
+      const sh = shapeOf(P0), vn = [...base.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)], cols = has && a !== 2 && P0.length ? columnsOf(P0) : null;
+      const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = cols ? columnWeights(Pt, cols, q) : sailWeights(Pt, sh, q); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
       // прогиб к числам внутри (dentMesh): сколько число уводит свою точку от паруса — у числа; к контуру сходит на нет
       const mesh = dentMesh(Pl.loops, dents, i => two(p0(i)));
       const dentAt = (now: boolean) => {
