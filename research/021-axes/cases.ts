@@ -269,7 +269,7 @@ for (const [title, first, last] of [['средние точки вертикал
   for (const id of wall) s0.nodes.get(id)!.p[1] = 1000;
   for (const m of s0.meas) if (m.kind === 'vector') m.length = null;
   let s = s0, out = 0;
-  const L = (id: string, v: number) => { const was = new Map([...s.nodes].map(([k, n]) => [k, [...n.p]])); const m = s.meas.find(m => m.id === id); if (m?.kind === 'vector') m.length = v; s = solveAll(s).scene;
+  const L = (id: string, v: number) => { const was = new Map([...s.nodes].map(([k, n]) => [k, [...n.p]])); s.setLength(id, v); s = solveAll(s).scene;                                  // как в меню: с порядком ввода (118)
     for (const [k, n] of s.nodes) if (!wall.includes(k)) out = Math.max(out, ...[0, 1, 2].map(a => Math.abs(n.p[a]! - was.get(k)![a]!))); };
   const spread = (ids: string[]) => Math.max(...ids.map(id => s.p(id)[1])) - Math.min(...ids.map(id => s.p(id)[1]));
   L(first, 1200); L('v713', 1100); L(last, 1000);                                           // дальняя 1100, центр 1000, ближняя 900
@@ -286,7 +286,7 @@ for (const [title, first, last] of [['средние точки вертикал
   for (const id of [...far, ...near]) s0.nodes.get(id)!.p[1] = 1000;
   for (const m of s0.meas) if (m.kind === 'vector') m.length = null;
   let s = s0, out = 0;
-  const L = (id: string, v: number) => { const was = new Map([...s.nodes].map(([k, n]) => [k, [...n.p]])); const m = s.meas.find(m => m.id === id); if (m?.kind === 'vector') m.length = v; s = solveAll(s).scene;
+  const L = (id: string, v: number) => { const was = new Map([...s.nodes].map(([k, n]) => [k, [...n.p]])); s.setLength(id, v); s = solveAll(s).scene;                                  // как в меню: с порядком ввода (118)
     return (ids: string[]) => Math.max(...ids.map(k => Math.max(...[0, 1, 2].map(a => Math.abs(s.p(k)[a]! - was.get(k)![a]!))))); };
   L('v2752', 1000); L('v2771', 1200); const moved = L('v2770', 1000);
   out = moved([...s.nodes.keys()].filter(k => k !== 'n2740'));
@@ -318,6 +318,10 @@ for (const [title, first, last] of [['средние точки вертикал
   const L: [string, number][] = [['v3060', 1000], ['v3059', 1000], ['v3058', 1000], ['v3057', 1000], ['v3052', 380], ['v3051', 380], ['v3050', 380], ['v3045', 500], ['v3044', 500], ['v3043', 500], ['v3036', 1000], ['v3035', 1000], ['v3030', 800], ['v3029', 800], ['v3024', 120], ['v3021', 800], ['v3020', 800], ['v3019', 800]];
   const t = enter(load(), L);
   row('23. уступ последним: верхний фронт и правая стена за ним — где должны', 'отход, мм', 1e-6, Math.max(...['n3033', 'n2993', 'n2989', 'n2983', 'n3027'].map(id => Math.abs(t.p(id)[0] - 80)), ...['n3048', 'n2994', 'n2990'].map(id => Math.abs(t.p(id)[0] + 300))));
+  // 24. на вертикали низ введён первым, потом на 470 опечатка (+100): верх вертикали без своих чисел стоит, где его
+  //     поставило первое число, а не идёт за опечаткой (119)
+  const u = enter(load(), [['v3057', 1000], ['v3058', 1100]]);
+  row('24. опечатка на 470: верх вертикали стоит по первому числу', 'отход, мм', 1e-6, Math.max(...['n3048', 'n2994'].map(id => Math.max(Math.abs(u.p(id)[1] - 900), Math.abs(u.p(id)[0] + 300)))));
 }
 // 9. случайные комнаты: оси не мешают друг другу; повторный пересчёт ничего не меняет; за луч — никто
 {

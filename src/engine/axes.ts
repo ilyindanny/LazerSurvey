@@ -119,16 +119,25 @@ function sailWeights(P: [number, number][], sh: Sail, q: [number, number]): { w:
   return { w: out, inside: false };
 }
 
-/** Стена по вертикалям (116, 117): заданные точки P (по горизонтали стены и по высоте) собраны в вертикали cols (слева
- *  направо). Число говорит о своей вертикали: по высоте между её числами — по прямой, выше и ниже крайних — как крайнее;
- *  одно число — вертикаль как нарисована. Между вертикалями — по прямой. За крайней вертикалью её наклон к краю стены
+/** Стена по вертикалям (116, 117, 119): заданные точки P (по горизонтали стены и по высоте) собраны в вертикали cols
+ *  (слева направо). Число говорит о своей вертикали: по высоте между её числами — по прямой; выше и ниже чисел вертикаль
+ *  стоит, как её ставит первое число (first), — от крайнего числа до следующей нарисованной точки вертикали (knots) по
+ *  прямой; одно число — вертикаль как нарисована. Между вертикалями — по прямой. За крайней вертикалью её наклон к краю стены
  *  (ends — где стена кончается) сходит на нет: край стоит отвесно, сдвинутый, как первое число этой вертикали (first).
  *  inside — место, где стена задана числами целиком: на вертикали или между двумя вертикалями, в пределах их чисел. */
-function columnWeights(P: [number, number][], cols: number[][], first: number[], ends: [number, number], q: [number, number]): { w: number[]; inside: boolean } {
+function columnWeights(P: [number, number][], cols: number[][], first: number[], ends: [number, number], knots: number[][], q: [number, number]): { w: number[]; inside: boolean } {
   const w = new Array<number>(P.length).fill(0), hs = cols.map(c => c.reduce((t, k) => t + P[k]![0], 0) / c.length), [h, z] = q;
   const prof = (c: number[], k: number): boolean => {                               // доли по высоте; ответ — между числами
-    const o = [...c].sort((i, j) => P[i]![1] - P[j]![1]), lo = o[0]!, hi = o[o.length - 1]!;
-    if (z <= P[lo]![1] || z >= P[hi]![1]) { w[z <= P[lo]![1] ? lo : hi]! += k; return Math.abs(z - P[z <= P[lo]![1] ? lo : hi]![1]) <= SAME_MM; }
+    const o = [...c].sort((i, j) => P[i]![1] - P[j]![1]), lo = o[0]!, hi = o[o.length - 1]!, ci = cols.indexOf(c), f = first[ci]!;
+    // выше и ниже чисел вертикаль — там, где её ставит первое число (119): от крайнего числа до следующей нарисованной
+    // точки вертикали — по прямой, дальше — как первое число; нарисованных точек там нет — как крайнее число
+    const beyond = (e: number, up: boolean) => {
+      const zs = knots[ci]!.filter(x => (up ? x > P[e]![1] + SAME_MM : x < P[e]![1] - SAME_MM)), nk = zs.length ? (up ? Math.min(...zs) : Math.max(...zs)) : null;
+      if (nk === null) { w[e]! += k; return Math.abs(z - P[e]![1]) <= SAME_MM; }
+      const s = Math.max(0, Math.min(1, (z - P[e]![1]) / (nk - P[e]![1]))); w[e]! += k * (1 - s); w[f]! += k * s; return s === 0;
+    };
+    if (z <= P[lo]![1]) return beyond(lo, false);
+    if (z >= P[hi]![1]) return beyond(hi, true);
     for (let m = 0; m + 1 < o.length; m++) { const i = o[m]!, j = o[m + 1]!, zi = P[i]![1], zj = P[j]![1];
       if (z >= zi && z <= zj && zj - zi > 1e-12) { const s = (z - zi) / (zj - zi); w[i]! += k * (1 - s); w[j]! += k * s; return true; } }
     w[lo]! += k; return false;
@@ -392,7 +401,9 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       const sh = shapeOf(P0), vn = [...base.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)], cols = has && a !== 2 && P0.length ? columnsOf(P0) : null;
       const rk = (k: number) => (k < base.length ? rankOf(base[k]!) : Infinity), first = (cols ?? []).map(c => c.reduce((x, y) => (rk(y) < rk(x) ? y : x)));
       const hr = Pl.ring.map(i => two(p0(i))[0]), ends: [number, number] = [Math.min(...hr), Math.max(...hr)];
-      const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = cols ? columnWeights(Pt, cols, first, ends, q) : sailWeights(Pt, sh, q); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
+      // нарисованные точки стены на каждой вертикали — по высоте (до них числа вертикали держат, дальше — первое число)
+      const knots = (cols ?? []).map(c => { const hc = c.reduce((t, k) => t + P0[k]![0], 0) / c.length; return [...Pl.ring, ...Pl.inner].filter(i => Math.abs(two(p0(i))[0] - hc) <= SAME_MM).map(i => two(p0(i))[1]); });
+      const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = cols ? columnWeights(Pt, cols, first, ends, knots, q) : sailWeights(Pt, sh, q); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
       // прогиб к числам внутри (dentMesh): сколько число уводит свою точку от паруса — у числа; к контуру сходит на нет
       const mesh = dentMesh(Pl.loops, dents, i => two(p0(i)));
       const dentAt = (now: boolean) => {
