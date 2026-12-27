@@ -2,6 +2,11 @@
 python3 e2e_lines.py [папка]. Сценарий автора: П-образная ниша и балка той же глубины, что боковые стенки."""
 import sys, json
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -26,7 +31,7 @@ with sync_playwright() as p:
     lines_at = lambda nid: S(f"[...window.__app.sc.lines.values()].filter(l => l.a === '{nid}' || l.b === '{nid}').length")
 
     # --- П-образная ниша 1200 × 600 высотой 2400: левая стенка, задняя, правая ---
-    pg.click('button[data-tool="wall"]'); pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
+    pg.click('button[data-tool="wall"]'); focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
     center([600, -300, 0])
     for q in [[0, 0, 0], [0, -600, 0], [1200, -600, 0], [1200, 0, 0]]: click(q)
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); S("window.__app.sel.clear(); window.__app.render()")

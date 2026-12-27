@@ -16,7 +16,7 @@ import { IdbKv } from '../shell/idb.ts';
 import { Library, type ObjectMeta, type ZoneMeta } from '../shell/library.ts';
 import { AXES, axisView, basis, isPlan, NEAR_MM, newell, project, regauge, type Basis, type Cam, type Turn, type View } from './camera.ts';
 import { History, holdOnFaces, newZone, pruneWalls, zoneFromText, zoneToText, type WallRec, type Zone } from './doc.ts';
-import { Calc, FieldEdit, fmtNum } from './field.ts';
+import { Calc, FieldEdit } from './field.ts';
 import { colAt, loadVert, offView, releaseTarget, syncVCols, vcolDraw, type VertSet } from './column.ts';
 import { Input } from './input.ts';
 import { Numbers } from './numbers.ts';
@@ -87,6 +87,8 @@ export class App {
   /** «Вертикаль» и три высоты у кнопок точек (099); ось, которую показывает меню выбранной вертикали. */
   vert: VertSet = loadVert();
   snap: Snap | null = null;
+  /** Рамки подписей векторов с последнего рисования (121): касание подписи — касание вектора. */
+  vlabels = new Map<string, { x0: number; y0: number; x1: number; y1: number }>();
   /** Опорные точки, взятые курсором (id узлов, последние — первыми): от них направляющие (решение 054). */
   refs: string[] = [];
   /** Линии, которые навёл курсором или пальцем (решение 063): их направления ведут, как у линий, вокруг которых работаешь. */
@@ -549,8 +551,7 @@ export class App {
     const ids = [...new Set(w.map(x => x.id))], cur = this.selIds('n')[0] ?? this.waitFrom ?? undefined, order = [...this.sc.req.keys()];
     const after = cur ? ids.find(id => order.indexOf(id) > order.indexOf(cur)) : undefined, id = after ?? ids[0]!;
     this.sel = new Set([`n:${id}`]); this.notice = ''; this.waitFrom = id;
-    const f = w.find(x => x.id === id)!; this.edit.open(`m${f.axis}`, fmtNum(Math.abs(this.sc.p(id)[f.axis]!)));
-    this.render();
+    this.render();                                                    // курсор — в её ждущей оси (121)
   }
   /** Замер точки по оси, если есть. */
   measured(id: string, axis: 0 | 1 | 2): number | null {
@@ -634,7 +635,7 @@ export class App {
     this.current()?.at(this, s); return true;
   }
   /** Шаг сделан: цепочка идёт дальше (или кончилась), числа шага отпускают — следующий шаг свой. */
-  nextStep(ch: App['chain']): void { this.chain = ch; this.held.clear(); }
+  nextStep(ch: App['chain']): void { this.chain = ch; this.held.clear(); if (this.edit.key && this.numbers.field(this.edit.key)?.step) this.edit.close(); }   // число шага — снова пустое
   chainFrom(): V3 { const ch = this.chain!; return ch.node ? toView(this.frame(), this.sc.p(ch.node)) : ch.q; }
   /**
    * Всё под курсором по порядку (pickList): ноль не выбирается (неподвижный знак), но конец выбранной линии в нём — ручка;
@@ -652,18 +653,19 @@ export class App {
     }
     return this.laserAt(x, y) ? [{ kind: 'laser', id: 'laser' }, ...list] : list;
   }
-  /** Векторы под курсором (образмерка): как нарисованы (и на рожках, 101); вектор во всю вертикаль — «g:»; ближние на экране — первыми. */
+  /** Векторы под курсором (образмерка): как нарисованы (и на рожках, 101) и по подписи (121); вектор во всю вертикаль — «g:»; ближние на экране — первыми. */
   vectorHits(x: number, y: number): Hit[] {
     const B = this.B(), r = this.hitPx(appCfg.pickLinePx), out: { v: { id: string; key?: string }; d: number }[] = [];
     for (const v of this.vectorsDraw()) {
       const a = project(this.cam, B, v.a), b = project(this.cam, B, v.b); if (a.z <= NEAR_MM || b.z <= NEAR_MM) continue;
       const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy, t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2)) : 0;
-      const d = Math.hypot(x - a.x - t * vx, y - a.y - t * vy); if (d <= r) out.push({ v, d });
+      const L = this.vlabels.get(v.key ?? `v:${v.id}`), inL = !!L && x >= L.x0 && x <= L.x1 && y >= L.y0 && y <= L.y1;
+      const d = inL ? 0 : Math.hypot(x - a.x - t * vx, y - a.y - t * vy); if (d <= r) out.push({ v, d });
     }
     return out.sort((p, q) => p.d - q.d).map(({ v }) => (v.key?.startsWith('g:') ? { kind: 'group', id: v.id } : { kind: 'vector', id: v.id }));
   }
   /** Векторы для рисования: откуда, куда (координаты вида), ось, задаёт ли, длина. */
-  vectorsDraw(): { id: string; a: V3; b: V3; fa?: V3; fb?: V3; key?: string; label?: string; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[] {
+  vectorsDraw(): { id: string; a: V3; b: V3; fa?: V3; fb?: V3; key?: string; lines?: (number | null)[]; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean }[] {
     const f = this.frame(), set = new Set(solvePlan(this.sc).setters);
     return this.sc.meas.flatMap(m => {
       if (m.kind !== 'vector' || m.grp || m.id === this.retarget || !this.sc.nodes.has(m.from) || !this.sc.nodes.has(m.to)) return [];   // во всю вертикаль — одним (100)
@@ -936,6 +938,7 @@ export class App {
   render(): void {
     const live = this.sel.has(LASER_KEY); if (this.laserLive && !live) this.squareView(); this.laserLive = live;
     if (this.edit.key && !this.numbers.field(this.edit.key)) this.edit.close();         // выбор сменился — поля больше нет
+    if (!this.edit.key && !this.calc.on) this.numbers.autoFocus();                     // курсор виден всегда, когда есть куда вводить
     const B = this.B(); const f = this.frame();
     const snap = this.chain ? this.heldAt(this.snap) : this.snap;                // набранное держит шаг — видно сразу
     const from = this.chain && snap ? this.chainFrom() : null;
@@ -944,7 +947,7 @@ export class App {
     draw(this.ctx, { sc: this.sc, frame: f, cam: this.cam, B, c: this.colors, w: this.w, h: this.h, ortho: !!this.look, sel: this.sel, workD, snap, from, prev, laser: this.laserDraw(),
       refs: this.tool || (g?.kind === 'node' && g.started) ? this.refs.filter(id => this.sc.nodes.has(id)).map(id => toView(f, this.sc.p(id))) : [],
       refLines: this.tool || (g?.kind === 'node' && g.started) ? this.refLines.flatMap(id => { const l = this.sc.lines.get(id); return l ? [[toView(f, this.sc.p(l.a)), toView(f, this.sc.p(l.b))] as [V3, V3]] : []; }) : [],
-      vectors: this.vectorsDraw(), rubberAxis: this.tool === 'vector' && this.chain && snap ? this.vecAxis : undefined,
+      vectors: this.vectorsDraw(), labels: (this.vlabels = new Map()), rubberAxis: this.tool === 'vector' && this.chain && snap ? this.vecAxis : undefined,
       touch: this.vectorTouch(),
       start: this.chainStart() ?? this.vectorEnd()?.at ?? null, cut: this.cutDepth(B), box: this.input.box, grips: !this.arch || (this.tool && !this.chain) ? new Set() : this.parts().nodes, step: this.step(), mark: this.touch ? Math.max(1, 1.1 / this.screenK()) : 1 });
     this.panel.renderTop(); this.panel.renderMenu();

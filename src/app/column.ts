@@ -76,11 +76,9 @@ export function makeVertical(app: App, s: Snap, axis: 0 | 1 | 2): boolean {
   return true;
 }
 
-/** Выбрать вертикаль: курсор — в первой ждущей ячейке (сверху по столбцу оси), если такая есть. */
+/** Выбрать вертикаль: курсор — где поставит его меню (ждущая ячейка запрошенного столбика, с той стороны, откуда Enter, 121). */
 export function openCol(app: App, cid: string): void {
-  app.sel = new Set([`c:${cid}`]); app.snap = null; app.notice = '';
-  const f = colFields(app).find(x => x.state === 'wait');
-  if (f) app.numbers.focusField(f.key); else app.render();
+  app.numbers.commitPending(); app.sel = new Set([`c:${cid}`]); app.snap = null; app.notice = ''; app.render();
 }
 
 /**
@@ -122,7 +120,7 @@ export function addToCol(app: App, h: { col: string; k: number; q: V3 }, axis: 0
     c.pts.splice(h.k + 1, 0, id); if (app.measured(id, axis) === null) sc.request(id, axis, true);
   });
   if (!id || !app.sc.nodes.has(id)) return;
-  app.sel = new Set([`n:${id}`]); app.snap = null; app.notice = ''; app.numbers.focusField(`m${axis}`);
+  app.numbers.commitPending(); app.sel = new Set([`n:${id}`]); app.snap = null; app.notice = ''; app.render();   // курсор — в ждущей оси (121)
 }
 
 /** Число точки по оси: своё, от шапки, от вектора или нет. */
@@ -231,9 +229,7 @@ export function makeVectorCol(app: App, cid: string, s: Snap, at: number, tcol?:
     else { tcid = sc.newId('c'); sc.cols.set(tcid, { id: tcid, pts: tpts, head: [null, null] }); }
   });
   if (!done || !app.sc.vcols.has(gid)) return false;
-  app.sel = new Set([`g:${gid}`, `c:${tcid}`]); app.snap = null; app.notice = '';
-  const f0 = vcolFields(app).find(x => x.state === 'wait');
-  if (f0) app.numbers.focusField(f0.key); else app.render();
+  app.numbers.commitPending(); app.sel = new Set([`g:${gid}`, `c:${tcid}`]); app.snap = null; app.notice = ''; app.render();   // курсор — в ждущей длине (121)
   return true;
 }
 
@@ -258,7 +254,7 @@ export const offView = (f: ViewFrame, at: V3, off: V3 | undefined): V3 => (off ?
  * Где на экране вектор во всю вертикаль: на высоте at — от линии источника до линии ответной (fa, fb — там его концы);
  * отодвинут на рожках (101) — нарисован со сдвигом (a, b), к концам ведут рожки.
  */
-export function vcolDraw(app: App): { id: string; a: V3; b: V3; fa: V3; fb: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key: string; label: string }[] {
+export function vcolDraw(app: App): { id: string; a: V3; b: V3; fa: V3; fb: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key: string; lines: (number | null)[] }[] {
   const sc = app.sc, f = app.frame(), out: ReturnType<typeof vcolDraw> = [];
   const along = (V: V3[], z: number): V3 => {                         // точка ломаной на высоте z (за краем — край)
     if (z <= V[0]![2]!) return V[0]!; for (let k = 0; k + 1 < V.length; k++) { const a = V[k]!, b = V[k + 1]!; if (z <= b[2]!) { const t = (z - a[2]!) / Math.max(b[2]! - a[2]!, 1e-9); return add(a, scale(sub(b, a), t)); } }
@@ -268,7 +264,7 @@ export function vcolDraw(app: App): { id: string; a: V3; b: V3; fa: V3; fb: V3; 
     const ms = g.pairs.map(id => vecOf(sc, id)).filter(m => !!m && sc.nodes.has(m.from) && sc.nodes.has(m.to)) as NonNullable<ReturnType<typeof vecOf>>[]; if (!ms.length) continue;
     const A = along(ms.map(m => toView(f, sc.p(m.from))), g.at), B = along(ms.map(m => toView(f, sc.p(m.to))), g.at), o = offView(f, fromView(f, A), g.off);
     out.push({ id: g.id, key: `g:${g.id}`, a: add(A, o), b: add(B, o), fa: A, fb: B, axis: ms[0]!.axis, setter: ms.some(m => m.length !== null), length: g.head, actual: norm(sub(B, A)), bad: false,
-      label: g.head !== null ? '' : `×${ms.length}` });
+      lines: [...ms].reverse().map(m => m.length) });   // подпись — все длины столбиком, сверху вниз, как в меню; пустая — прочерк (121)
   }
   return out;
 }

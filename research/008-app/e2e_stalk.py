@@ -65,8 +65,8 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{OUT}/stalk.png')
 
     # вплотную по привязке (102): вёл на высоте соседки — встал рядом точно на её высоте, сквозь не прошёл
-    pg.click('button[data-tool="pg"]'); click([-900, -2000, 500]); P1 = sel1(); pg.keyboard.press('Escape')
-    click([300, -2000, 900]); P2 = sel1(); pg.keyboard.press('Escape')
+    pg.click('button[data-tool="pg"]'); click([-900, -2000, 500]); P1 = sel1()          # точку за точкой — инструмент тот же
+    click([300, -2000, 900]); P2 = sel1()
     S(f"(() => {{ const a = window.__app, p = a.sc.p('{P2}'); a.sc.moveNode('{P2}', [p[0], p[1], p[2] + 37], true); a.render(); }})()")
     S("window.__app.setTool(null); window.__app.sel.clear(); window.__app.render()")
     xa, ya = at(V(P1)); xb, yb = at(V(P2)); pg.mouse.move(xa, ya); pg.mouse.down()

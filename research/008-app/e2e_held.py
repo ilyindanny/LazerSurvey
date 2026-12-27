@@ -4,6 +4,11 @@
 число величины (высота стены) записывается при уходе с поля и остаётся."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -45,10 +50,10 @@ with sync_playwright() as p:
     click([3000, 37, 0])
     check(node_at([600, 0, 0]) is not None and S("window.__app.sc.lines.size") == n0 + 1, 'коснулся далеко — отрезок 600')
     check(held() is None, 'шаг сделан — длина отпустила, следующий шаг свой')
-    # Esc отпускает набранное: первый — набор, дальше — поле, цепочка
+    # Esc отпускает набранное: первый — набор, дальше — цепочка (из поля не выходят: курсор виден всегда, 121)
     pg.keyboard.type('450'); check(held() == 450, 'набрал 450')
     pg.keyboard.press('Escape'); check(held() is None and S("window.__app.chain") is not None, 'Esc — число отпустило, цепочка идёт')
-    pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); check(S("window.__app.chain") is None, 'ещё Esc — цепочка кончилась')
+    pg.keyboard.press('Escape'); check(S("window.__app.chain") is None, 'ещё Esc — цепочка кончилась')
     # мышью, как в AutoCAD: курсор показывает направление, набор и Enter — отрезок за отрезком, курсор не трогаешь
     click([0, -1000, 0]); hover([3000, -1010, 0])
     pg.keyboard.type('500'); pg.keyboard.press('Enter'); pg.keyboard.type('300'); pg.keyboard.press('Enter')
@@ -77,7 +82,7 @@ with sync_playwright() as p:
 
     # --- число величины: высота стены записывается, когда коснулся чертежа, и остаётся; длина стены держит шаг ---
     pg.tap('button[data-tool="wall"]'); center([1000, -1000, 0], 0.15)
-    pg.tap('button.fld[data-key="wallh"]'); keys('2600')
+    focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'tap'); keys('2600')
     x, y = at([3000, 0, 0]); pg.touchscreen.tap(x, y)
     check(S("window.__app.current().height") == 2600 and held() is None, 'высота стены записана касанием чертежа и не держит шаг')
     keys('1000'); finger([3000, -500, 0], [3000, -3000, 0])

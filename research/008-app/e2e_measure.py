@@ -5,6 +5,11 @@
 то, что двигалось в числах, лазер стоит; число вбок по правому углу растягивает отрезок от луча до угла, за лучом стоит."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -50,7 +55,7 @@ with sync_playwright() as p:
     r_of = lambda nid: S(f"(() => {{ const a = window.__app, f = a.frame(), p = a.sc.p('{nid}'), d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(p, f.x), d(p, f.y), d(p, f.z)].map(x => Math.round(x * 10) / 10); }})()")
     las = lambda: S("(() => { const a = window.__app, f = a.frame(), r = f.origin.map(v => -v), d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return [d(r, f.x), d(r, f.y), d(r, f.z)]; })()")
     depth0 = abs(r_of(corner)[1]); pv0 = [r_of(i) for i in ids]; scr0 = v_of(corner); L0 = las(); other = node_at([1500, -2000, 0])
-    pg.click(f'button.fld[data-key="m{k}"]'); pg.keyboard.type(str(round(depth0 + 50))); pg.keyboard.press('Enter')
+    focus(pg, f'm{k}', f'button.fld[data-key="m{k}"]', False, 'click'); pg.keyboard.type(str(round(depth0 + 50))); pg.keyboard.press('Enter')
     check(abs(abs(r_of(corner)[1]) - (depth0 + 50)) < 0.5, f'угол — на введённом: вглубь от лазера {abs(r_of(corner)[1])}')
     check(abs(abs(r_of(other)[1]) - (depth0 + 50)) < 0.5 if other else False, 'одно число у угла — стена переехала целиком (второй угол тоже)')
     # один мир (074): экран — система лазера; стена уехала на экране на 50 вглубь, лазер стоит
@@ -67,7 +72,7 @@ with sync_playwright() as p:
     rc = node_at([1500, -2000, 0]); l0x = node_at([-1500, -2000, 0])
     S(f"window.__app.sel = new Set(['n:{rc}']); window.__app.render()")
     kg = S(f"(() => {{ const a = window.__app, p = a.sc.p('{rc}'), v = window.__v('{rc}'); return [0, 1, 2].find(i => Math.abs(Math.abs(p[i]) - Math.abs(v[0])) < 0.5); }})()")
-    pg.click(f'button.fld[data-key="m{kg}"]'); pg.keyboard.type('900'); pg.keyboard.press('Enter')
+    focus(pg, f'm{kg}', f'button.fld[data-key="m{kg}"]', False, 'click'); pg.keyboard.type('900'); pg.keyboard.press('Enter')
     g_of = lambda nid: S(f"window.__app.sc.p('{nid}')[{kg}]")
     check(abs(abs(g_of(rc)) - 900) < 0.5 and abs(abs(g_of(l0x)) - 1500) < 0.01, f'правая стена — на 900, левая за лучом стоит: углы {g_of(rc)}, {g_of(l0x)}')
     pq = [abs(g_of(i)) for i in ids]

@@ -1,6 +1,11 @@
 """Этап 3: числа в построении, «Орто», вращение 3D. Сервер разработки на 5173, затем python3 e2e_numbers.py [папка]."""
 import sys, json
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -71,14 +76,14 @@ with sync_playwright() as p:
     S("window.__app.sel.clear(); window.__app.show('front')")
     pg.click('button[data-tool="wall"]'); check(S("(window.__app.look ? window.__app.look.name : '3D')") == 'Сверху', '«Стена» сама открывает вид сверху')
     check(fld('wallh') == '2900', 'высота стены по умолчанию 2900')
-    pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2750'); pg.keyboard.press('Enter')
+    focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('2750'); pg.keyboard.press('Enter')
     zoom_out(); center([3000, -500, 0]); click([2500, 0, 0]); pg.keyboard.type('1000'); pg.keyboard.press('Enter')
     check('Покажи, куда' in pg.inner_text('#info') and S("window.__app.held.get('len')") == 1000, 'без направления длина не ставится — держит шаг и просит показать (055)')
     hover([3200, 0, 0]); pg.keyboard.press('Enter')
     hover([3500, -1500, 0]); pg.keyboard.type('600'); pg.keyboard.press('Enter')
     check(S("window.__app.z.walls.length") == 1 and S("window.__app.z.walls[0].height") == 2750 and S("window.__app.z.walls[0].faces.length") == 2,
           'змейка стены по числам на высоту 2750')
-    pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('3000'); pg.keyboard.press('Enter')
+    focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('3000'); pg.keyboard.press('Enter')
     check(S("window.__app.z.walls[0].height") == 3000 and S("[...window.__app.sc.nodes.keys()].filter(id => Math.round(window.__v(id)[2]) === 3000).length") == 3,
           'высота посреди змейки меняет всю змейку')
     pg.keyboard.press('Escape'); pg.screenshot(path=f'{OUT}/n_wall.png')
@@ -89,10 +94,10 @@ with sync_playwright() as p:
 
     # --- стена от стены: стык остаётся за старой, наклон — на первом отрезке новой ---
     S("window.__app.show('top')"); pg.click('button[data-tool="wall"]')
-    pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2000'); pg.keyboard.press('Enter')
+    focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('2000'); pg.keyboard.press('Enter')
     center([3500, -2000, 0]); click([2500, -2000, 0]); click([3500, -2000, 0]); pg.keyboard.press('Escape')        # стена А, закончена
     click([3500, -2000, 0]); click([4500, -2000, 0])                                     # стена Б от её конца
-    pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
+    focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
     hs = S("""(() => { const a = window.__app, w = a.z.walls.slice(-2); return w.map(x => x.top.map(t => Math.round(window.__v(t)[2]))); })()""")
     check(hs == [[2000, 2000], [2000, 2400]], f'старая стена цела, у новой первый отрезок наклонный: {hs}')
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')

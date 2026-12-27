@@ -129,19 +129,23 @@ export class Input {
     this.app.views.finishAnim();
     if (e.key === 'Escape') {
       e.preventDefault();                                          // иначе Safari выходит из полноэкранного режима
-      // табло: стереть набор, потом выйти; поле: первый Esc отменяет правку, второй выходит из поля (решение 029)
+      // табло: стереть набор, потом выйти; поле: первый Esc отменяет правку, дальше — шаг назад (курсор в поле виден всегда,
+      // из поля не выходят — оно уходит вместе со своим меню)
       if (this.app.calc.on) { if (this.app.calc.input) this.app.calc.input = ''; else this.app.calc.on = false; this.app.render(); }
-      else if (this.app.edit.key) { if (this.app.edit.dirty) { this.app.edit.revert(); this.app.numbers.syncHeld(); } else this.app.edit.close(); this.app.render(); }
+      else if (this.app.edit.key && (this.app.edit.dirty || this.app.edit.typed)) { this.app.edit.revert(); this.app.numbers.syncHeld(); this.app.render(); }
       // по шагу назад: числа шага, цепочка, инструмент (нарисованное остаётся выбранным — его можно править), выбор
       else if (this.app.held.size) { this.app.held.clear(); this.app.render(); }
       else if (this.app.chain) this.app.endChain(); else if (this.app.tool) this.app.setTool(null); else if (this.app.sel.size) { this.app.sel.clear(); this.app.render(); }
       return;
     }
-    if (e.key === 'Delete' || e.key === 'Backspace') {          // в поле — правка поля; вне поля — удалить выделенное
+    if (e.key === 'Delete' || e.key === 'Backspace') {          // в поле — правка поля; иначе — удалить выделенное
       e.preventDefault();
-      if (this.app.calc.on || this.app.edit.key) this.app.numbers.pressKey('back'); else this.app.deleteSelected();
+      if (this.app.calc.on || (this.app.edit.key && !this.app.edit.auto)) this.app.numbers.pressKey('back'); else this.app.deleteSelected();   // в поле, которое не трогал, — удалить выбранное
       return;
     }
+    // стрелки вбок, Home и End — курсор в поле (к числу поля дописать «+10»)
+    const mv = ({ ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end' } as const)[e.key as 'ArrowLeft'];
+    if (mv && this.app.edit.key && !this.app.calc.on) { e.preventDefault(); this.app.edit.move(mv); this.app.render(); return; }
     if (e.key === 'Tab' || ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && this.app.edit.key)) {
       e.preventDefault(); this.app.numbers.stepField(e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1); return;
     }
@@ -187,8 +191,9 @@ export class Input {
       const ref = v && v.kind === 'vector' ? (v.to === sid ? v.from : v.to) : sid;
       this.gesture = { kind: 'slide', x, y, id: sid, moved: false, before: zoneToText(app.z), from: toView(app.frame(), [...app.sc.p(ref)] as V3) }; return;
     }
-    // образмерка без инструмента (101): вектор тянешь — отодвигается на рожках поперёк себя; просто коснулся — касание
-    const vh = app.arch || app.tool ? undefined : app.vectorHits(x, y)[0];
+    // образмерка без инструмента (101): выбранный вектор тянешь — отодвигается на рожках поперёк себя; не выбранный не едет,
+    // как и всё (121): касание выбирает, повёл — рамка или поворот
+    const vh = app.arch || app.tool ? undefined : app.vectorHits(x, y).find(h => app.sel.has(`${h.kind === 'group' ? 'g' : 'v'}:${h.id}`));
     if (vh) { this.gesture = { kind: 'voff', x, y, moved: false, id: vh.id, grp: vh.kind === 'group', before: zoneToText(app.z) }; return; }
     const id = app.grabAt(x, y);
     // ручка выбранных линий или граней — поедет только выбранное; выбрана сама точка — она и всё, что к ней сходится

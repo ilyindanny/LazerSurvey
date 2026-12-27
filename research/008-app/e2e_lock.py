@@ -6,6 +6,11 @@
 без замеров угол тянется и вглубь."""
 import sys, json
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -25,9 +30,9 @@ with sync_playwright() as p:
     sel = lambda key: S(f"window.__app.sel = new Set(['{key}']); window.__app.render()")
     axis_of = lambda nid, k: S(f"(() => {{ const a = window.__app, p = a.sc.p('{nid}'), v = window.__v('{nid}'); return [0, 1, 2].find(i => Math.abs(Math.abs(p[i]) - Math.abs(v[{k}])) < 0.5); }})()")
     def enter(key, text):
-        pg.click(f'button.fld[data-key="{key}"]')
+        focus(pg, f'{key}', f'button.fld[data-key="{key}"]', False, 'click')
         if text: pg.keyboard.type(text)
-        else: pg.keyboard.press('Backspace')
+        else: pg.click('#keys button[data-key="clear"]')            # стереть число: «C» (Backspace в нетронутом поле — удалить выбранное)
         pg.keyboard.press('Enter')
 
     pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)

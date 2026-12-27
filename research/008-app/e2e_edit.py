@@ -2,6 +2,11 @@
 Сервер разработки на 5173, затем python3 e2e_edit.py [папка]."""
 import sys, json
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -26,7 +31,7 @@ with sync_playwright() as p:
     pg.mouse.wheel(0, 100); pg.wait_for_timeout(100); check(abs(S("window.__app.cam.s") - s0) < 1e-6, 'обратно — отдаляет')
 
     # --- комната 2000 × 1500 на 2700 ---
-    pg.click('button[data-tool="wall"]'); pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2700'); pg.keyboard.press('Enter')
+    pg.click('button[data-tool="wall"]'); focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('2700'); pg.keyboard.press('Enter')
     center([1000, -750, 0])
     for q in [[0, 0, 0], [2000, 0, 0], [2000, -1500, 0], [0, -1500, 0], [0, 0, 0]]: click(q)
     pg.click('button[data-act="finish"]')

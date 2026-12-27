@@ -5,6 +5,11 @@ python3 e2e_obraz.py [папка]. Автор 2026-12-26: три кнопки б
 линии: на пятке встаёт точка. По пустому месту, когда ничего не выбрано, — меню вида; у точек «Перспективы» нет."""
 import sys, json
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -50,7 +55,7 @@ with sync_playwright() as p:
     check(req(a, 0) and S("window.__app.edit.key") == 'm0', 'точка ждёт синего, курсор в синем числе')
     check(S("window.__app.tool") == 'pb', 'кнопка остаётся нажатой')
     # тронул в меню зелёное число — горит зелёная
-    pg.click('button.fld[data-key="m1"]'); check(S("window.__app.tool") == 'pg', 'тронул зелёное число — подсветка на зелёной кнопке')
+    focus(pg, 'm1', 'button.fld[data-key="m1"]', False, 'click'); check(S("window.__app.tool") == 'pg', 'тронул зелёное число — подсветка на зелёной кнопке')
     pg.keyboard.press('Escape')
     # по стене дальше от линий — точка на стене, без линий
     pg.click('button[data-tool="pg"]') if S("window.__app.tool") != 'pg' else None
@@ -69,7 +74,7 @@ with sync_playwright() as p:
     check(count('lines') == l0 + 1, 'линия та же, точка на ней')
     # замерил вдоль линии — по линии не едет: число держит
     g_abs = S(f"Math.abs(window.__app.sc.p('{a}')[1])")                       # вдоль линии — зелёная ось лазера
-    S(f"window.__app.sel = new Set(['n:{a}']); window.__app.render()"); pg.click('button.fld[data-key="m1"]'); pg.keyboard.type(str(round(g_abs) + 50)); pg.keyboard.press('Enter')
+    S(f"window.__app.sel = new Set(['n:{a}']); window.__app.render()"); focus(pg, 'm1', 'button.fld[data-key="m1"]', False, 'click'); pg.keyboard.type(str(round(g_abs) + 50)); pg.keyboard.press('Enter')
     q1 = V(a); drag(q1, [q1[0] - 400, q1[1], q1[2]]); q2 = V(a)
     check(abs(q2[0] - q1[0]) < 1e-6, f'замеренная вдоль линии — не едет: {q1[0]:.1f} → {q2[0]:.1f}')
 
@@ -84,7 +89,7 @@ with sync_playwright() as p:
 
     # высотой (088): длина 2000 — цель встаёт по высоте, поперёк остаётся, как нарисовано
     import math
-    pg.click('button[data-act="vaxis"][data-axis="2"]'); pg.click('button.fld[data-key="vlen"]'); pg.keyboard.type('2000'); pg.keyboard.press('Enter')
+    pg.click('button[data-act="vaxis"][data-axis="2"]'); focus(pg, 'vlen', 'button.fld[data-key="vlen"]', False, 'click'); pg.keyboard.type('2000'); pg.keyboard.press('Enter')
     LEN = lambda: S(f"Math.hypot(...[0, 1, 2].map(k => window.__app.sc.p('{w}')[k] - window.__app.sc.p('{src}')[k]))")
     pw2, ps2 = V(w), V(src)
     check(abs(LEN() - 2000) < 0.01 and abs(pw2[0] - q0[0]) < 1e-6 and abs(pw2[2] - (H - math.sqrt(2000 ** 2 - (q0[0] - ps2[0]) ** 2))) < 0.2,

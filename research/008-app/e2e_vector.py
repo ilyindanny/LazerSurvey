@@ -78,7 +78,7 @@ with sync_playwright() as p:
     check(abs(v_of(R)[0] - 1700) < 0.5 and abs(v_of(R)[1] + 2000) < 0.5, f'Enter — пересчёт: цель на 3200 от источника вдоль: {v_of(R)}')
     check(abs(v_of(RB)[0] - 1700) < 0.5, f'правая стена переехала с углом: {v_of(RB)}')
     check(abs(v_of(L)[0] + 1500) < 0.5, 'источник стоит')
-    check(S("window.__app.edit.key") is None and S("(() => { const b = document.querySelector('button[data-act=\"vaxis\"][data-axis=\"1\"]'); return b.classList.contains('on') && !b.classList.contains('chk'); })()") and 'проверка' not in menu(), 'Enter записал и вышел из поля; вектор задаёт (зелёная — сплошной рамкой)')
+    check(S("window.__app.edit.key") == 'vlen' and not S("window.__app.edit.typed") and S("(() => { const b = document.querySelector('button[data-act=\"vaxis\"][data-axis=\"1\"]'); return b.classList.contains('on') && !b.classList.contains('chk'); })()") and 'проверка' not in menu(), 'Enter записал, курсор остался в длине (виден всегда, 121); вектор задаёт (зелёная — сплошной рамкой)')
     pg.screenshot(path=f'{OUT}/vector_set.png')
 
     # ось — кнопками; синяя и обратно (правая точка — одна и та же длина 3200: по синей она так же на месте)

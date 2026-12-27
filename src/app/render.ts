@@ -55,7 +55,9 @@ export interface DrawState {
   box?: { x0: number; y0: number; x1: number; y1: number } | null;
   laser: LaserDraw;
   /** Векторы (этап 5): откуда, куда, ось (цвет), задаёт ли (проверка — пунктиром), длина (нет — «?»). */
-  vectors: { id: string; a: V3; b: V3; fa?: V3; fb?: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key?: string; label?: string }[];
+  vectors: { id: string; a: V3; b: V3; fa?: V3; fb?: V3; axis: 0 | 1 | 2; setter: boolean; length: number | null; actual: number; bad: boolean; key?: string; lines?: (number | null)[] }[];
+  /** Сюда рисование кладёт рамки подписей векторов (экран, по ключу выбора): подпись берётся касанием, как сам вектор (121). */
+  labels?: Map<string, { x0: number; y0: number; x1: number; y1: number }>;
   /** Ставишь вектор: резинка — стрелкой в цвете оси, которую он даст (догадка или выбранная рукой). */
   rubberAxis?: 0 | 1 | 2;
   /** Конец прицела вектора на чём-то (точка, линия, стена) — заполненная точка; в воздухе — только кольцо (089). */
@@ -106,6 +108,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     const prints = cut ? undefined : st.laser.prints.get(f.id);
     if (prints) { ctx.lineWidth = 2; ctx.lineCap = 'round'; for (const p of prints) { ctx.strokeStyle = c[BEAM_COLOR[p.beam]!]!; line(p.a, p.b); } }
   }
+  laserBody(ctx, st, P, poly);   // корпус лазера — под чертежом: линии, точки и векторы видны поверх него (121)
   // линии: сначала подсветка выделенных, потом сами; перед разрезом — бледнее (выбрать их можно)
   for (const l of sc.lines.values()) {
     if (!st.sel.has(`l:${l.id}`)) continue;
@@ -174,7 +177,7 @@ export function draw(ctx: CanvasRenderingContext2D, st: DrawState): void {
     ctx.fillStyle = c.canvasBg!; ctx.fillRect(p.x - g, p.y - g, 2 * g, 2 * g);
     ctx.strokeStyle = c.archLine!; ctx.lineWidth = 1.5; ctx.strokeRect(p.x - g, p.y - g, 2 * g, 2 * g);
   }
-  laser(ctx, st, P, poly, line);
+  laser(ctx, st, P, line);
   // ноль — неподвижный знак: три тонкие черты осей в цветах лазера (вдоль — зелёная, вглубь — синяя, высота — сиреневая)
   const z = P([0, 0, 0]); ctx.lineWidth = 1.5; ctx.lineCap = 'round';
   if (z.z > NEAR_MM) AXIS_COLOR.forEach((k, i) => {
@@ -275,10 +278,17 @@ function vectors(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x
     if (!v.setter) ctx.setLineDash([5 * m, 4 * m]); line(v.a, v.b); ctx.setLineDash([]); head(ctx, P, v.a, v.b, 11 * m);
     if (!seen(v.a) || !seen(v.b)) continue;
     const p = P(v.a), q = P(v.b), dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy); if (d < 12) continue;
-    const t = v.label || fmtNum(v.length ?? v.actual), nx = -dy / d, ny = dx / d, o = 10 * m;   // без длины — расстояние по чертежу, серым (088); во всю вертикаль — сколько длин (100)
+    // подпись: без длины — расстояние по чертежу, серым (088); во всю вертикаль — все длины столбиком, пустая — прочерк (121)
+    const rows = v.lines ? v.lines.map(l => ({ t: l === null ? '—' : fmtNum(l), muted: l === null })) : [{ t: fmtNum(v.length ?? v.actual), muted: v.length === null }];
     ctx.font = `600 ${Math.round(12 * m)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const x = (p.x + q.x) / 2 + nx * o, y = (p.y + q.y) / 2 + ny * o;
-    ctx.lineWidth = 3; ctx.strokeStyle = c.canvasBg!; ctx.strokeText(t, x, y); ctx.fillStyle = v.length === null ? c.textMuted! : col; ctx.fillText(t, x, y);
+    const lh = 15 * m, w = Math.max(...rows.map(r => ctx.measureText(r.t).width)), h = rows.length * lh, nx = -dy / d, ny = dx / d;
+    // одна строка — в 10 пунктах от вектора, как была; столбик — ближним краем там же, весь в сторону от вектора
+    const o = 10 * m + (rows.length > 1 ? (Math.abs(nx) * w + Math.abs(ny) * h) / 2 - lh / 2 : 0), x = (p.x + q.x) / 2 + nx * o, y = (p.y + q.y) / 2 + ny * o;
+    rows.forEach((r, i) => {
+      const yi = y - h / 2 + lh * (i + 0.5);
+      ctx.lineWidth = 3; ctx.strokeStyle = c.canvasBg!; ctx.strokeText(r.t, x, yi); ctx.fillStyle = r.muted ? c.textMuted! : col; ctx.fillText(r.t, x, yi);
+    });
+    st.labels?.set(v.key ?? `v:${v.id}`, { x0: x - w / 2 - 3, y0: y - h / 2, x1: x + w / 2 + 3, y1: y + h / 2 });
   }
 }
 
@@ -287,7 +297,7 @@ function vectors(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x
  * и сбоку), — пунктир насквозь: так лучи проводишь в уме через всю архитектуру, по ним четверти; у выбранного лазера
  * за синий и зелёный пунктир на виде сверху берёшься, чтобы повернуть. Сам прибор — корпус и лампы-фонарики лучей.
  */
-function laser(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, poly: (W: V3[]) => boolean, line: (a: V3, b: V3) => void): void {
+function laser(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, line: (a: V3, b: V3) => void): void {
   const { c, B } = st, L = st.laser;
   if (st.ortho) for (const i of [0, 1, 2]) {
     const n = L.normals[i]!; if (Math.abs(dot(n, B.f)) > 1e-6) continue;
@@ -295,18 +305,23 @@ function laser(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: 
     ctx.strokeStyle = c[BEAM_COLOR[i]!]!; ctx.globalAlpha = L.sel ? 0.9 : 0.6; ctx.lineWidth = L.sel ? 2.5 : 1.5; ctx.setLineDash([2, 6]);
     line(sub(L.at, t), add(L.at, t)); ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
-  const quads = BOX_FACES.map(ix => ix.map(i => L.box[i]!)).map(V => ({ V, d: V.reduce((s, v) => s + P(v).d, 0) / 4 })).sort((a, b) => b.d - a.d);
-  if (L.sel) for (const { V } of quads) if (poly(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * st.mark; ctx.lineJoin = 'round'; ctx.stroke(); }
-  for (const { V } of quads) {
-    if (!poly(V)) continue;
-    ctx.fillStyle = c.laserBody!; ctx.globalAlpha = 0.88; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.strokeStyle = c.canvasBg!; ctx.lineWidth = 0.7; ctx.stroke();
-  }
   L.lamps.forEach((v, i) => {                                      // фонарики: свечение и огонёк
     const p = P(v); if (p.z <= NEAR_MM) return; const col = c[BEAM_COLOR[i]!]!;
     ctx.fillStyle = col; ctx.globalAlpha = 0.3; ctx.beginPath(); ctx.arc(p.x, p.y, 5.5 * st.mark, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(p.x, p.y, 2.2 * st.mark, 0, Math.PI * 2); ctx.fill();
   });
+}
+
+/** Корпус лазера (и ореол выбранного) — рисуется под чертежом, до линий (121): на его фоне видно всё, что за ним и на нём. */
+function laserBody(ctx: CanvasRenderingContext2D, st: DrawState, P: (v: V3) => { x: number; y: number; d: number; z: number }, poly: (W: V3[]) => boolean): void {
+  const { c } = st, L = st.laser;
+  const quads = BOX_FACES.map(ix => ix.map(i => L.box[i]!)).map(V => ({ V, d: V.reduce((s, v) => s + P(v).d, 0) / 4 })).sort((a, b) => b.d - a.d);
+  if (L.sel) for (const { V } of quads) if (poly(V)) { ctx.strokeStyle = c.selectHalo!; ctx.lineWidth = HALO * st.mark; ctx.lineJoin = 'round'; ctx.stroke(); }
+  for (const { V } of quads) {
+    if (!poly(V)) continue;
+    ctx.fillStyle = c.laserBody!; ctx.globalAlpha = 0.4; ctx.fill(); ctx.globalAlpha = 0.8;   // полупрозрачный — линии на нём контрастны в любой теме
+    ctx.strokeStyle = c.laserBody!; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
+  }
 }
 
 /**

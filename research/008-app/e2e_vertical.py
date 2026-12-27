@@ -4,6 +4,11 @@
 можно перебить, несмотря на шапку."""
 import sys, json
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -48,7 +53,7 @@ with sync_playwright() as p:
     check(all(S(f"window.__app.sc.requested('{n}', 1)") for n in c['pts']), 'все ждут зелёного')
     check(S("[...window.__app.sel]") == [f"c:{c['id']}"] and 'Вертикаль · точек 4' in menu(), 'выбрана вертикаль, её меню')
     top = c['pts'][-1]
-    check(S("window.__app.edit.key") == f'cc:{top}:1', f'курсор — в верхней ячейке зелёного столбца: {S("window.__app.edit.key")}')
+    check(S("window.__app.edit.key") == f"cc:{c['pts'][0]}:1", f'курсор — в нижней ячейке зелёного столбца (Enter снизу вверх, 121): {S("window.__app.edit.key")}')
     heads = S("[...document.querySelectorAll('.cgrid .ch')].map(e => e.innerText.trim())")
     check(heads == ['синий', 'зелёный', 'высота'] and S("document.querySelectorAll('.cgrid button.cell').length") == 2 + 3 * 4, f'как у точки, только столбцами: {heads}')
     check(S("document.querySelector('.cgrid button.ch .dot').className").find('field') >= 0 and 'wait' in S("document.querySelectorAll('.cgrid button.ch .dot')[1].className"), 'кружки: синий не ждёт, зелёный ждёт у всей вертикали')
@@ -59,13 +64,13 @@ with sync_playwright() as p:
     check(not any(S(f"window.__app.sc.requested('{n}', 0)") for n in c['pts']), 'ещё раз — снят у всей')
 
     # шапка: 300 по зелёной — всем точкам; ячейки серые «шапка»
-    pg.click('button.fld[data-key="ch1"]'); typ('300')
+    focus(pg, 'ch1', 'button.fld[data-key="ch1"]', False, 'click'); typ('300')
     g = [abs(V(n)[0] - 0) for n in c['pts']]
     green = [abs(S(f"window.__app.sc.p('{n}')[1]")) for n in c['pts']]
     check(all(abs(v - 300) < 0.01 for v in green), f'шапка 300 — у всех: {green}')
     check(S("document.querySelectorAll('.cgrid button.cell.head').length") == 4, 'зелёные ячейки — от шапки')
     # ячейку перебил — эта точка своя, вертикаль ломается
-    mid = c['pts'][2]; pg.click(f'button.fld[data-key="cc:{mid}:1"]'); typ('320')
+    mid = c['pts'][2]; focus(pg, f'cc:{mid}:1', f'button.fld[data-key="cc:{mid}:1"]', False, 'click'); typ('320')
     check(abs(abs(S(f"window.__app.sc.p('{mid}')[1]")) - 320) < 0.01 and abs(abs(S(f"window.__app.sc.p('{top}')[1]")) - 300) < 0.01, 'ячейка 320 — только у неё, остальные 300')
     S(f"window.__app.render()"); pg.screenshot(path=f'{OUT}/vertical.png')
 
@@ -134,10 +139,10 @@ with sync_playwright() as p:
     check(S("document.querySelectorAll('#menu .card.sel').length") == 2 and 'Вектор во всю вертикаль' in menu(), 'две карточки: вектор и вертикаль')
     check((S("window.__app.edit.key") or '').startswith('gl:'), f'курсор — в длине: {S("window.__app.edit.key")}')
     # шапка длины — всем; одну перебил
-    pg.click('button.fld[data-key="gh"]'); typ('1000')
+    focus(pg, 'gh', 'button.fld[data-key="gh"]', False, 'click'); typ('1000')
     gl = lambda: [S(f"window.__app.sc.meas.find(m => m.id === '{v}').length") for v in g['pairs']]
     check(all(abs(x - 1000) < 1e-6 for x in gl()), f'шапка 1000 — у всех длин: {gl()}')
-    v1 = g['pairs'][1]; pg.click(f'button.fld[data-key="gl:{v1}"]'); typ('1010')
+    v1 = g['pairs'][1]; focus(pg, f'gl:{v1}', f'button.fld[data-key="gl:{v1}"]', False, 'click'); typ('1010')
     check(abs(gl()[1] - 1010) < 1e-6 and abs(gl()[0] - 1000) < 1e-6, 'одну перебил — только она')
     # высота источника — ответная за ней
     sp = S(f"window.__app.sc.meas.find(m => m.id === '{v1}').from"); tp = S(f"window.__app.sc.meas.find(m => m.id === '{v1}').to")
@@ -167,9 +172,16 @@ with sync_playwright() as p:
     S("window.__app.sel.clear(); window.__app.render()")
     dr = S(f"(() => {{ const a = window.__app, v = a.vectorsDraw().find(x => x.key === 'g:{g['id']}'); return [v.a, v.b]; }})()")
     mid0 = [(dr[0][k] + dr[1][k]) / 2 for k in range(3)]; x0, y0 = at(mid0)
-    pg.mouse.move(x0, y0); pg.mouse.down()
-    for k in range(1, 9): pg.mouse.move(x0, y0 - 6 * k)
-    pg.mouse.up()
+    drag = lambda: (pg.mouse.move(x0, y0), pg.mouse.down(), [pg.mouse.move(x0, y0 - 6 * k) for k in range(1, 9)], pg.mouse.up())
+    drag(); check(not S(f"window.__app.sc.vcols.get('{g['id']}').off"), 'не выбранный — не едет (121)')
+    # подпись — все длины столбиком сверху вниз, пустая — прочерк; касание по подписи выбирает вектор (121)
+    lines = S(f"window.__app.vectorsDraw().find(x => x.key === 'g:{g['id']}').lines")
+    check(lines is not None and len(lines) == len(gp()), f'подпись — все длины столбиком: {lines}')
+    L = S(f"(() => {{ const r = window.__app.vlabels.get('g:{g['id']}'); return r && [r.x0, r.y0, r.x1, r.y1]; }})()")
+    S("window.__app.sel.clear(); window.__app.render()")
+    check(L and L[3] - L[1] > 15 * (len(lines) - 0.5), f'рамка подписи — на весь столбик: {L}')
+    pg.mouse.click((L[0] + L[2]) / 2, L[3] - 3); check(S("[...window.__app.sel]") == [f"g:{g['id']}"], f'касание по нижней строке подписи — выбран вектор: {S("[...window.__app.sel]")}')
+    drag()
     vc = S(f"window.__app.sc.vcols.get('{g['id']}')"); pg.screenshot(path=f'{OUT}/vcol_horns.png')
     check(vc.get('off') and vc['off'][2] > 150, f'отъехал вверх на рожках: {vc.get("off")}')
     check(abs(vc['at'] - g_at) < 1e-6 if (g_at := S(f"window.__app.sc.vcols.get('{g['id']}').at")) is not None else False, 'концы стоят (высота, где начат, та же)')

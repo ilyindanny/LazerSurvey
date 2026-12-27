@@ -89,7 +89,7 @@ export const vectorTool: Tool = {
         if (old && old !== to) app.dropEmpty(old);                        // прежняя цель осталась пустой — уходит
       });
       app.endChain(); if (!vecOf(app.sc, id)) return;
-      app.sel = new Set([`v:${id}`]); if (vecOf(app.sc, id)!.length === null) app.edit.open('vlen', ''); app.render(); return;
+      app.sel = new Set([`v:${id}`]); if (vecOf(app.sc, id)!.length === null) app.edit.open('vlen', '', true); app.render(); return;
     }
     const len = s.kind === 'held' ? app.held.get('len') ?? null : null; let id = '';
     // цель и вектор — один шаг отмены; с длиной — сразу пересчёт
@@ -98,7 +98,7 @@ export const vectorTool: Tool = {
       id = app.sc.vector(from, to, app.vecAxis, len);
     });
     app.endChain(); if (!done || !vecOf(app.sc, id)) return;
-    app.sel = new Set([`v:${id}`]); app.edit.open('vlen', len === null ? '' : fmtNum(len)); app.render();
+    app.sel = new Set([`v:${id}`]); app.edit.open('vlen', len === null ? '' : fmtNum(len), true); app.render();
   },
   /** Длина выбранного вектора; стёр — вектор без длины: ничего не задаёт, в поле серым — расстояние по чертежу, «поле» (088). */
   selFields(app: App): Field[] {

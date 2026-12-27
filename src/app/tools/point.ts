@@ -21,8 +21,7 @@ function placeAt(app: App, s0: Snap, axis: 0 | 1 | 2): void {
     if (app.measured(id, axis) === null) app.sc.request(id, axis, true);
   });
   if (!done || !id || !app.sc.nodes.has(id)) { app.note('Точка встаёт на точку, на линию или на стену'); return; }
-  app.sel = new Set([`n:${id}`]); app.snap = null; app.notice = '';
-  app.numbers.focusField(`m${axis}`);
+  app.numbers.commitPending(); app.sel = new Set([`n:${id}`]); app.snap = null; app.notice = ''; app.render();   // курсор — в ждущей оси (121)
 }
 
 export const pointTools: Tool[] = AXES.map(({ id, axis, name }) => ({

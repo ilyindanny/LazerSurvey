@@ -3,6 +3,11 @@ python3 e2e_weld.py [папка]. Стена 2900, поверх линия на 
 ложится на концы линии."""
 import sys, json, re
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -19,7 +24,7 @@ with sync_playwright() as p:
     twins = lambda: S("(() => { const ks = [...window.__app.sc.nodes.values()].map(n => n.p.map(v => Math.round(v * 10)).join()); return ks.length - new Set(ks).size; })()")
 
     # стена 2900 по фронту
-    pg.click('button[data-tool="wall"]'); pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2900'); pg.keyboard.press('Enter')
+    pg.click('button[data-tool="wall"]'); focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('2900'); pg.keyboard.press('Enter')
     center([500, 0, 0]); click([0, 0, 0]); click([1000, 0, 0]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
     wf = S("window.__app.z.walls[0].faces[0]")
     # спереди — линия на 2400 там, где рёбра стены, но не на них (поставлена числами, не прилипанием: нарисованная
@@ -32,7 +37,7 @@ with sync_playwright() as p:
     n0 = S("window.__app.sc.nodes.size"); l0 = S("window.__app.sc.lines.size")
     # выбрать стену и опустить до 2400
     S(f"window.__app.sel = new Set(['f:{wf}']); window.__app.render()")
-    pg.click(f'button.fld[data-key="wall:{S("window.__app.z.walls[0].id")}"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
+    wk = f'wall:{S("window.__app.z.walls[0].id")}'; focus(pg, wk, f'button.fld[data-key="{wk}"]'); pg.keyboard.type('2400'); pg.keyboard.press('Enter')
     check(twins() == 0, 'верх стены лёг на концы линии — двух точек в одном месте нет')
     # итог: стена 2400 — четыре угла и четыре ребра, верх лёг на линию; концы линии лежали на рёбрах стены — рёбра их
     # знали сразу (106), поэтому считаем итог, а не разницу

@@ -1,4 +1,5 @@
 // Числа в меню (решения 027, 029, 042): поля, правка в поле, запись, Enter и Tab по полям, кнопки калькулятора.
+import appCfg from '../config/app.json' with { type: 'json' };
 import type { App } from './app.ts';
 import { colFields, vcolFields, vertFields } from './column.ts';
 import { fmtNum } from './field.ts';
@@ -51,11 +52,12 @@ export class Numbers {
     return out;
   }
   field(key: string | null): Field | undefined { return key ? this.fields().find(f => f.key === key) : undefined; }
-  /** Курсор в поле: правка прежнего поля записывается (уход с поля записывает, решение 027). */
+  /** Курсор в поле: правка прежнего поля записывается (уход с поля записывает, решение 027). Коснулся поля в фокусе —
+   *  выделение снимается, курсор встаёт у цифр. */
   focusField(key: string): void {
     // число точки — та же ось, что нажатая кнопка точки: тронул другое — подсветка переходит (087)
     const ax = /^m([012])$/.exec(key); if (ax && isPointTool(this.app.tool)) this.app.tool = pointToolOf(Number(ax[1]));
-    if (this.app.edit.key === key) return;
+    if (this.app.edit.key === key) { if (this.app.edit.sel) { this.app.edit.move('end'); this.app.render(); } else this.app.edit.auto = false; return; }
     this.commitPending(); this.app.calc.on = false;
     const f = this.field(key); if (!f) return;
     this.app.edit.open(key, f.value === null ? '' : fmtNum(f.value)); this.app.render();
@@ -100,16 +102,56 @@ export class Numbers {
       if (this.app.placeStep()) this.app.edit.close();
       this.app.render(); return;
     }
-    const keys = this.fields().map(f => f.key); const i = keys.indexOf(key), end = !!this.field(key)?.end;
+    const f0 = this.field(key)!, before = this.fields();
     if (!this.applyEdit()) { this.app.render(); return; }
-    this.app.edit.close(); if (end) { this.app.render(); return; }
-    // у точки с запросами — к следующей ждущей оси этой точки (031: Enter — по запрошенному, на другие точки не прыгает);
-    // ждущих нет или запросов нет — к следующему полю
-    const now = this.fields(), wait = now.filter(f => f.state === 'wait'), after = (f: Field) => (keys.indexOf(f.key) - i + keys.length) % keys.length;
-    const next = (wait.length ? wait.sort((a, b) => after(a) - after(b))[0] : undefined) ?? now.find(f => f.key === keys[i + 1]) ?? now.find(f => f.key === key);
+    this.app.edit.close(); if (f0.end) { this.app.render(); return; }
+    const next = this.next(f0, before, this.fields());
     if (next) this.app.edit.open(next.key, next.value === null ? '' : fmtNum(next.value));
     this.app.render();
   }
+  /**
+   * Куда Enter после поля f (before — поля до записи, now — после). Столбик вертикали и длины вектора во всю вертикаль
+   * — по своему столбику по кругу, в порядке ввода (снизу вверх или сверху вниз — настройка enterUp), на шапку не
+   * переходит; шапка — остаётся на ней. Числа точки — по ждущим осям (031: на другие точки не прыгает); ждущих нет — по
+   * запрошенным; запросов нет — по всем трём. Остальное — к следующему полю.
+   */
+  next(f: Field, before: Field[], now: Field[]): Field | undefined {
+    const col = colOf(f.key);
+    if (col === 'head') return now.find(x => x.key === f.key);
+    if (col) {
+      const ring = inOrder(before.filter(x => colOf(x.key) === col)).map(x => x.key), k = ring.indexOf(f.key);
+      return now.find(x => x.key === ring[(k + 1) % ring.length]);
+    }
+    if (/^m[012]$/.test(f.key)) {
+      const ring = now.filter(x => /^m[012]$/.test(x.key)), after = (x: Field) => (Number(x.key[1]) - Number(f.key[1]) + 3) % 3 || 3;
+      const pick = (xs: Field[]) => xs.sort((a, b) => after(a) - after(b))[0];
+      return pick(ring.filter(x => x.state === 'wait')) ?? pick(ring.filter(x => x.axis !== undefined && this.requested(x.axis))) ?? pick(ring);
+    }
+    const keys = before.map(x => x.key), i = keys.indexOf(f.key);
+    return now.find(x => x.key === keys[i + 1]) ?? now.find(x => x.key === f.key);
+  }
+  /** Ось выбранной точки запрошена (ждёт или уже дождалась своего числа). */
+  private requested(axis: 0 | 1 | 2): boolean { const id = this.app.selIds('n')[0]; return !!id && this.app.sc.requested(id, axis); }
+  /**
+   * Где курсор, когда в меню есть поля, а курсора нет: он виден всегда — набор идёт туда, где горит. Первым — что надо
+   * ввести: ждущая длина вектора; ждущая ячейка первого запрошенного столбика вертикали (с той стороны, откуда идёт
+   * Enter); ждущая ось точки. Ждущих нет — первое запрошенное, потом первое поле (в столбиках — тоже с той стороны).
+   */
+  autoFocus(): void {
+    const fs = this.fields(); if (!fs.length) return;
+    const cells = inOrder(fs.filter(x => colOf(x.key) && colOf(x.key) !== 'head')), plain = fs.filter(x => !colOf(x.key));
+    const lens = cells.filter(x => colOf(x.key) === 'gl'), byCol = [0, 1, 2].map(a => cells.filter(x => colOf(x.key) === `cc${a}`));
+    const pts = plain.filter(x => /^m[012]$/.test(x.key));
+    const f = lens.find(x => x.state === 'wait')
+      ?? byCol.find(c => c.some(x => x.state === 'wait'))?.find(x => x.state === 'wait')
+      ?? pts.find(x => x.state === 'wait')
+      ?? byCol.find(c => c.some(x => x.state === 'meas' && this.colRequested(c)))?.[0]
+      ?? pts.find(x => x.axis !== undefined && this.requested(x.axis))
+      ?? lens[0] ?? byCol.find(c => c.length)?.[0] ?? plain[0] ?? fs[0];
+    if (f) this.app.edit.open(f.key, f.value === null ? '' : fmtNum(f.value), true);
+  }
+  /** Столбик вертикали запрошен: какая-то его точка ждёт этой оси или дождалась (запрос остался). */
+  private colRequested(c: Field[]): boolean { return c.some(x => { const m = /^cc:(.+):([012])$/.exec(x.key); return !!m && this.app.sc.requested(m[1]!, Number(m[2]) as 0 | 1 | 2); }); }
   /** Tab и стрелки — по полям меню; уход записывает правку. */
   stepField(dir: 1 | -1): void {
     const keys = this.fields().map(f => f.key); if (!keys.length) return;
@@ -122,7 +164,16 @@ export class Numbers {
     setTimeout(() => { if (this.flash && performance.now() - this.flash.t >= FLASH_MS) { this.flash = null; this.app.panel.renderMenu(); } }, FLASH_MS + 10);
     if (k === 'enter') { this.enter(); return; }
     if (this.app.calc.on) { this.app.calc.press(k); this.app.panel.renderMenu(); return; }
-    if (!this.app.edit.key) { const f = this.fields()[0]; if (!f) return; this.focusField(f.key); }
+    if (!this.app.edit.key) { this.autoFocus(); if (!this.app.edit.key) return; }
     this.app.edit.press(k); this.syncHeld(); this.app.render();
   }
 }
+
+/** Столбик поля: ячейки вертикали по оси (cc0, cc1, cc2), длины вектора во всю вертикаль (gl), шапки (head); иначе — нет. */
+function colOf(key: string): string | undefined {
+  if (/^ch[01]$/.test(key) || key === 'gh') return 'head';
+  const m = /^cc:.+:([012])$/.exec(key); if (m) return `cc${m[1]}`;
+  return key.startsWith('gl:') ? 'gl' : undefined;
+}
+/** Ячейки столбиков в порядке ввода: в меню они сверху вниз; Enter идёт снизу вверх, если так в настройке (enterUp). */
+function inOrder(fs: Field[]): Field[] { return appCfg.enterUp ? [...fs].reverse() : fs; }

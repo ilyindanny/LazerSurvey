@@ -2,6 +2,11 @@
 выбор — ближайшее к тебе, касание ещё раз — следующее. Случаи автора. Сервер на 5173, затем python3 e2e_world.py [папка]."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -28,7 +33,7 @@ with sync_playwright() as p:
     fresh()
 
     # 1. Одна стена; выбрал спереди, повернул её «на себя» другой стороной — «Орто» показывает с той стороны, откуда смотришь
-    pg.click('button[data-tool="wall"]'); pg.click('button.fld[data-key="wallh"]'); pg.keyboard.type('2700'); pg.keyboard.press('Enter')
+    pg.click('button[data-tool="wall"]'); focus(pg, 'wallh', 'button.fld[data-key="wallh"]', False, 'click'); pg.keyboard.type('2700'); pg.keyboard.press('Enter')
     center([1000, 0, 0]); click([0, 0, 0]); click([2000, 0, 0]); pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
     wf = S("window.__app.z.walls[0].faces[0]"); S(f"window.__app.sel = new Set(['f:{wf}']); window.__app.render()")
     turn(0.3, 0.3); n_front = ortho(); f_front = view_f()

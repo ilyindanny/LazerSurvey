@@ -3,6 +3,11 @@
 «Перспектива»; приблизил — перспектива не пропадает. Прямые виды — без перспективы. Касания и прилипание — под пальцем."""
 import sys, json, math
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -37,11 +42,11 @@ with sync_playwright() as p:
     check(a60l > 2000 and a60r > 2000, f'смотришь на стену — левая и правая видны отвёрнутыми (площадь на экране {a60l:.0f}, {a60r:.0f})')
     pg.screenshot(path=f'{OUT}/persp_room.png')
     # сила — поле: 90° — стены отвёрнуты сильнее; 0 — параллельный вид, боковые видно ребром
-    pg.click('button.fld[data-key="fov"]'); pg.keyboard.type('90'); pg.keyboard.press('Enter'); look_front()
+    focus(pg, 'fov', 'button.fld[data-key="fov"]', False, 'click'); pg.keyboard.type('90'); pg.keyboard.press('Enter'); look_front()
     check(fov() == 90 and area(left) > a60l * 1.3, f'90° — боковые стены отвёрнуты сильнее ({area(left):.0f} против {a60l:.0f})')
-    pg.click('button.fld[data-key="fov"]'); pg.keyboard.type('0'); pg.keyboard.press('Enter'); look_front()
+    focus(pg, 'fov', 'button.fld[data-key="fov"]', False, 'click'); pg.keyboard.type('0'); pg.keyboard.press('Enter'); look_front()
     check(fov() == 0 and area(left) < 1, f'0 — без перспективы: боковые видно ребром ({area(left):.1f})')
-    pg.click('button.fld[data-key="fov"]'); pg.keyboard.type('60'); pg.keyboard.press('Enter'); look_front()
+    focus(pg, 'fov', 'button.fld[data-key="fov"]', False, 'click'); pg.keyboard.type('60'); pg.keyboard.press('Enter'); look_front()
     # приблизил — перспектива не пропадает: глаз ближе во столько же раз, угол тот же
     D0 = S("(() => { const a = window.__app, c = a.cam; return (c.pw ?? c.px) / (c.s * Math.tan(c.fov / 2)); })()")
     for _ in range(3): pg.mouse.move(683, 450); pg.mouse.wheel(0, -200); pg.wait_for_timeout(30)

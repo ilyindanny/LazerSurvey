@@ -170,14 +170,24 @@ export class Panel {
   /** Поле: касание ставит в него курсор; набор виден сразу — выделенное число или подчёркнутый набор (027, 029). */
   fieldHtml(x: Field, bare = false): string {
     const on = this.app.edit.key === x.key && !this.app.calc.on; let v = x.value === null ? '' : fmtNum(x.value);
-    if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
-    else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
+    if (on) v = this.editHtml(v);
     const held = !!x.step && this.app.held.has(x.key);              // число шага держит шаг (055)
-    const by = !on && !bare && (x.state === 'field' || x.state === 'head') ? `<small class="by">${x.state === 'head' ? 'вертикаль' : 'поле'}</small>` : '';
+    const untouched = !on || (this.app.edit.sel && !this.app.edit.typed);   // откуда число — видно, пока не начал его править
+    const by = untouched && !bare && (x.state === 'field' || x.state === 'head') ? `<small class="by">${x.state === 'head' ? 'вертикаль' : 'поле'}</small>` : '';
     const cls = `fld${on ? ' on' : ''}${held ? ' held' : ''}${x.state ? ` ${x.state}` : ''}`;
     if (x.axis !== undefined && x.state) return this.togRow(`data-act="req" data-axis="${x.axis}" title="Запрос: эту ось мерю (касание — поставить или снять)"`, this.dotHtml(x.axis, x.state), x.label,
       `<button class="${cls}" data-act="focus" data-key="${x.key}"><span class="pv">${by}${v}</span></button>`);
     return `<button class="vrow ${cls}" data-act="focus" data-key="${x.key}"><span class="lbl">${x.label}${held ? ' <small class="m">держит</small>' : ''}</span><span class="pv">${by}${v}</span></button>`;
+  }
+  /**
+   * Число в поле с курсором: выделено целиком — набор заменит; набрано (или курсор снят стрелкой, касанием) — набор с
+   * мигающим курсором на своём месте. Набранное, даже совпав с прежним числом, остаётся набранным, не сереет.
+   */
+  editHtml(v: string): string {
+    const e = this.app.edit;
+    if (e.sel && e.input) return `<span class="sel">${e.input}</span>`;
+    if (!e.typed && !e.dirty) return e.sel ? v : `<i class="caret"></i>${v}`;   // пустое и не тронуто: серое число поля, курсор перед ним
+    return `<span class="typing">${e.input.slice(0, e.pos)}<i class="caret"></i>${e.input.slice(e.pos)}</span>`;
   }
   /** Только число поля, без подписи (справа в строке с кружком); bare — и без пометки «поле», «вертикаль» (серое и так видно). */
   valHtml(x: Field, bare = false): string { const h = this.fieldHtml({ ...x, axis: undefined }, bare); return h.replace(/<span class="lbl">[\s\S]*?<\/span>(?=<span class="pv">)/, '').replace('class="vrow ', 'class="'); }
@@ -197,8 +207,7 @@ export class Panel {
   /** Ячейка вертикали (099): число; своё — чёрное, от шапки и от поля — серое, ждёт — серое в рамке; набор — как в поле. */
   cellHtml(x: Field): string {
     const on = this.app.edit.key === x.key && !this.app.calc.on; let v = x.value === null ? '' : fmtNum(x.value);
-    if (on && this.app.edit.sel && this.app.edit.input) v = `<span class="sel">${this.app.edit.input}</span>`;
-    else if (on && this.app.edit.dirty) v = `<span class="typing">${this.app.edit.input || '&nbsp;&nbsp;'}</span>`;
+    if (on) v = this.editHtml(v);
     else if (!on && x.value === null && x.key.startsWith('ch')) v = '<small class="by">всем</small>';   // пустое число всем — подписано
     return `<button class="fld cell${on ? ' on' : ''}${x.state ? ` ${x.state}` : ''}${x.key.startsWith('ch') ? ' head0' : ''}" data-act="focus" data-key="${x.key}"><span class="pv">${v}</span></button>`;
   }

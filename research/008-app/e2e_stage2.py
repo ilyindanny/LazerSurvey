@@ -1,6 +1,11 @@
 """Этап 2: стена змейкой, высота стены, грань — выбор, вид по грани, затянуть, удалить. Сервер разработки на 5173."""
 import sys, json
 from playwright.sync_api import sync_playwright
+def focus(pg, key, sel, prefix=False, how='click'):
+    """Поле в фокусе с выделенным числом — набор и так заменит его (курсор виден всегда, 121); касание поставило бы курсор у цифр."""
+    k = pg.evaluate('window.__app.edit.key') or ''
+    if (k.startswith(key) if prefix else k == key) and pg.evaluate('window.__app.edit.sel || window.__app.edit.input === ""'): return
+    getattr(pg, how)(sel)
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
@@ -31,7 +36,7 @@ with sync_playwright() as p:
     check(S("[...window.__app.sel][0]?.startsWith('f:')"), 'касание стены в 3D выбирает грань')
     check('Стена' in pg.inner_text('#props') and pg.inner_text('button.fld[data-key^="wall:"] .pv') == '2900', 'в меню — стена и её высота')
     pg.screenshot(path=f'{OUT}/s2_3d.png')
-    pg.click('button.fld[data-key^="wall:"]'); pg.keyboard.type('3000'); pg.keyboard.press('Enter')
+    focus(pg, 'wall:', 'button.fld[data-key^="wall:"]', True, 'click'); pg.keyboard.type('3000'); pg.keyboard.press('Enter')
     tops = S("[...window.__app.sc.nodes.keys()].filter(id => window.__v(id)[2] === 3000).length")
     check(tops == 4, 'вся змейка поднялась до 3000')
     pg.keyboard.press('Meta+z'); check(S("[...window.__app.sc.nodes.keys()].filter(id => window.__v(id)[2] === 2900).length") == 4, 'отмена возвращает высоту')
