@@ -13,11 +13,16 @@ FACES = """(loops) => { const a = window.__app, sc = a.sc, f = a.frame(); const 
   a.change(() => { for (const L of loops) { const n = L.map(V); n.forEach((x, i) => sc.line(x, n[(i + 1) % n.length])); ids.push(sc.face(n)); } }); return ids; }"""
 with sync_playwright() as p:
     b = p.chromium.launch()
-    ctx = b.new_context(viewport={'width': 1366, 'height': 900}, has_touch=True)
-    pg = ctx.new_page(); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+    pg = None; errors = []
     S = lambda js, arg=None: pg.evaluate(js, arg)
-    pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
-    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    def fresh():
+        # чистый лист — в новом окружении браузера, со своим пустым хранилищем: стирать базу из страницы, которая сама её
+        # держит открытой, и тут же перезагружать — ненадёжно (старый чертёж мог остаться)
+        global pg
+        if pg: pg.context.close()
+        pg = b.new_context(viewport={'width': 1366, 'height': 900}, has_touch=True).new_page(); pg.on('pageerror', lambda e: errors.append(str(e)))
+        pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app'); S(INSTALL)
+    fresh()
     at = lambda q: S(f"window.__scr({json.dumps(q)})")
     def center(q, s): S(f"(() => {{ const a = window.__app; a.cam.s = {s}; const B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = 500 - a.cam.s*d(q, B.r); a.cam.cy = 450 + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
     node_at = lambda q: S(f"[...window.__app.sc.nodes.keys()].find(id => JSON.stringify(window.__v(id)) === JSON.stringify({json.dumps(q)})) || null")
@@ -68,7 +73,7 @@ with sync_playwright() as p:
     x, y = at([4000, -3000, 0]); pg.mouse.dblclick(x, y)
     check(S("window.__app.z.walls.length") == walls0 and node_at([4000, -3000, 0]) is not None, 'в 3D точка на нижней линии стены — на кромке, стена ровная')
     # --- случай автора (065): сбоку на ребре угла — точка на 2400 двойным касанием, верхний угол — к балке; точка стоит ---
-    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    fresh()
     pg.click('button[data-tool="wall"]'); center([0, -400, 0], 0.2)
     for q in ([0, -750, 0], [0, 0, 0], [2000, 0, 0]): x, y = at(q); pg.mouse.click(x, y)
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')

@@ -14,10 +14,16 @@ ok = []
 def check(c, w): ok.append(bool(c)); print(('ok   ' if c else 'FAIL ') + w)
 INSTALL = open(__file__.replace('e2e_vector.py', 'e2e_lines.py')).read().split('INSTALL = """')[1].split('"""')[0]
 with sync_playwright() as p:
-    b = p.chromium.launch(); pg = b.new_page(viewport={'width': 1366, 'height': 900}); errors = []; pg.on('pageerror', lambda e: errors.append(str(e)))
+    b = p.chromium.launch(); pg = None; errors = []
     S = lambda js: pg.evaluate(js)
-    pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app')
-    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    def fresh():
+        # чистый лист — в новом окружении браузера, со своим пустым хранилищем: стирать базу из страницы, которая сама её
+        # держит открытой, и тут же перезагружать — ненадёжно (старый чертёж мог остаться)
+        global pg
+        if pg: pg.context.close()
+        pg = b.new_page(viewport={'width': 1366, 'height': 900}); pg.on('pageerror', lambda e: errors.append(str(e)))
+        pg.goto('http://localhost:5173/'); pg.wait_for_function('window.__app'); S(INSTALL)
+    fresh()
     at = lambda q: S(f"window.__scr({json.dumps(q)})")
     def center(q, s): S(f"(() => {{ const a = window.__app; a.cam.s = {s}; const B = a.B(), q = {json.dumps(q)}; const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; a.cam.cx = a.cam.px - a.cam.s*d(q, B.r); a.cam.cy = a.cam.py + a.cam.s*d(q, B.u); a.cam.fd = d(q, B.f); a.render(); }})()")
     def click(q): x, y = at(q); pg.mouse.click(x, y)
@@ -160,7 +166,7 @@ with sync_playwright() as p:
     check(corner and S(f"window.__app.sc.nodes.has('{RB}')"), 'угол стены в образмерке не удаляется — только его замеры')
 
     # гнутая стена на плане: вектор от точки на высоте 1000 — цель на поверхности стены на той же высоте
-    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    fresh()
     pg.click('button[data-tool="wall"]'); center([0, -1000, 0], 0.15)
     for q in ([-1500, 0, 0], [-1500, -2000, 0], [1500, -2000, 0], [1500, 0, 0]): click(q)
     pg.keyboard.press('Escape'); pg.keyboard.press('Escape')
@@ -185,7 +191,7 @@ with sync_playwright() as p:
     check(vt and S(f"window.__app.sc.faces.get('{front}').inner.includes('{vt}')") and abs(v_of(vt)[2] - 1000) < 0.5, f'цель — точка гнутой стены на высоте 1000: {v_of(vt) if vt else None}')
 
     # 3D (091, 092): цель вектора тянешь по стене — липнет к горизонту источника (лазер в другом конце)
-    S("localStorage.clear(); indexedDB.deleteDatabase('laser-survey-app')"); pg.reload(); pg.wait_for_function('window.__app'); S(INSTALL)
+    fresh()
     ids = S("""(() => { const a = window.__app; let r = {}; a.change(() => { const s = a.sc;
       const R = s.room([[1500, -1800], [4000, -1800], [4000, 1800], [1500, 1800]], 2700, { closed: false, floor: false, ceiling: false });
       const src = s.pointOnFace(R.walls[0], 1200, 1300), tgt = s.pointOnFace(R.walls[1], 1800, 1800); s.vector(src, tgt, 1, null); r = { src, tgt }; }); return r; })()""")
@@ -194,11 +200,18 @@ with sync_playwright() as p:
       const d = (v, w) => v[0]*w[0]+v[1]*w[1]+v[2]*w[2]; return window.__scr([d(r, f.x), d(r, f.y), d(r, f.z)]); }})()""")
     t0 = S(f"window.__app.sc.p('{ids['tgt']}')"); hs = S(f"window.__app.sc.p('{ids['src']}')")[2]
     a0, a1 = scr3(t0), scr3([t0[0], t0[1] + 200, hs + 25])
-    pg.mouse.move(a0[0], a0[1]); pg.mouse.down()
+    # на Маке шаг изредка не проходит (цель стоит), здесь не повторяется: при отказе — что было под пальцем и что делал жест
+    why = {'точек': S("window.__app.sc.nodes.size"), 'под пальцем': S(f"window.__app.slideAt({a0[0]}, {a0[1]})"), 'цель': ids['tgt'],
+           'элемент': S(f"(() => {{ const e = document.elementFromPoint({a0[0]}, {a0[1]}); return e ? e.tagName + '#' + e.id : null; }})()")}
+    S("window.__moves = 0; window.__app.canvas.addEventListener('pointermove', () => window.__moves++)")
+    pg.mouse.move(a0[0], a0[1]); pg.mouse.down(); why['жест'] = S("window.__app.input.gesture?.kind ?? null")
     for k in range(1, 9): pg.mouse.move(a0[0] + (a1[0] - a0[0]) * k / 8, a0[1] + (a1[1] - a0[1]) * k / 8)
+    why['после движения'] = S("(() => { const g = window.__app.input.gesture; return g ? { kind: g.kind, moved: g.moved, held: g.held ?? null } : null; })()")
+    why['движений'] = S("window.__moves"); why['до отпускания'] = S(f"window.__app.sc.p('{ids['tgt']}')")
     lit = S("(() => { const s = window.__app.snap; return !!s && (s.horizon || []).length > 0 && (s.beams || []).length > 0; })()")
     pg.mouse.up(); t1 = S(f"window.__app.sc.p('{ids['tgt']}')")
-    check(lit and abs(t1[2] - hs) < 1e-6 and abs(t1[0] - t0[0]) < 1e-6, f'цель тянешь по стене — видно горизонт и точки осей источника, липнет к горизонту: {t1}')
+    good = lit and abs(t1[2] - hs) < 1e-6 and abs(t1[0] - t0[0]) < 1e-6
+    check(good, f'цель тянешь по стене — видно горизонт и точки осей источника, липнет к горизонту: {t1}' + ('' if good else f' {why} подсветка {lit}'))
 
     # не дотягивается, и мешают числа (088): вектор красный, в сообщении сказано
     red = S("""(() => { const a = window.__app; let id = '';

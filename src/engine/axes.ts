@@ -116,6 +116,53 @@ function sailWeights(P: [number, number][], sh: Sail, q: [number, number]): { w:
   return { w: out, inside: false };
 }
 
+/** Ключ ребра между точками i и j (в любом порядке). */
+const ek = (i: number, j: number) => (i < j ? `${i}|${j}` : `${j}|${i}`);
+/** Контур плиты — рёбра её граней, у которых нет соседа в плите, одним обходом; не обходится одним — обходы граней. */
+function outlineOf(loops: number[][]): number[][] {
+  const cnt = new Map<string, [number, number, number]>();
+  for (const lp of loops) lp.forEach((i, m) => { const j = lp[(m + 1) % lp.length]!, k = ek(i, j); const c = cnt.get(k); cnt.set(k, c ? [c[0], c[1], c[2] + 1] : [i, j, 1]); });
+  const nb = new Map<number, number[]>(); for (const [i, j, c] of cnt.values()) if (c === 1) { nb.set(i, [...(nb.get(i) ?? []), j]); nb.set(j, [...(nb.get(j) ?? []), i]); }
+  if (![...nb.values()].every(v => v.length === 2) || !nb.size) return loops;
+  const start = nb.keys().next().value!, lp = [start]; let prev = start, at0 = nb.get(start)![0]!;
+  while (at0 !== start && lp.length <= nb.size) { lp.push(at0); const nx = nb.get(at0)!.find(x => x !== prev)!; prev = at0; at0 = nx; }
+  return lp.length === nb.size ? [lp] : loops;
+}
+/** Прогиб плиты к её числам внутри (114; числа на контуре — не прогиб, они ставят плиту): треугольники через углы
+ *  контура и эти числа (точки на прямом ребре контура — не углы: треугольники идут мимо них); rim — точки контура: на
+ *  нём прогиба нет. q — место точки на плите. */
+type Dent = { tris: [number, number, number][]; rim: Set<number> };
+function dentMesh(loops: number[][], dents: number[], q: (i: number) => [number, number]): Dent {
+  const rim = new Set<number>();
+  const tris = !dents.length ? [] : outlineOf(loops).flatMap(full => {
+    for (const i of full) rim.add(i);
+    const keep = [...full];
+    for (let ch = true; ch && keep.length > 3;) { ch = false;
+      for (let m = 0; m < keep.length && keep.length > 3; m++) {
+        const i = keep[m]!, A = q(keep[(m + keep.length - 1) % keep.length]!), B = q(keep[(m + 1) % keep.length]!), P = q(i), L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+        if (L < 1e-9 || Math.abs((B[0] - A[0]) * (P[1] - A[1]) - (B[1] - A[1]) * (P[0] - A[0])) / L > SAME_MM) continue;
+        keep.splice(m, 1); ch = true; m--;
+      }
+    }
+    const poly = keep.map(q), inner = dents.filter(k => inPolygon(q(k), poly)), ids = [...keep, ...inner];
+    return dents.some(k => ids.includes(k)) ? triangulate(poly, inner.map(q)).map(t => t.map(x => ids[x]!) as [number, number, number]) : [];
+  });
+  return { tris, rim };
+}
+/** Прогиб в точке i по прогибам чисел val: у числа — его; на контуре — ноль; внутри — по треугольнику (места — pos). */
+function dentValue(m: Dent, val: Map<number, number>, pos: (i: number) => [number, number]): (i: number) => number {
+  return (i: number) => {
+    if (val.has(i) || !m.tris.length || m.rim.has(i)) return val.get(i) ?? 0;
+    const q = pos(i);
+    for (const [x, y, z] of m.tris) {
+      const A = pos(x), B = pos(y), C = pos(z), ar = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); if (Math.abs(ar) < 1e-12) continue;
+      const u = ((B[0] - q[0]) * (C[1] - q[1]) - (B[1] - q[1]) * (C[0] - q[0])) / ar, v = ((C[0] - q[0]) * (A[1] - q[1]) - (C[1] - q[1]) * (A[0] - q[0])) / ar;
+      if (u >= -1e-9 && v >= -1e-9 && 1 - u - v >= -1e-9) return u * (val.get(x) ?? 0) + v * (val.get(y) ?? 0) + (1 - u - v) * (val.get(z) ?? 0);
+    }
+    return 0;
+  };
+}
+
 /** Вектор для растяжки: от узла к узлу, ось, длина. */
 export interface AxesVector { id: string; from: string; to: string; axis: Axis; length: number }
 
@@ -187,7 +234,7 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       for (const i of f.inner) if (!P.inner.includes(i)) P.inner.push(i);
     });
     for (const P of plates.values()) P.inner = P.inner.filter(i => !P.ring.includes(i));
-    const ek = (i: number, j: number) => (i < j ? `${i}|${j}` : `${j}|${i}`), x0 = (i: number) => p0(i)[a]!;
+    const x0 = (i: number) => p0(i)[a]!;
     // уровни срезов: у грани — её замеренные точки (углы, точки на рёбрах, свои точки внутри) и луч; дальше — по общим рёбрам
     const levels: number[] = [], lvOf = (x: number) => { let k = levels.findIndex(v => Math.abs(v - x) <= SAME_MM); if (k < 0) { levels.push(x); k = levels.length - 1; } return k; };
     const mine = (f: typeof g.faces[number]) => [...f.loop, ...f.inner.filter(i => !(thing(i) && tf(i) !== tf(f.loop[0]!)))];
@@ -304,47 +351,11 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
       // поверхность: S = как нарисована (D) + отклонения заданных точек от неё, по их долям; vn — значения сейчас
       const sh = shapeOf(P0), vn = [...base.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)];
       const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = sailWeights(Pt, sh, q); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
-      // прогиб к числам внутри: по треугольникам контура плиты и этих чисел; контур — по его углам (точки на прямом ребре
-      // прогиб не держат: они на ребре между соседними); на контуре — ноль
-      const edgeOf = new Map<number, [number, number, number]>();                       // точка ребра — между какими и где
-      const outline = (): number[][] => {                                              // контур плиты: рёбра одной грани
-        const cnt = new Map<string, [number, number, number]>();
-        for (const lp of Pl.loops) lp.forEach((i, m) => { const j = lp[(m + 1) % lp.length]!, k = ek(i, j); const c = cnt.get(k); cnt.set(k, c ? [c[0], c[1], c[2] + 1] : [i, j, 1]); });
-        const nb = new Map<number, number[]>(); for (const [i, j, c] of cnt.values()) if (c === 1) { nb.set(i, [...(nb.get(i) ?? []), j]); nb.set(j, [...(nb.get(j) ?? []), i]); }
-        if (![...nb.values()].every(v => v.length === 2) || !nb.size) return Pl.loops;
-        const start = nb.keys().next().value!, lp = [start]; let prev = start, at0 = nb.get(start)![0]!;
-        while (at0 !== start && lp.length <= nb.size) { lp.push(at0); const nx = nb.get(at0)!.find(x => x !== prev)!; prev = at0; at0 = nx; }
-        return lp.length === nb.size ? [lp] : Pl.loops;
-      };
-      const tris = !dents.length ? [] : outline().flatMap(full => {
-        const q = (i: number) => two(p0(i)), keep = [...full];
-        for (let ch = true; ch && keep.length > 3;) { ch = false;
-          for (let m = 0; m < keep.length && keep.length > 3; m++) {
-            const i = keep[m]!, A = q(keep[(m + keep.length - 1) % keep.length]!), B = q(keep[(m + 1) % keep.length]!), P = q(i), L = Math.hypot(B[0] - A[0], B[1] - A[1]);
-            if (dents.includes(i) || L < 1e-9 || Math.abs((B[0] - A[0]) * (P[1] - A[1]) - (B[1] - A[1]) * (P[0] - A[0])) / L > SAME_MM) continue;
-            keep.splice(m, 1); ch = true; m--;
-          }
-        }
-        full.forEach((i, m) => { if (keep.includes(i)) return;                         // на ребре между ближайшими оставшимися
-          let x = m, y = m; do x = (x + full.length - 1) % full.length; while (!keep.includes(full[x]!)); do y = (y + 1) % full.length; while (!keep.includes(full[y]!));
-          const A = q(full[x]!), B = q(full[y]!), P = q(i), L2 = (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2;
-          edgeOf.set(i, [full[x]!, full[y]!, L2 > 1e-12 ? ((P[0] - A[0]) * (B[0] - A[0]) + (P[1] - A[1]) * (B[1] - A[1])) / L2 : 0]); });
-        const poly = keep.map(q), inner = dents.filter(k => !full.includes(k) && inPolygon(q(k), poly)), ids = [...keep, ...inner];
-        return dents.some(k => ids.includes(k)) ? triangulate(poly, inner.map(q)).map(t => t.map(x => ids[x]!) as [number, number, number]) : [];
-      });
+      // прогиб к числам внутри (dentMesh): сколько число уводит свою точку от паруса — у числа; к контуру сходит на нет
+      const mesh = dentMesh(Pl.loops, dents, i => two(p0(i)));
       const dentAt = (now: boolean) => {
-        const pos = (i: number) => two(now ? cur(i) : p0(i)), val = new Map(dents.map(k => [k, (now ? x0(k) + fixedOf(k)! : x0(k)) - S(now ? Pn : P0, now ? vn : v0, pos(k)).s]));
-        return (i: number) => {
-          if (val.has(i) || !tris.length) return val.get(i) ?? 0;
-          const e = edgeOf.get(i); if (e) return (1 - e[2]) * (val.get(e[0]) ?? 0) + e[2] * (val.get(e[1]) ?? 0);
-          const q = pos(i);
-          for (const [x, y, z] of tris) {
-            const A = pos(x), B = pos(y), C = pos(z), ar = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); if (Math.abs(ar) < 1e-12) continue;
-            const u = ((B[0] - q[0]) * (C[1] - q[1]) - (B[1] - q[1]) * (C[0] - q[0])) / ar, v = ((C[0] - q[0]) * (A[1] - q[1]) - (C[1] - q[1]) * (A[0] - q[0])) / ar;
-            if (u >= -1e-9 && v >= -1e-9 && 1 - u - v >= -1e-9) return u * (val.get(x) ?? 0) + v * (val.get(y) ?? 0) + (1 - u - v) * (val.get(z) ?? 0);
-          }
-          return 0;
-        };
+        const pos = (i: number) => two(now ? cur(i) : p0(i));
+        return dentValue(mesh, new Map(dents.map(k => [k, (now ? x0(k) + fixedOf(k)! : x0(k)) - S(now ? Pn : P0, now ? vn : v0, pos(k)).s])), pos);
       };
       const dn = dentAt(true), d0 = dentAt(false);
       for (const i of deps) {
