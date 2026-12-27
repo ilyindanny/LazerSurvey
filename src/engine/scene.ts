@@ -51,7 +51,7 @@ export type Relation = { kind: 'on'; a: string; from: string; to: string; d: num
 /** Замеры автора. */
 export type Meas =
   | { kind: 'coord'; id: string; node: string; axis: Axis; value: number; col?: string }   // col — число от шапки вертикали (099)
-  | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean; grp?: string; head?: boolean; off?: V3 };   // grp, head — во всю вертикаль (100); off — на рожках (101)
+  | { kind: 'vector'; id: string; from: string; to: string; length: number | null; axis: Axis; setter?: boolean; grp?: string; head?: boolean; off?: V3; since?: number };   // grp, head — во всю вертикаль (100); off — на рожках (101); since — когда ввели длину (порядок ввода, 118)
 
 /**
  * Ноль автора (решение 069) — только знак вида, не точка чертежа: at — где он в системе лазера, angle — поворот вида
@@ -122,6 +122,12 @@ export class Scene {
   private seq = 0;
 
   newId(p: string): string { return `${p}${++this.seq}`; }
+  /** Длина вектора (118): от пустой к числу — отметка порядка ввода (since), к пустой — отметка уходит; та же нумерация,
+   *  что у новых чисел, — «первое число» считается по порядку ввода, а не по тому, когда вектор нарисовали. */
+  lengthOf(m: Extract<Meas, { kind: 'vector' }>, length: number | null): void {
+    if (length === null) delete m.since; else if (m.length === null) m.since = ++this.seq;
+    m.length = length;
+  }
 
   clone(): Scene {
     const s = new Scene();
@@ -344,7 +350,7 @@ export class Scene {
     for (const g of [...this.vcols.values()]) { g.pairs = g.pairs.filter(id => this.meas.some(m => m.id === id)); if (!g.pairs.length) this.vcols.delete(g.id); }
     for (const g of this.vcols.values()) for (const id of g.pairs) {
       const m = this.meas.find(x => x.id === id); if (!m || m.kind !== 'vector') continue;
-      if (g.head !== null && (m.length === null || m.head)) { m.length = g.head; m.head = true; } else if (g.head === null && m.head) { m.length = null; delete m.head; }
+      if (g.head !== null && (m.length === null || m.head)) { this.lengthOf(m, g.head); m.head = true; } else if (g.head === null && m.head) { this.lengthOf(m, null); delete m.head; }
     }
     for (const [k, w] of want) {
       const [id, ax] = k.split('|') as [string, string], a = Number(ax) as Axis;
@@ -380,7 +386,7 @@ export class Scene {
   vector(from: string, to: string, axis: Axis, length: number | null, opts: { id?: string; setter?: boolean } = {}): string {
     const mid = opts.id ?? this.newId('v'); this.meas.push({ kind: 'vector', id: mid, from, to, length, axis, setter: opts.setter }); return mid;
   }
-  setLength(id: string, length: number | null): void { const m = this.meas.find(x => x.id === id); if (m && m.kind === 'vector') m.length = length; }
+  setLength(id: string, length: number | null): void { const m = this.meas.find(x => x.id === id); if (m && m.kind === 'vector') this.lengthOf(m, length); }
 }
 
 

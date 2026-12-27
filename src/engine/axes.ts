@@ -223,7 +223,9 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
   for (const m of sc.meas) if (m.kind === 'coord' && (setters ? setters.has(m.id) : true)) { const i = g.nodeVert.get(m.node); if (i !== undefined && (setters || !coords[m.axis]!.has(i))) coords[m.axis]!.set(i, m.value); }
   // порядок ввода: какое число по оси пришло к узлу первым (на контуре чисел нет — первое ставит плиту целиком, 114)
   const rank = [0, 1, 2].map(() => new Map<number, number>());
-  sc.meas.forEach((m, k) => { const i = g.nodeVert.get(m.kind === 'coord' ? m.node : m.to); if (i !== undefined) for (const b of m.kind === 'coord' ? [m.axis] : [0, 1, 2] as Axis[]) if (!rank[b]!.has(i)) rank[b]!.set(i, k); });
+  // порядок ввода (114, 118): число — когда поставлено (номер в его имени), длина вектора — когда введена (since)
+  const when = (m: (typeof sc.meas)[number]) => (m.kind === 'vector' ? (m.length === null ? Infinity : m.since ?? (Number(m.id.slice(1)) || 0)) : Number(m.id.slice(1)) || 0);
+  for (const m of sc.meas) { const i = g.nodeVert.get(m.kind === 'coord' ? m.node : m.to), t = when(m); if (i !== undefined) for (const b of m.kind === 'coord' ? [m.axis] : [0, 1, 2] as Axis[]) if (t < (rank[b]!.get(i) ?? Infinity)) rank[b]!.set(i, t); }
   const on = new Map<number, { from: number; to: number }>();
   for (const r of sc.rels) if (r.kind === 'on') { const a = g.nodeVert.get(r.a), f = g.nodeVert.get(r.from), t = g.nodeVert.get(r.to); if (a !== undefined && f !== undefined && t !== undefined) on.set(a, { from: f, to: t }); }
   // предмет — кусок (рёбра граней, линии, точки на линиях), касающийся грани другого куска своими точками
@@ -570,9 +572,17 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
         return pin;
       };
       const only = (skip: Set<number>) => new Map([...lk].filter(([f, l]) => !l.pull && !skip.has(f)));
-      for (const n of roots) {
-        const sk = desc(n); sk.add(n);
-        at0.set(n, p0(n)[a]! + solveAxis(a, pins(sk), only(sk)).d[n]!);
+      // ведущие одного жёсткого куска (связаны рёбрами без протяжённости по оси — вертикаль, стена поперёк оси) едут
+      // вместе — и ставятся вместе, без ведомых их всех: держать друг друга там, где стояли, им не за что (118)
+      const rp = [...Array(N).keys()], rf = (x: number): number => (rp[x] === x ? x : (rp[x] = rf(rp[x]!)));
+      const tie = (i: number, j: number) => { if (Math.abs(p0(i)[a]! - p0(j)[a]!) < SAME_MM) rp[rf(i)] = rf(j); };
+      for (const f of g.faces) f.loop.forEach((i, k) => tie(i, f.loop[(k + 1) % f.loop.length]!));
+      for (const l of g.freeLines) tie(l.a, l.b);
+      for (const [x, o] of on) { tie(x, o.from); tie(x, o.to); }
+      const groups = new Map<number, number[]>(); for (const n of roots) { const r = rf(n); if (!groups.has(r)) groups.set(r, []); groups.get(r)!.push(n); }
+      for (const G of groups.values()) {
+        const sk = new Set<number>(G); for (const n of G) desc(n, sk);
+        const d = solveAxis(a, pins(sk), only(sk)).d; for (const n of G) at0.set(n, p0(n)[a]! + d[n]!);
       }
       const r = solveAxis(a, pins(new Set()), only(new Set())); stopsBy[a] = r.stops;
       g.verts.forEach((_, i) => { const x = p0(i)[a]! + r.d[i]!; change = Math.max(change, Math.abs(x - P[i]![a]!)); P[i]![a] = x; });

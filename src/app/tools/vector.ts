@@ -112,7 +112,7 @@ export const vectorTool: Tool = {
 export function patchVector(sc: Scene, id: string, p: { length?: number | null; axis?: 0 | 1 | 2; setter?: boolean }): string | void {
   const m = vecOf(sc, id); if (!m) return 'Вектора уже нет';
   if (p.length !== undefined && p.length !== null && p.length <= 0) return 'Длина больше нуля';
-  if (p.length !== undefined) { m.length = p.length; delete m.head; }           // своя длина — не от шапки (100)
+  if (p.length !== undefined) { sc.lengthOf(m, p.length); delete m.head; }     // своя длина — не от шапки (100)
   if (p.axis !== undefined) m.axis = p.axis;
   if (p.setter !== undefined) m.setter = p.setter;
 }
