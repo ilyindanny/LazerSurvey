@@ -3,6 +3,7 @@
 import { flatness, SAME_MM, Scene, type Axis } from '../../src/engine/scene.ts';
 import type { V3 } from '../../src/engine/vec.ts';
 import { solveAxes } from '../../src/engine/axes.ts';
+import { solve as solveAll } from '../../src/engine/solve.ts';
 import { room as fuzzRoom } from './rooms.ts';
 import { readFileSync } from 'node:fs';
 import { zoneFromText } from '../../src/app/doc.ts';
@@ -257,6 +258,23 @@ for (const kind of ['одна стена', 'с боковой', 'закрыта�
   step(t => t.coord('n2212', 0, -300));
   step(t => t.coord('n2212', 0, -310));
   row('18. стену отвернули, потом уточнили угол по b: края балки на стене', 'отход от плоскости стены, мм', 0.01, worst);
+}
+// 19. случай автора (2026-12-27): правая стена с вырезом под балку, векторы от левой стены. Число в центре стены держит
+//     свою точку, но контур не держит: число на краю стены (середина вертикали или угол) по-прежнему ставит и
+//     поворачивает её целиком, центр остаётся на своём числе. Вне стены ничего не едет
+for (const [title, first, last] of [['средние точки вертикалей', 'v698', 'v675'], ['углы', 'v697', 'v674']] as const) {
+  const s0 = zoneFromText(JSON.parse(readFileSync(new URL('./author-2026-12-27-center.json', import.meta.url), 'utf8')).object.zones[0].doc)!.sc;
+  const near = ['n634', 'n672', 'n648'], far = ['n640', 'n688', 'n690', 'n642'], wall = [...near, ...far, 'n651', 'n660', 'n712'];
+  for (const id of wall) s0.nodes.get(id)!.p[1] = 1000;
+  for (const m of s0.meas) if (m.kind === 'vector') m.length = null;
+  let s = s0, out = 0;
+  const L = (id: string, v: number) => { const was = new Map([...s.nodes].map(([k, n]) => [k, [...n.p]])); const m = s.meas.find(m => m.id === id); if (m?.kind === 'vector') m.length = v; s = solveAll(s).scene;
+    for (const [k, n] of s.nodes) if (!wall.includes(k)) out = Math.max(out, ...[0, 1, 2].map(a => Math.abs(n.p[a]! - was.get(k)![a]!))); };
+  const spread = (ids: string[]) => Math.max(...ids.map(id => s.p(id)[1])) - Math.min(...ids.map(id => s.p(id)[1]));
+  L(first, 1200); L('v713', 1100); L(last, 1000);                                           // дальняя 1100, центр 1000, ближняя 900
+  row(`19. ${title}: центр держит своё, а стена по краю развернулась целиком`, 'разброс по вертикали, мм', 1e-6, Math.max(spread(near), spread(far)));
+  row(`19. … ${title}: вертикали на своих числах, центр на своём`, 'отход, мм', 1e-6, Math.max(Math.abs(s.p('n672')[1] - 900), Math.abs(s.p('n688')[1] - 1100), Math.abs(s.p('n712')[1] - 1000)));
+  row(`19. … ${title}: вне стены ничего не сдвинулось`, 'наибольший сдвиг, мм', 0, out);
 }
 // 9. случайные комнаты: оси не мешают друг другу; повторный пересчёт ничего не меняет; за луч — никто
 {

@@ -137,6 +137,9 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
   const g = graphOf(sc), N = g.verts.length, p0 = (i: number) => g.verts[i]!.p0, side = (i: number, a: Axis) => sideOf(sc.nodes.get(g.verts[i]!.node)!, a);
   const coords = [0, 1, 2].map(() => new Map<number, number>()), hold = new Set([...held].map(n => g.nodeVert.get(n)).filter((i): i is number => i !== undefined));
   for (const m of sc.meas) if (m.kind === 'coord' && (setters ? setters.has(m.id) : true)) { const i = g.nodeVert.get(m.node); if (i !== undefined && (setters || !coords[m.axis]!.has(i))) coords[m.axis]!.set(i, m.value); }
+  // порядок ввода: какое число по оси пришло к узлу первым (на контуре чисел нет — первое ставит плиту целиком, 114)
+  const rank = [0, 1, 2].map(() => new Map<number, number>());
+  sc.meas.forEach((m, k) => { const i = g.nodeVert.get(m.kind === 'coord' ? m.node : m.to); if (i !== undefined) for (const b of m.kind === 'coord' ? [m.axis] : [0, 1, 2] as Axis[]) if (!rank[b]!.has(i)) rank[b]!.set(i, k); });
   const on = new Map<number, { from: number; to: number }>();
   for (const r of sc.rels) if (r.kind === 'on') { const a = g.nodeVert.get(r.a), f = g.nodeVert.get(r.from), t = g.nodeVert.get(r.to); if (a !== undefined && f !== undefined && t !== undefined) on.set(a, { from: f, to: t }); }
   // предмет — кусок (рёбра граней, линии, точки на линиях), касающийся грани другого куска своими точками
@@ -281,27 +284,74 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     const stops = new Set<number>(), d = new Array<number>(NN).fill(0);
     for (let pass = 0; pass < 8; pass++) {
     const fixedOf = (i: number): number | undefined => { const v = pinned(i); if (v !== undefined) return v - at(i)[a]!; if (stops.has(i)) return -at(i)[a]!; return Math.abs(at(i)[a]!) < SAME_MM && (i >= N || side(i, a) === 0) ? 0 : undefined; };   // на луче — на нём; помнит сторону — её держит упор
-    // плита (112) — поверхность через её числа (и луч, и упор — как число): между ними натянута через них, за крайними —
-    // едет как край, наклон, которого числа не дают, — как нарисована. Точки плиты без числа поверхность не меняют и
-    // стоят на ней там, где они сейчас по двум другим осям. Плита без чисел — как нарисована: её двигает оболочка
-    const dep = new Map<number, { off: number; w: [number, number][] }[]>();
+    // плита (114) — поверхность через числа на её контуре (углы и точки рёбер; и луч, и упор — как число): между ними
+    // натянута через них, за крайними — едет как край, наклон, которого числа не дают, — как нарисована. Числа внутри
+    // плиты контур не держат: каждое держит свою точку, плита прогибается к нему, к контуру прогиб сходит на нет. На
+    // контуре чисел нет — первое число ставит плиту целиком. Точки плиты без числа поверхность не меняют и стоят на ней
+    // там, где они сейчас по двум другим осям. Плита без чисел — как нарисована: её двигает оболочка
+    const dep = new Map<number, { off: number; w: [number, number][] }[]>(), rankOf = (i: number) => rank[a]!.get(i) ?? Infinity;
     for (const Pl of plates.values()) {
       const fr = Pl.fr, D = (q: [number, number]) => fr.o[a]! - (fr.n[ob]! * (q[0] - fr.o[ob]!) + fr.n[oc]! * (q[1] - fr.o[oc]!)) / fr.n[a]!;   // как нарисована
       const ray: { q0: [number, number]; qn: [number, number] }[] = [];                  // луч режет плиту — линия на нём стоит
       for (const lp of Pl.loops) lp.forEach((i, m) => { const j = lp[(m + 1) % lp.length]!, xi = x0(i), xj = x0(j);
         if ((xi < -SAME_MM && xj > SAME_MM) || (xi > SAME_MM && xj < -SAME_MM)) { const t = xi / (xi - xj), mid = (p: (k: number) => V3) => two([0, 1, 2].map(q => p(i)[q]! + t * (p(j)[q]! - p(i)[q]!)) as V3); ray.push({ q0: mid(p0), qn: mid(cur) }); } });
       const ns = [...Pl.ring, ...Pl.inner].filter(i => !slide.has(i)), nums = ns.filter(i => fixedOf(i) !== undefined), has = nums.length > 0 || ray.length > 0;
-      const defs = has ? nums : Pl.ring.filter(i => !slide.has(i)), deps = has ? ns.filter(i => fixedOf(i) === undefined) : Pl.inner.filter(i => !slide.has(i) && fixedOf(i) === undefined);
+      const corners = nums.filter(i => Pl.ring.includes(i));
+      const base = !has ? Pl.ring.filter(i => !slide.has(i)) : corners.length || ray.length ? corners : [nums.reduce((x, y) => (rankOf(y) < rankOf(x) ? y : x))];
+      const dents = has ? nums.filter(i => !base.includes(i)) : [], deps = has ? ns.filter(i => fixedOf(i) === undefined) : Pl.inner.filter(i => !slide.has(i) && fixedOf(i) === undefined);
       if (!deps.length) continue;
-      const P0 = [...defs.map(i => two(p0(i))), ...ray.map(r => r.q0)], Pn = [...defs.map(i => two(cur(i))), ...ray.map(r => r.qn)], v0 = [...defs.map(x0), ...ray.map(() => 0)];
+      const P0 = [...base.map(i => two(p0(i))), ...ray.map(r => r.q0)], Pn = [...base.map(i => two(cur(i))), ...ray.map(r => r.qn)], v0 = [...base.map(x0), ...ray.map(() => 0)];
       // поверхность: S = как нарисована (D) + отклонения заданных точек от неё, по их долям; vn — значения сейчас
-      const sh = shapeOf(P0), vn = [...defs.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)];
+      const sh = shapeOf(P0), vn = [...base.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)];
       const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = sailWeights(Pt, sh, q); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
+      // прогиб к числам внутри: по треугольникам контура плиты и этих чисел; контур — по его углам (точки на прямом ребре
+      // прогиб не держат: они на ребре между соседними); на контуре — ноль
+      const edgeOf = new Map<number, [number, number, number]>();                       // точка ребра — между какими и где
+      const outline = (): number[][] => {                                              // контур плиты: рёбра одной грани
+        const cnt = new Map<string, [number, number, number]>();
+        for (const lp of Pl.loops) lp.forEach((i, m) => { const j = lp[(m + 1) % lp.length]!, k = ek(i, j); const c = cnt.get(k); cnt.set(k, c ? [c[0], c[1], c[2] + 1] : [i, j, 1]); });
+        const nb = new Map<number, number[]>(); for (const [i, j, c] of cnt.values()) if (c === 1) { nb.set(i, [...(nb.get(i) ?? []), j]); nb.set(j, [...(nb.get(j) ?? []), i]); }
+        if (![...nb.values()].every(v => v.length === 2) || !nb.size) return Pl.loops;
+        const start = nb.keys().next().value!, lp = [start]; let prev = start, at0 = nb.get(start)![0]!;
+        while (at0 !== start && lp.length <= nb.size) { lp.push(at0); const nx = nb.get(at0)!.find(x => x !== prev)!; prev = at0; at0 = nx; }
+        return lp.length === nb.size ? [lp] : Pl.loops;
+      };
+      const tris = !dents.length ? [] : outline().flatMap(full => {
+        const q = (i: number) => two(p0(i)), keep = [...full];
+        for (let ch = true; ch && keep.length > 3;) { ch = false;
+          for (let m = 0; m < keep.length && keep.length > 3; m++) {
+            const i = keep[m]!, A = q(keep[(m + keep.length - 1) % keep.length]!), B = q(keep[(m + 1) % keep.length]!), P = q(i), L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+            if (dents.includes(i) || L < 1e-9 || Math.abs((B[0] - A[0]) * (P[1] - A[1]) - (B[1] - A[1]) * (P[0] - A[0])) / L > SAME_MM) continue;
+            keep.splice(m, 1); ch = true; m--;
+          }
+        }
+        full.forEach((i, m) => { if (keep.includes(i)) return;                         // на ребре между ближайшими оставшимися
+          let x = m, y = m; do x = (x + full.length - 1) % full.length; while (!keep.includes(full[x]!)); do y = (y + 1) % full.length; while (!keep.includes(full[y]!));
+          const A = q(full[x]!), B = q(full[y]!), P = q(i), L2 = (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2;
+          edgeOf.set(i, [full[x]!, full[y]!, L2 > 1e-12 ? ((P[0] - A[0]) * (B[0] - A[0]) + (P[1] - A[1]) * (B[1] - A[1])) / L2 : 0]); });
+        const poly = keep.map(q), inner = dents.filter(k => !full.includes(k) && inPolygon(q(k), poly)), ids = [...keep, ...inner];
+        return dents.some(k => ids.includes(k)) ? triangulate(poly, inner.map(q)).map(t => t.map(x => ids[x]!) as [number, number, number]) : [];
+      });
+      const dentAt = (now: boolean) => {
+        const pos = (i: number) => two(now ? cur(i) : p0(i)), val = new Map(dents.map(k => [k, (now ? x0(k) + fixedOf(k)! : x0(k)) - S(now ? Pn : P0, now ? vn : v0, pos(k)).s]));
+        return (i: number) => {
+          if (val.has(i) || !tris.length) return val.get(i) ?? 0;
+          const e = edgeOf.get(i); if (e) return (1 - e[2]) * (val.get(e[0]) ?? 0) + e[2] * (val.get(e[1]) ?? 0);
+          const q = pos(i);
+          for (const [x, y, z] of tris) {
+            const A = pos(x), B = pos(y), C = pos(z), ar = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); if (Math.abs(ar) < 1e-12) continue;
+            const u = ((B[0] - q[0]) * (C[1] - q[1]) - (B[1] - q[1]) * (C[0] - q[0])) / ar, v = ((C[0] - q[0]) * (A[1] - q[1]) - (C[1] - q[1]) * (A[0] - q[0])) / ar;
+            if (u >= -1e-9 && v >= -1e-9 && 1 - u - v >= -1e-9) return u * (val.get(x) ?? 0) + v * (val.get(y) ?? 0) + (1 - u - v) * (val.get(z) ?? 0);
+          }
+          return 0;
+        };
+      };
+      const dn = dentAt(true), d0 = dentAt(false);
       for (const i of deps) {
         const now = S(Pn, vn, two(cur(i)));
         // внутри замеренного — встаёт на поверхность; за ним (и где числа наклона не дают) едет с ней, как нарисована
-        const t = has ? { off: now.inside ? now.s - x0(i) : now.s - S(P0, v0, two(p0(i))).s, w: [] as [number, number][] }
-          : { off: now.s - S(P0, v0, two(p0(i))).s, w: defs.map((k, m) => [k, now.w[m]!] as [number, number]) };   // и сдвиги её углов
+        const t = has ? { off: now.inside ? now.s + dn(i) - x0(i) : now.s + dn(i) - S(P0, v0, two(p0(i))).s - d0(i), w: [] as [number, number][] }
+          : { off: now.s - S(P0, v0, two(p0(i))).s, w: base.map((k, m) => [k, now.w[m]!] as [number, number]) };   // и сдвиги её углов
         if (!dep.has(i)) dep.set(i, []); dep.get(i)!.push(t);
       }
     }
