@@ -72,9 +72,10 @@ function shapeOf(P: [number, number][]): Sail {
   return { dim, hull, tri: triangulate(hull.map(i => P[i]!), rest.map(i => P[i]!)).map(t => t.map(k => ids[k]!) as [number, number, number]) };
 }
 /** Доли заданных точек P в месте q (сумма — 1): между ними — натянута через них (по прямой, если они на прямой; одно
- *  место — целиком); за краем их охвата — как в ближайшем месте края («за крайним замеренным — едет как оно», 074).
+ *  место — целиком); за краем их охвата — как в месте края («за крайним замеренным — едет как оно», 074): у стены (vert —
+ *  вторая координата P — высота) — по своей вертикали, иначе — в ближайшем.
  *  inside — место внутри охвата точек, разнесённых по плоскости: там поверхность задана ими целиком. */
-function sailWeights(P: [number, number][], sh: Sail, q: [number, number]): { w: number[]; inside: boolean } {
+function sailWeights(P: [number, number][], sh: Sail, q: [number, number], vert = false): { w: number[]; inside: boolean } {
   const n = P.length, out = new Array<number>(n).fill(sh.dim === 0 ? 1 / n : 0);
   if (sh.dim === 1) {
     const { m, dirs } = spread(P), [ex, ey] = dirs[0]!, t = P.map(p => (p[0] - m[0]) * ex + (p[1] - m[1]) * ey), tq = (q[0] - m[0]) * ex + (q[1] - m[1]) * ey;
@@ -82,20 +83,26 @@ function sailWeights(P: [number, number][], sh: Sail, q: [number, number]): { w:
     if (tq <= t[lo]!) out[lo] = 1; else if (tq >= t[hi]!) out[hi] = 1;
     else for (let k = 0; k + 1 < o.length; k++) { const i = o[k]!, j = o[k + 1]!; if (tq >= t[i]! && tq <= t[j]! && t[j]! - t[i]! > 1e-12) { const s = (tq - t[i]!) / (t[j]! - t[i]!); out[i] = 1 - s; out[j] = s; break; } }
   } else if (sh.dim === 2) {
-    // за краем охвата — как в ближайшем месте края
-    let best = Infinity, near: [number, number] = q, edge: [number, number, number] | undefined;
-    sh.hull.forEach((i, k) => {
-      const j = sh.hull[(k + 1) % sh.hull.length]!, A = P[i]!, B = P[j]!, ux = B[0] - A[0], uy = B[1] - A[1], L2 = ux * ux + uy * uy;
-      const s = L2 > 1e-12 ? Math.max(0, Math.min(1, ((q[0] - A[0]) * ux + (q[1] - A[1]) * uy) / L2)) : 0, c: [number, number] = [A[0] + s * ux, A[1] + s * uy], dd = Math.hypot(c[0] - q[0], c[1] - q[1]);
-      if (dd < best) { best = dd; near = c; edge = [i, j, s]; }
-    });
-    const cr = (k: number) => { const A = P[sh.hull[k]!]!, B = P[sh.hull[(k + 1) % sh.hull.length]!]!; return (B[0] - A[0]) * (q[1] - A[1]) - (B[1] - A[1]) * (q[0] - A[0]); };
-    const inside = sh.hull.every((_, k) => cr(k) > -1e-6), x = inside ? q : near;
+    const H = sh.hull.map(i => P[i]!), m = H.length, cr = (A: [number, number], B: [number, number], y: [number, number]) => (B[0] - A[0]) * (y[1] - A[1]) - (B[1] - A[1]) * (y[0] - A[0]);
+    const inside = H.every((A, k) => cr(A, H[(k + 1) % m]!, q) > -1e-6);
+    // за краем охвата — как в месте края: у стены — по своей вертикали (вертикаль стоит), у пола и потолка — в ближайшем
+    let x = q;
+    if (!inside && vert) {
+      const us = H.map(p => p[0]), u = Math.max(Math.min(...us), Math.min(Math.max(...us), q[0])), hs: number[] = [];
+      H.forEach((A, k) => { const B = H[(k + 1) % m]!; if (Math.abs(B[0] - A[0]) < 1e-9) { if (Math.abs(A[0] - u) < 1e-9) hs.push(A[1], B[1]); } else if ((A[0] - u) * (B[0] - u) <= 0) hs.push(A[1] + (u - A[0]) / (B[0] - A[0]) * (B[1] - A[1])); });
+      x = [u, Math.max(Math.min(...hs), Math.min(Math.max(...hs), q[1]))];
+    } else if (!inside) {
+      let best = Infinity;
+      H.forEach((A, k) => { const B = H[(k + 1) % m]!, ux = B[0] - A[0], uy = B[1] - A[1], L2 = ux * ux + uy * uy, t = L2 > 1e-12 ? Math.max(0, Math.min(1, ((q[0] - A[0]) * ux + (q[1] - A[1]) * uy) / L2)) : 0, c: [number, number] = [A[0] + t * ux, A[1] + t * uy], dd = Math.hypot(c[0] - q[0], c[1] - q[1]); if (dd < best) { best = dd; x = c; } });
+    }
     // натянута через числа, как парус: по углам охвата — гладко (средние значения, mvc); на крае — по нему; числа внутри
     // и на краях — поправкой по треугольникам через все числа
-    const mv = new Array<number>(n).fill(0);
-    if (best < 1e-6 || !inside) { const [i, j, s] = edge!; mv[i] = 1 - s; mv[j]! += s; }
-    else mvc(sh.hull.map(i => P[i]!), x).forEach((w, k) => { mv[sh.hull[k]!] = w; });
+    const hullW = (y: [number, number]) => {
+      const r = new Array<number>(n).fill(0), k = H.findIndex((A, k) => { const B = H[(k + 1) % m]!, L2 = (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2, t = ((y[0] - A[0]) * (B[0] - A[0]) + (y[1] - A[1]) * (B[1] - A[1])) / L2; return L2 > 1e-12 && t >= -1e-9 && t <= 1 + 1e-9 && Math.abs(cr(A, B, y)) / Math.sqrt(L2) < 1e-6; });
+      if (k >= 0) { const i = sh.hull[k]!, j = sh.hull[(k + 1) % m]!, A = P[i]!, B = P[j]!, t = ((y[0] - A[0]) * (B[0] - A[0]) + (y[1] - A[1]) * (B[1] - A[1])) / ((B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2); r[i] = 1 - t; r[j]! += t; }
+      else mvc(H, y).forEach((w, k) => { r[sh.hull[k]!] = w; });
+      return r;
+    };
     const tri = (y: [number, number]): [number, number][] => {
       for (const [a, b, c] of sh.tri) {
         const A = P[a]!, B = P[b]!, C = P[c]!, ar = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); if (Math.abs(ar) < 1e-12) continue;
@@ -104,14 +111,9 @@ function sailWeights(P: [number, number][], sh: Sail, q: [number, number]): { w:
       }
       return [];
     };
-    const hullW = (y: [number, number]) => { const r = new Array<number>(n).fill(0), on = sh.hull.findIndex((_, k) => { const A = P[sh.hull[k]!]!, B = P[sh.hull[(k + 1) % sh.hull.length]!]!, ux = B[0] - A[0], uy = B[1] - A[1], L2 = ux * ux + uy * uy, s = ((y[0] - A[0]) * ux + (y[1] - A[1]) * uy) / L2; return L2 > 1e-12 && s >= -1e-9 && s <= 1 + 1e-9 && Math.abs(ux * (y[1] - A[1]) - uy * (y[0] - A[0])) / Math.sqrt(L2) < 1e-6; });
-      if (on >= 0) { const i = sh.hull[on]!, j = sh.hull[(on + 1) % sh.hull.length]!, A = P[i]!, B = P[j]!, L2 = (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2, s = ((y[0] - A[0]) * (B[0] - A[0]) + (y[1] - A[1]) * (B[1] - A[1])) / L2; r[i] = 1 - s; r[j]! += s; }
-      else mvc(sh.hull.map(i => P[i]!), y).forEach((w, k) => { r[sh.hull[k]!] = w; });
-      return r;
-    };
-    for (let k = 0; k < n; k++) out[k] = mv[k]!;
-    for (const [j, b] of tri(x)) { if (sh.hull.includes(j)) continue; const hj = hullW(P[j]!); out[j] += b; for (let k = 0; k < n; k++) out[k] -= b * hj[k]!; }
-    return { w: out, inside };
+    const out2 = hullW(x);
+    for (const [j, b] of tri(x)) { if (sh.hull.includes(j)) continue; const hj = hullW(P[j]!); out2[j]! += b; for (let k = 0; k < n; k++) out2[k]! -= b * hj[k]!; }
+    return { w: out2, inside };
   }
   return { w: out, inside: false };
 }
@@ -137,6 +139,9 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
   const g = graphOf(sc), N = g.verts.length, p0 = (i: number) => g.verts[i]!.p0, side = (i: number, a: Axis) => sideOf(sc.nodes.get(g.verts[i]!.node)!, a);
   const coords = [0, 1, 2].map(() => new Map<number, number>()), hold = new Set([...held].map(n => g.nodeVert.get(n)).filter((i): i is number => i !== undefined));
   for (const m of sc.meas) if (m.kind === 'coord' && (setters ? setters.has(m.id) : true)) { const i = g.nodeVert.get(m.node); if (i !== undefined && (setters || !coords[m.axis]!.has(i))) coords[m.axis]!.set(i, m.value); }
+  // порядок ввода: какое число по оси пришло к узлу первым (первое число на стене ставит её целиком, 113)
+  const rank = [0, 1, 2].map(() => new Map<number, number>());
+  sc.meas.forEach((m, k) => { const i = g.nodeVert.get(m.kind === 'coord' ? m.node : m.to); if (i !== undefined) for (const b of m.kind === 'coord' ? [m.axis] : [0, 1, 2] as Axis[]) if (!rank[b]!.has(i)) rank[b]!.set(i, k); });
   const on = new Map<number, { from: number; to: number }>();
   for (const r of sc.rels) if (r.kind === 'on') { const a = g.nodeVert.get(r.a), f = g.nodeVert.get(r.from), t = g.nodeVert.get(r.to); if (a !== undefined && f !== undefined && t !== undefined) on.set(a, { from: f, to: t }); }
   // предмет — кусок (рёбра граней, линии, точки на линиях), касающийся грани другого куска своими точками
@@ -281,27 +286,47 @@ export function solveAxes(sc: Scene, cfg: AxesCfg = AXES, setters?: Set<string>,
     const stops = new Set<number>(), d = new Array<number>(NN).fill(0);
     for (let pass = 0; pass < 8; pass++) {
     const fixedOf = (i: number): number | undefined => { const v = pinned(i); if (v !== undefined) return v - at(i)[a]!; if (stops.has(i)) return -at(i)[a]!; return Math.abs(at(i)[a]!) < SAME_MM && (i >= N || side(i, a) === 0) ? 0 : undefined; };   // на луче — на нём; помнит сторону — её держит упор
-    // плита (112) — поверхность через её числа (и луч, и упор — как число): между ними натянута через них, за крайними —
-    // едет как край, наклон, которого числа не дают, — как нарисована. Точки плиты без числа поверхность не меняют и
-    // стоят на ней там, где они сейчас по двум другим осям. Плита без чисел — как нарисована: её двигает оболочка
-    const dep = new Map<number, { off: number; w: [number, number][] }[]>();
+    // плита (113): её ставят числа на углах контура (и луч): поверхность натянута через них, за крайними — едет как край,
+    // наклон, которого они не дают, — как нарисована. На углах чисел нет — первое число на стене ставит её целиком. Число
+    // не на углу (внутри, на ребре) стену не ставит и не поворачивает — продавливает её у себя: контур стоит, вмятина
+    // сходит на нет к нему. Точки плиты без числа поверхность не меняют и стоят на ней там, где они сейчас по двум другим
+    // осям. Плита без чисел — как нарисована: её двигает оболочка
+    const dep = new Map<number, { off: number; w: [number, number][] }[]>(), rankOf = (i: number) => rank[a]!.get(i) ?? Infinity;
     for (const Pl of plates.values()) {
       const fr = Pl.fr, D = (q: [number, number]) => fr.o[a]! - (fr.n[ob]! * (q[0] - fr.o[ob]!) + fr.n[oc]! * (q[1] - fr.o[oc]!)) / fr.n[a]!;   // как нарисована
       const ray: { q0: [number, number]; qn: [number, number] }[] = [];                  // луч режет плиту — линия на нём стоит
       for (const lp of Pl.loops) lp.forEach((i, m) => { const j = lp[(m + 1) % lp.length]!, xi = x0(i), xj = x0(j);
         if ((xi < -SAME_MM && xj > SAME_MM) || (xi > SAME_MM && xj < -SAME_MM)) { const t = xi / (xi - xj), mid = (p: (k: number) => V3) => two([0, 1, 2].map(q => p(i)[q]! + t * (p(j)[q]! - p(i)[q]!)) as V3); ray.push({ q0: mid(p0), qn: mid(cur) }); } });
       const ns = [...Pl.ring, ...Pl.inner].filter(i => !slide.has(i)), nums = ns.filter(i => fixedOf(i) !== undefined), has = nums.length > 0 || ray.length > 0;
-      const defs = has ? nums : Pl.ring.filter(i => !slide.has(i)), deps = has ? ns.filter(i => fixedOf(i) === undefined) : Pl.inner.filter(i => !slide.has(i) && fixedOf(i) === undefined);
+      const corners = nums.filter(i => Pl.ring.includes(i) && !on.has(i));             // угол — узел контура, не точка на ребре
+      const base = !has ? Pl.ring.filter(i => !slide.has(i)) : corners.length || ray.length ? corners : [nums.reduce((x, y) => (rankOf(y) < rankOf(x) ? y : x))];
+      const dents = has ? nums.filter(i => !base.includes(i)) : [], deps = has ? ns.filter(i => fixedOf(i) === undefined) : Pl.inner.filter(i => !slide.has(i) && fixedOf(i) === undefined);
       if (!deps.length) continue;
-      const P0 = [...defs.map(i => two(p0(i))), ...ray.map(r => r.q0)], Pn = [...defs.map(i => two(cur(i))), ...ray.map(r => r.qn)], v0 = [...defs.map(x0), ...ray.map(() => 0)];
+      const P0 = [...base.map(i => two(p0(i))), ...ray.map(r => r.q0)], Pn = [...base.map(i => two(cur(i))), ...ray.map(r => r.qn)], v0 = [...base.map(x0), ...ray.map(() => 0)];
       // поверхность: S = как нарисована (D) + отклонения заданных точек от неё, по их долям; vn — значения сейчас
-      const sh = shapeOf(P0), vn = [...defs.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)];
-      const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = sailWeights(Pt, sh, q); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
+      const sh = shapeOf(P0), vn = [...base.map(k => x0(k) + (fixedOf(k) ?? 0)), ...ray.map(() => 0)];
+      const S = (Pt: [number, number][], v: number[], q: [number, number]) => { const f = sailWeights(Pt, sh, q, a !== 2); return { ...f, s: D(q) + f.w.reduce((t, m, k) => t + m * (v[k]! - D(Pt[k]!)), 0) }; };
+      // вмятины: по треугольникам контура и продавленных точек; на контуре — ноль (кроме продавленных точек на рёбрах)
+      const tris = !dents.length ? [] : Pl.loops.flatMap(lp => { const poly = lp.map(i => two(p0(i))), inner = dents.filter(k => !lp.includes(k) && inPolygon(two(p0(k)), poly)), ids = [...lp, ...inner];
+        return dents.some(k => ids.includes(k)) ? triangulate(poly, inner.map(k => two(p0(k)))).map(t => t.map(x => ids[x]!) as [number, number, number]) : []; });
+      const dentAt = (now: boolean) => {
+        const pos = (i: number) => two(now ? cur(i) : p0(i)), val = new Map(dents.map(k => [k, (now ? x0(k) + fixedOf(k)! : x0(k)) - S(now ? Pn : P0, now ? vn : v0, pos(k)).s]));
+        return (i: number) => {
+          if (val.has(i) || !tris.length) return val.get(i) ?? 0; const q = pos(i);
+          for (const [x, y, z] of tris) {
+            const A = pos(x), B = pos(y), C = pos(z), ar = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]); if (Math.abs(ar) < 1e-12) continue;
+            const u = ((B[0] - q[0]) * (C[1] - q[1]) - (B[1] - q[1]) * (C[0] - q[0])) / ar, v = ((C[0] - q[0]) * (A[1] - q[1]) - (C[1] - q[1]) * (A[0] - q[0])) / ar;
+            if (u >= -1e-9 && v >= -1e-9 && 1 - u - v >= -1e-9) return u * (val.get(x) ?? 0) + v * (val.get(y) ?? 0) + (1 - u - v) * (val.get(z) ?? 0);
+          }
+          return 0;
+        };
+      };
+      const dn = dentAt(true), d0 = dentAt(false);
       for (const i of deps) {
         const now = S(Pn, vn, two(cur(i)));
         // внутри замеренного — встаёт на поверхность; за ним (и где числа наклона не дают) едет с ней, как нарисована
-        const t = has ? { off: now.inside ? now.s - x0(i) : now.s - S(P0, v0, two(p0(i))).s, w: [] as [number, number][] }
-          : { off: now.s - S(P0, v0, two(p0(i))).s, w: defs.map((k, m) => [k, now.w[m]!] as [number, number]) };   // и сдвиги её углов
+        const t = has ? { off: now.inside ? now.s + dn(i) - x0(i) : now.s + dn(i) - S(P0, v0, two(p0(i))).s - d0(i), w: [] as [number, number][] }
+          : { off: now.s - S(P0, v0, two(p0(i))).s, w: base.map((k, m) => [k, now.w[m]!] as [number, number]) };   // и сдвиги её углов
         if (!dep.has(i)) dep.set(i, []); dep.get(i)!.push(t);
       }
     }

@@ -8,12 +8,12 @@ import { holdOnFaces, newScene, zoneToText } from '../../src/app/doc.ts';
 import type { Scene } from '../../src/engine/scene.ts';
 import type { V3 } from '../../src/engine/vec.ts';
 
-export function dense(seed = 7): Scene {
+export function dense(seed = 7, diag: [number, number] = [-2000, 4000]): Scene {   // diag — нижний конец стены под 45°
   const sc = newScene(), Z0 = -1100, Z1 = 1900;                                  // пол и потолок от горизонта лазера
   let t = seed >>> 0; const R = () => { t = (t + 0x6d2b79f5) >>> 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
   const plan: [number, number][] = [
     [3000, -2500], [3000, 0], [2600, 0], [2600, 400], [3000, 400], [3000, 1500], [3300, 1500], [3300, 2500], [3000, 2500],
-    [3020, 4500], [1000, 4510], [1000, 4100], [600, 4100], [600, 4510], [-1500, 4520], [-2000, 4000], [-3500, 4000],
+    [3020, 4500], [1000, 4510], [1000, 4100], [600, 4100], [600, 4510], [-1500, 4520], diag, [-3500, 4000],
     [-3500, 1000], [-3200, 1000], [-3200, -500], [-3500, -500], [-3500, -2500], [-1000, -2500], [-1000, -2100],
     [-600, -2100], [-600, -2500],
   ];
